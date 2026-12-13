@@ -1,6 +1,5 @@
 #!/bin/bash -l
 #SBATCH -A {account}
-#SBATCH -p {partition}
 #SBATCH -J {job_name}
 #SBATCH -t {time}
 #SBATCH -n {ntasks}
@@ -53,4 +52,8 @@ export MKL_NUM_THREADS={cpus_per_task}
 export OPENBLAS_NUM_THREADS={cpus_per_task}
 
 cd {repo_root}
-srun {python} submit.py {job_dir}
+# `{{run_command}}` is either the interpreter that rendered this script or an
+# `apptainer exec` that enters the image named by slurm.container. Either way
+# what follows it is the same submit.py invocation, so a rendered script can be
+# read and resubmitted by hand without knowing which it was.
+srun {run_command} submit.py {job_dir}

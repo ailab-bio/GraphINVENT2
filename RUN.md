@@ -21,39 +21,27 @@ depend on each other. The **detail** column points at the section further down t
 |---|---|---|---|
 | A1 | Log in, check quotas, pick a project filesystem | you know where `data/` and `experiments/` will live | [Step 1](#step-1-log-in-and-check-your-quotas) |
 | A2 | Clone into a path with **no spaces** | `pwd` has no spaces in it | [Step 2](#step-2-clone-the-repository-somewhere-with-no-spaces-in-the-path) |
-| A3 | Build the environment, then add the CUDA wheel **on top of the lock** | `python -c "import torch; print(torch.version.cuda)"` prints a version, not `None` | [Step 3](#step-3-build-the-environment) |
-| A4 | `bash tools/install.sh`, then **warm the Hub cache on the login node** | PROTAC-Splitter, RetroTAC and REINVENT4 report installed, and `tools/hf-cache` holds the RetroTAC members | [tools/README.md](tools/README.md) |
+| A3 | **Build the Apptainer image**, on the login node | `apptainer run --nv graphinvent.sif -c "import torch; print(torch.version.cuda)"` prints a version, not `None` | [Step 3](#step-3-build-the-environment) |
+| A4 | Set `slurm.container` to the `.sif` and `slurm.account` to your project | a rendered `run.sbatch` names your image, and submission stops failing with "account unset" | [Step 5](#step-5-set-the-project-account) |
 | A5 | Submit the self-test | it reports CUDA true | [Step 4](#step-4-submit-the-self-test) |
-| A6 | Set `slurm.account` | submission stops failing with "account unset" | [Step 5](#step-5-set-the-project-account) |
-| A7 | Run one tutorial job through SLURM | a `metrics.json` appears | [Step 6](#step-6-run-one-development-job-through-slurm) |
-| A8 | **Measure one epoch on the GPU** and update the anchors | `scripts/estimate-walltime.py` numbers come from your hardware | [Step 7](#step-7-measure-one-epoch-on-the-gpu-before-trusting-any-walltime) |
+| A6 | Run one tutorial job through SLURM | a `metrics.json` appears | [Step 6](#step-6-run-one-development-job-through-slurm) |
+| A7 | **Measure one epoch on the GPU** and update the anchors | `scripts/estimate-walltime.py` numbers come from your hardware | [Step 7](#step-7-measure-one-epoch-on-the-gpu-before-trusting-any-walltime) |
 
-**Do not skip A8.** Every walltime in the repository is a laptop-CPU extrapolation until you do, and three jobs
+**Do not skip A7.** Every walltime in the repository is a laptop-CPU extrapolation until you do, and three jobs
 are currently sized above a typical partition limit because of it.
 
-**A4 now has a second half.** Since 2026-11-14 the synthesizability model is the published
-ensemble `ailab-bio/RetroTAC`, not a checkpoint unpacked from the clone, so first use downloads
-about **1.5 GB** of members. A compute node with no outbound network cannot do that mid-job.
-Warm it on the login node and then run offline:
+**A3 replaces four steps that used to be separate**, and that is the reason the container is the
+default: the image build runs `tools/install.sh`, and it downloads the **1.5 GB** `ailab-bio/RetroTAC`
+ensemble while it still has a network. A compute node with no outbound network cannot fetch that
+mid-job, and before the image that meant warming a cache on the login node and remembering to.
 
-```bash
-export HF_HOME="$PWD/tools/hf-cache"
-tools/RetroTAC/.venv/bin/python -c "
-from retrotac.models.ensemble import RetroTAC
-m = RetroTAC.from_pretrained('ailab-bio/RetroTAC', device='cpu')
-print(m.predict(['CCO', 'c1ccccc1']))"
-```
-
-Two things to check while you are there, because **neither could be run on the dev machine** —
-xgboost cannot initialize its OpenMP runtime under the local sandbox, so the splitter and the
-ensemble are both untested there:
-
-1. That the command above prints two numbers. It exercises the whole 27-member ensemble.
-2. **`QUALITY_RETROTAC_MIN` is no longer calibrated.** Its 0.30 was set so that
-   `retrotac >= 0.30` passed 94.0% of `manuscript/evidence/splitter_sample_500.smi` under the
-   OLD single-GNN model. Re-measure the pass rate on the ensemble and either confirm 0.30 or
-   move it, recording which in `src/metrics/_budget.py`. Until then no bifunctional
-   `quality_filtered_top10_mean` or triage rate should be reported.
+One thing the build cannot do for you. **`QUALITY_RETROTAC_MIN` is not calibrated.** Its 0.30 was set
+so that `retrotac >= 0.30` passed 94.0% of `manuscript/evidence/splitter_sample_500.smi` under the
+single-GNN model the published ensemble replaced on 2026-11-14. Re-measure the pass rate on the
+ensemble and either confirm 0.30 or move it, recording which in `src/metrics/_budget.py`. Until then
+no bifunctional `quality_filtered_top10_mean` or triage rate should be reported. It has to happen on
+the cluster: xgboost cannot initialize its OpenMP runtime under the dev machine's sandbox, so the
+splitter and the ensemble are both untested there.
 
 ## B. Get the data (about an hour, mostly waiting)
 
@@ -210,16 +198,71 @@ cd GraphINVENT2
 
 ## Step 3: build the environment
 
-The one trap worth stating before the commands: **on Linux aarch64 the plain
-PyPI torch wheel is CPU-only up to and including 2.10**. A build that resolves
-to 2.10 imports fine, runs fine, and reports `torch.cuda.is_available() ==
-False` with no error anywhere. `pyproject.toml` pins `torch>=2.11` for exactly
-this reason. If you need an older torch, install it from the CUDA 13 index
-instead.
+**On a cluster this is one command and you should not do it any other way.**
+
+```bash
+apptainer build graphinvent.sif container/graphinvent.def
+```
+
+Run it on a login node — it needs a network — and keep the `.sif` on the project
+filesystem, not in `$HOME`: it is 8 to 10 GB. It is gitignored and is never
+copied between machines, for the reason in the next paragraph.
+
+The image holds the project's dependencies resolved from `uv.lock`, plus
+PROTAC-Splitter, RetroTAC and REINVENT4 in their own interpreters and the
+RetroTAC ensemble weights, so a compute node needs no network at all. What it
+does not hold is the repository or the data: both are bind-mounted, so editing
+a config or a source file takes effect without a rebuild. **Rebuild when
+`uv.lock`, `pyproject.toml` or `tools/install.sh` changes** — nothing checks
+that for you, and a stale image is a silently old environment rather than an
+error. The header of `container/graphinvent.def` says what is inside and why.
+
+**Why the image is per machine.** The one thing that genuinely differs between
+clusters is which torch wheel is correct, and the image decides it at build time
+from `uname -m`:
+
+```bash
+uname -m          # x86_64 on Berzelius, aarch64 on Arrhenius GPU nodes
+```
+
+The trap is aarch64-only. **On Linux aarch64 the plain PyPI torch wheel is
+CPU-only up to and including 2.10**: such a build imports fine, runs fine, and
+reports `torch.cuda.is_available() == False` with no error anywhere, so the job
+produces correct metrics at CPU speed rather than failing. `pyproject.toml` pins
+`torch>=2.11` for exactly this reason and the definition installs the `cu130`
+wheel over the lock on aarch64 only. On x86_64 the PyPI wheel is already a CUDA
+build. An image built on one architecture and copied to the other therefore
+carries the wrong answer, which is why `*.sif` is gitignored and nobody ships one.
+
+- **MY TIME:** 5 minutes
+- **WALL CLOCK:** 30 to 60 minutes, mostly downloading torch and the RetroTAC ensemble
+- **DEPENDS ON:** 2
+- **CHECK BEFORE CONTINUING:**
+  `apptainer run --nv graphinvent.sif -c "import platform, torch; print(platform.machine(), torch.__version__, torch.version.cuda)"`
+  prints your architecture, a version of 2.11 or higher, and a CUDA version that
+  is **not** `None`. The build asserts the same thing in `%post` and `%test`, so
+  if it got this far it has already passed once; this confirms the image you
+  have is the image it built. On Berzelius expect `x86_64`.
+- **IF IT FAILED:**
+  - `apptainer: command not found` — check `module avail apptainer`. NSC
+    documents Apptainer on Berzelius; if it is only on compute nodes, build
+    inside the `devel` reservation instead of on the login node.
+  - A permission error from `build` means unprivileged builds are disabled.
+    Try `--fakeroot`, and if that is also refused, fall back to the native
+    install below and say so in `TODO.md`.
+  - `Building wheel for <package>` means a dependency fell through to a source
+    build. The image carries no compiler deliberately, so this fails rather
+    than compiling for twenty minutes and then failing; check that package
+    against the audit rather than adding a toolchain.
+
+### The native install, which is the laptop route and the cluster fallback
+
+Apptainer does not run on macOS and a container cannot reach MPS, so **the
+laptop always uses this** and the platform guarantees in `CLAUDE.md` depend on
+it continuing to work. On a cluster it is the fallback for a refused build.
 
 ```bash
 module list                       # expect nothing loaded, or only what you chose
-module load GPU/buildenv-nvhpc/25.9-cu13.0
 
 curl -LsSf https://astral.sh/uv/install.sh | sh
 export PATH="$HOME/.local/bin:$PATH"
@@ -229,9 +272,13 @@ uv venv --python 3.13 .venv
 source .venv/bin/activate
 
 uv sync --frozen --extra metrics --extra surrogates   # everything from uv.lock
-# Then the CUDA wheel, which is deliberately NOT in the lock: see the comment
-# on torch in pyproject.toml. On aarch64 the locked PyPI build is CPU-only.
-uv pip install --index-url https://download.pytorch.org/whl/cu130 "torch>=2.11"
+
+# ONLY on aarch64 (Arrhenius). Deliberately not in the lock: see the comment on
+# torch in pyproject.toml. Skip this line entirely on Berzelius, where the PyPI
+# wheel is already a CUDA build and this downloads a second one over it.
+#   module load GPU/buildenv-nvhpc/25.9-cu13.0
+#   uv pip install --index-url https://download.pytorch.org/whl/cu130 "torch>=2.11"
+
 uv pip install -e .                # the project itself, editable
 uv pip install -e ".[dev]"         # ruff, pytest, pytest-timeout: needed to run the suite
 bash tools/install.sh              # PROTAC-Splitter, RetroTAC and the MCF data
@@ -242,37 +289,47 @@ unconditional number does not exist. It is a pure-Python wheel over
 torch/numpy/scipy and the ChemNet weights ship inside it, so there is nothing to
 download at run time and nothing to point at a cache.
 
-- **MY TIME:** 10 minutes
-- **WALL CLOCK:** 10 to 20 minutes, mostly downloading torch
-- **DEPENDS ON:** 2
-- **CHECK BEFORE CONTINUING:**
-  `python -c "import torch, platform; print(platform.machine(), torch.__version__, torch.version.cuda)"`
-  prints `aarch64`, a version of 2.11 or higher, and a CUDA version that is
-  **not** `None`. A `None` there means a CPU-only wheel and step 5 will fail.
-- **IF IT FAILED:**
-  - A torch wheel around 100 to 150 MB is the CPU-only aarch64 build. Reinstall
-    with `--index-url https://download.pytorch.org/whl/cu130`.
-  - `Building wheel for <package>` means pip fell through to a source build;
-    stop and check that package against the audit rather than waiting for a
-    compile that will probably fail.
-  - **Do not load an `hdf5` module.** The h5py wheel bundles its own libhdf5,
-    and two copies in one process abort with a version mismatch.
-  - `vina` has no aarch64 wheel at any version. `uv sync --extra docking` will
-    try to compile it. Leave that extra alone until you need docking, then
-    install Vina into a separate conda-forge environment and call it as a
-    subprocess.
+Then warm the RetroTAC ensemble on the login node, which the image build does
+for you and this route does not:
 
-*Unverified: the module name, that uv's managed CPython 3.13 is available for
-aarch64, and every wheel resolution. All documentation-derived.*
+```bash
+export HF_HOME="$PWD/tools/hf-cache"
+tools/RetroTAC/.venv/bin/python -c "
+from retrotac.models.ensemble import RetroTAC
+m = RetroTAC.from_pretrained('ailab-bio/RetroTAC', device='cpu')
+print(m.predict(['CCO', 'c1ccccc1']))"
+```
+
+Three failure modes, all aarch64:
+
+- A torch wheel around 100 to 150 MB is the CPU-only aarch64 build. Reinstall
+  with `--index-url https://download.pytorch.org/whl/cu130`.
+- **Do not load an `hdf5` module.** The h5py wheel bundles its own libhdf5, and
+  two copies in one process abort with a version mismatch.
+- `vina` has no aarch64 wheel at any version, so `uv sync --extra docking` will
+  try to compile it. Leave that extra alone until you need docking, then install
+  Vina into a separate conda-forge environment and call it as a subprocess. On
+  x86_64 it resolves.
+
+*Unverified on either machine: that `apptainer build` is permitted, the module
+name, that uv's managed CPython 3.13 resolves, and every wheel resolution. All
+documentation-derived. No image has been built anywhere; see TODO 102.*
 
 ---
 
 ## Step 4: submit the self-test
 
 ```bash
-sbatch -A <your-project>-gpu scripts/cluster_selftest.sbatch
+GRAPHINVENT_SIF=$PWD/graphinvent.sif \
+    sbatch -A <your-project> scripts/cluster_selftest.sbatch
 squeue -u $USER
 ```
+
+`GRAPHINVENT_SIF` is what makes the self-test exercise the image rather than a
+venv, and the whole point of this job is to find out whether the environment the
+real jobs will use works. Leave it unset only if you took the native route.
+On Arrhenius the account takes a `-gpu` suffix and Berzelius takes its project
+name as it stands.
 
 - **MY TIME:** 2 minutes to submit, 5 to read the output
 - **WALL CLOCK:** under 10 minutes once it starts
@@ -303,17 +360,21 @@ On the laptop all seven pass in about 10 seconds.
 
 ---
 
-## Step 5: set the project account
+## Step 5: point the config at your account and your image
 
-`slurm.account` is mandatory and submission fails without it, by design, rather
-than letting the scheduler reject the job later.
+Two values, both per machine. `slurm.account` is mandatory and submission fails
+without it, by design, rather than letting the scheduler reject the job later.
+`slurm.container` is what makes a submitted job run in the image; left null,
+every `run.sbatch` runs whatever interpreter rendered it, which is the laptop
+behavior and on a cluster means the native venv of Step 3.
 
-Put it where it applies to everything:
+Put them where they apply to everything:
 
 ```yaml
 # config/defaults.yaml
 slurm:
-  account: naiss2024-5-630-gpu
+  account: berzelius-2026-1
+  container: /proj/berzelius-2026-1/GraphINVENT2/graphinvent.sif
 ```
 
 or per experiment, which is better when one project pays for some jobs and
@@ -322,8 +383,14 @@ another pays for the rest:
 ```yaml
 # experiments/<exp>/experiment.yaml
 slurm:
-  account: naiss2024-5-630-gpu
+  account: berzelius-2026-1
 ```
+
+An absolute path for the image, not a relative one: `run.sbatch` is submitted
+from wherever you happen to be standing. The rendered `srun` line then reads
+`apptainer exec --nv -B <repo> -B <data_root> <your.sif> python submit.py <job>`,
+with `data_root` bound only when it is absolute — a relative one is inside the
+repository and already covered.
 
 - **MY TIME:** 2 minutes
 - **DEPENDS ON:** 1
@@ -727,12 +794,14 @@ the loud half of that; Linux uses fork, which is the silent half. Any
 
 ### Do not trust `run.sbatch` from a clone
 
-`submit.py --slurm` renders the template with the absolute repo root and
-interpreter of the machine that rendered it, then writes it both to
-`logs/submit.sh` and to `run.sbatch` for hand submission. A `run.sbatch`
-committed from somewhere else therefore points at that machine's paths. It is
-gitignored now; if `git status` still shows one, it is tracked from before and
-needs `git rm --cached`.
+`submit.py --slurm` renders the template with the absolute repo root of the
+machine that rendered it, and with either that machine's interpreter or the
+`apptainer exec` line for its `slurm.container`, and writes it to `run.sbatch`
+for hand submission. One file: a second copy under `logs/submit.sh` was removed,
+because the two could disagree and `--slurm` submitted the stale one. A
+`run.sbatch` committed from somewhere else points at that machine's paths and at
+an image that is not there. It is gitignored now; if `git status` still shows
+one, it is tracked from before and needs `git rm --cached`.
 
 ### Two things that are known to be wrong on the cluster and are not fixed
 
@@ -745,17 +814,19 @@ needs `git rm --cached`.
   forks a parent that may already hold a CUDA context. Do not use the docking
   oracle on the cluster until that is changed.
 
-### There is no lock file
+### The lock, and the one thing deliberately outside it
 
-`CLAUDE.md` describes `pyproject.toml` plus `uv.lock` as the single source of
-truth, but **no `uv.lock` is committed**, so `uv sync` on the cluster resolves
-whatever is current rather than what the laptop ran. Generate one from the
-machine that will run the experiments and commit it before any result you intend
-to publish:
+`uv.lock` **is** committed, and `uv sync --frozen` on the cluster installs
+exactly what it names. This section said no lock was committed until 2026-12-13,
+which was false and had the team generating one. What is true is that `--frozen`
+does not check the lock against `pyproject.toml`, so a lock that has drifted
+installs the old answer silently; `uv lock` after any `pyproject.toml` edit, and
+rebuild the image, which carries a copy of both.
 
-```bash
-uv lock
-```
+The one dependency outside the lock is the aarch64 CUDA torch wheel, for the
+reason in the comment on `torch` in `pyproject.toml`: declaring that index in
+the lock would force it on the laptop too. Step 3 installs it over the locked
+version on aarch64 only, and the image does the same at build time.
 
 ---
 
@@ -856,16 +927,23 @@ python scripts/tpddb-create-dataset.py --modality protac --output data/datasets/
 # The two CONDITIONAL corpora, which are different datasets and not a flag on
 # the ones above: the class columns change the HDF5, so a conditional job
 # cannot read a corpus built without them.
-# The flag takes TARGET SYMBOLS, and the column is named is_<symbol> in
-# lowercase. `LABEL=A|B` merges two symbols under one label, which is how
-# IKZF1 and IKZF3 become one class. The names and their ORDER have to match
-# conditioning.properties in the experiment config, because the condition
-# vector is built positionally from these columns.
+# The flag takes TARGET SYMBOLS, resolved through target_symbol_map.tsv, and the
+# column is named is_<symbol> in lowercase. `LABEL=A|B` merges two symbols under
+# one label. The names and their ORDER have to match conditioning.properties in
+# the experiment config, because the condition vector is built positionally from
+# these columns -- a permuted list conditions on one class, reports it as
+# another, and writes a byte-identical HDF5.
+#
+# These are the SETTLED panels as of 2026-12-13 and they match what is committed.
+# They were AR,BTK,EGFR and IKZF=IKZF1|IKZF3,GSPT1,RBM39 until then; running
+# those now rebuilds the corpora onto the superseded panel, and the next
+# conditional job fails on the checkpoint guard rather than silently -- but it
+# fails after the rebuild has overwritten the committed corpus.
 python scripts/tpddb-create-dataset.py --modality protac \
-    --conditioning-classes "AR,BTK,EGFR" \
+    --conditioning-classes "SMARCA2,AR,KRAS" \
     --output data/datasets/tpddb_protac_cond/
 python scripts/tpddb-create-dataset.py --modality glue \
-    --conditioning-classes "IKZF=IKZF1|IKZF3,GSPT1,RBM39" \
+    --conditioning-classes "GSPT1,VAV1,CSNK1A1" \
     --output data/datasets/tpddb_glue_cond/
 
 # The molecular glue base corpus.
@@ -880,6 +958,10 @@ python scripts/zinc-create-dataset.py --output data/datasets/zinc250k/
   heavy atoms, p99 108. Glue: **5,216 rows** as of the 2026-10-19 build. An earlier pass recorded 5,998 here;
   that number predates a curation change and the build no longer reproduces it, so 5,216 is the one to check
   against. If you see 5,998 again, something reverted.
+  The two CONDITIONAL corpora, rebuilt 2026-12-13: PROTAC **8,141 molecules**, header
+  `SMILES is_smarca2 is_ar is_kras`, nothing dropped for multi-class; glue **2,158**, header
+  `SMILES is_gspt1 is_vav1 is_csnk1a1`, 731 dropped for multi-class. A different header means a
+  different panel and every conditional job will refuse the corpus at the checkpoint guard.
 - **IF IT FAILED:** a count far from these means the table schema moved.
 
 **Read the flattening numbers before trusting the deduplication.** The build deduplicates on isomeric canonical
@@ -941,9 +1023,12 @@ result for degraders.
 **max_nodes is 108, not 120.** Measured as the 99th percentile on the curated set. The brief said 120; using it
 would pad every tensor by 11% in the node dimension and 23% in the edge dimension for nothing.
 
-**The conditioning panel is AR, BTK and EGFR, not AR, BRD4 and SMARCA2.** BRD4 has 140 molecules and SMARCA2 267,
-both under the 300 minimum. The substitution order in the brief gives this panel. AR is the easy class and
-BTK against EGFR is the hard kinase pair, so the panel can still fail, which was the design intent.
+**The conditioning panel is SMARCA2, AR and KRAS**, the same trio the goal-directed campaigns use, so a
+conditional class and a reward target name the same molecules. 8,141 molecules, 7,449 unique once flattened,
+AR 4,339 / KRAS 2,266 / SMARCA2 844, and **nothing dropped for carrying more than one class**. It was
+AR / BTK / EGFR until 2026-12-13, substituted in because SMARCA2 measured 267 and missed the 300 floor; it
+measures 844 now, and the substitution rule no longer applies. Why those two numbers differ is recorded as
+unverified in TODO 100 — the likely cause is that 267 predates resolution through `target_symbol_map.tsv`.
 
 ## GATE before any goal-directed submission
 
@@ -968,10 +1053,13 @@ so a pipeline bug costs hours here rather than days there.
 Order: `preprocess_zinc` and `preprocess_glue` in parallel, then `prior_zinc`, then `transfer_arm` and
 `scratch_control`, then the generate pair, then `mg_conditional`, then, gated, `mg_goal_directed`.
 
-**The conditioning panel measures out as specified**: IKZF1/3 merged 1,493 molecules, GSPT1 2,358, RBM39 526, all
-clearing 300. IKZF1/3 against GSPT1 is the hard pair, both cereblon neosubstrates reached by glutarimide
-chemistry; RBM39 is the positive control through DCAF15 and aryl sulfonamides. If RBM39 does not separate, the
-mechanism is broken rather than the task hard.
+**The conditioning panel is GSPT1, VAV1 and CK1-alpha, and two of the three are thin.** 2,158 molecules, with
+731 dropped for carrying more than one class, and unique once flattened GSPT1 1,634 / CK1-alpha 260 / VAV1 196 —
+so **two classes sit below the 300-molecule floor** CLAUDE.md states for a conditional class. It was
+IKZF1/3 / GSPT1 / RBM39 until 2026-12-13, which cleared the floor comfortably at 1,493 / 2,358 / 526. The trade
+was taken deliberately, for program consistency: a panel naming three targets no other part of the program uses
+produces a result nothing can be read against. **Whether a 196-molecule class can carry a conditional claim is
+undecided** — settle it before training, not after the metrics come back. See TODO 100.
 
 **`mg_goal_directed` optimizes a chemotype-selectivity classifier, not potency**, because the glue activity data
 has 100 numeric DC50 rows in total and RBM39 has none. Whether to run it at all is an open question.
@@ -1010,16 +1098,49 @@ alone. If it dominates by an order of magnitude, the design changes rather than 
 
 # Part 6: the baselines
 
-**Virtual screening** over each task corpus train and validation split, same oracle, same budget. For the PROTAC
-program there is a second and harder screen, surrogate-ranked enumeration over the recombinant library, which is
-what a medicinal chemistry team would do and which a reviewer will ask for. Neither is implemented: there is no
-screening job type, and the eight `vs_*` metric keys are emitted as nulls with reasons.
+Three arms, in three different states. `TEAM.md` § 5 is the same three as a reporting contract; this is how to
+run the one that runs.
 
-**REINVENT4** is not installed. Six fairness conditions must all be documented as met before the comparison is
-evidence: pinned version and commit; its prior trained on the same task corpus; matched tuning effort, stated for
-both sides; its diversity filter disabled or matched on our side, with both configurations reported; matched
-molecular size constraints, which matters most for PROTAC mass; and a shared oracle cache so the call counts mean
-the same thing. None is met today. A comparison failing any one of them does not go in the paper.
+**Virtual screening is implemented, and it is a gate rather than a courtesy.** It is not a job type: a random
+draw plus surrogate calls at milliseconds each needs no allocation.
+
+```bash
+python scripts/screen-library.py experiments/<exp>/jobs/<rl_job> --library <name>
+```
+
+It draws uniformly at random from the declared library, scores through the same `CachedOracle` the RL job uses,
+and writes `results/screening_<name>.json`. Set that job's `screening_baseline_results` to the file and the
+metrics layer computes the `vs_*` keys, of which `vs_delta_top10_at_<budget>` is the comparison. Run it for all
+four optimization experiments; at minimum the library is a random matched-size sample from the training and
+validation splits, and every library an experiment declares is reported. A generative method that does not beat a
+random draw at matched budget has not demonstrated anything.
+
+This paragraph said screening was unimplemented until 2026-12-13, which stopped being true when
+`scripts/screen-library.py` landed and `_run.py` began reading `screening_baseline_results`. What is still
+unimplemented is the second and harder PROTAC screen, surrogate-ranked enumeration over the recombinant library,
+which is what a medicinal chemistry team would do and which a reviewer will ask for. It is blocked twice over:
+nothing implements it, and `protac_enumerated.smi` is not built.
+
+**REINVENT4 and Saturn are specified and neither can run.** Two external baselines rather than one, because they
+answer different questions: REINVENT4 asks whether a graph-based model matches a SMILES-based one at the same
+task, and Saturn asks whether it matches a model built for sample efficiency, which is the sharper question for
+any claim indexed on an oracle budget. Missing, in dependency order:
+
+- `evaluate_external_sample` is not implemented anywhere in `src/`. Both baselines' molecules are scored by this
+  repository's own metric functions, because a baseline scored by other code is not a comparison.
+- No `experiments/reinvent4_*` or `experiments/saturn_*` directory exists, and no `submit_reinvent.py`. Neither
+  tool is reachable from `submit.py` or from a `job_type`, by design.
+- Saturn additionally needs a patch: `oracles/utils.py::construct_oracle_component` is a hard-coded name chain
+  with no generic subprocess component, so our oracle cannot plug in. REINVENT4 needs none, having an
+  `ExternalProcess` component already.
+
+Six fairness conditions must all hold before either comparison is evidence: pinned version and commit; its prior
+trained on the same task corpus from the same split directory; matched tuning effort, stated for both sides; its
+diversity filter disabled or matched on our side, with both configurations reported; matched molecular size
+constraints, which matters most for PROTAC mass; and a shared oracle cache so the call counts mean the same
+thing. None is met today. A comparison failing any one of them does not go in the paper, and the conditions are
+asserted by each `submit_*.py` against the mirrored job's `results/config.resolved.yaml` rather than documented
+and trusted.
 
 ---
 
@@ -1029,7 +1150,16 @@ Three seeds per reported number, **seeds 1, 2 and 3 rather than 0, 1 and 2**. `m
 `seed > 0`, so seed 0 is never applied: two seed-0 generate runs produced different molecules. Until that is
 fixed, seed 0 is not a seed.
 
-Seeds 2 and 3 are run by copying the job directory and changing one key, because multi-seed submission does not
-exist. The aggregator that writes `experiments/<exp>/results/aggregate.json` does not exist either, so nothing
-can yet report a mean and a standard deviation over seeds. Both are open items and both gate every error bar in
-the paper.
+Each seed is a committed job directory rather than something to copy by hand: `<job>_seed2` and `<job>_seed3`
+exist throughout the tree. The aggregator exists too.
+
+```bash
+python scripts/aggregate-seeds.py experiments/<name>
+```
+
+It groups every `jobs/*/results/metrics.json` under the experiment by job name with the `_seed<N>` suffix
+stripped, and writes `results/aggregate.json` and a matching `report.html` carrying each metric's mean, standard
+deviation, per-seed values and seed list. A metric that is null in one seed is reported with the seeds that
+produced a value and a count of those that did not, because a mean over two of three seeds is a different
+quantity from a mean over three. This section said neither the per-seed jobs nor the aggregator existed until
+2026-12-13.

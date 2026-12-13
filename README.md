@@ -6,17 +6,21 @@ making both easier to use and more efficient.
 
 This is a research codebase with one maintainer. It is not a library, a product or a framework.
 
-**To run the experiments, follow [RUN.md](RUN.md). It opens with a checklist that is the whole sequence in
-order; nothing else is a runbook.**
+**If you have just joined the project, read [TEAM.md](TEAM.md) first**, then run from
+**[RUN.md](RUN.md)**. TEAM.md says who runs which program, what a finished experiment looks like,
+which number is the result for each experiment type, and what to do on your first day without a
+cluster. RUN.md opens with a checklist that is the whole sequence in order, and nothing else here is
+a runbook.
 
-The other three documents answer different questions, and you need none of them to run jobs:
+The rest answer different questions, and you need none of them to run a job:
 
 | | |
 |---|---|
-| **[RUN.md](RUN.md)** | **the operations.** Start here. The checklist at the top is what to run and in what order; everything below it is reference |
 | **[CLAUDE.md](CLAUDE.md)** | the specification. What the system is, what it guarantees, what every job type and every metric means |
+| **[GLOSSARY.md](GLOSSARY.md)** | the vocabulary. Every domain term, from PROTAC and E3 ligase to dative bond and triage stack |
 | **[manuscript/experiment-plan.md](manuscript/experiment-plan.md)** | the science. What we are running and why |
-| **[TODO.md](TODO.md)** | the parking lot, currently empty. It points at [CLAUDE.md § Status](CLAUDE.md#status) |
+| **[CONTRIBUTING.md](CONTRIBUTING.md)** | the conventions. Code style, what the hooks do, and what to run before you commit |
+| **[tools/README.md](tools/README.md)** | the external dependencies. What each is, which metrics need it, its pin, and what records null without it |
 
 The walkthroughs in **[tutorials/](tutorials/)** are one per job type, each runnable end to end on a
 laptop CPU in a few minutes.
@@ -25,6 +29,22 @@ laptop CPU in a few minutes.
 
 Python 3.13. `pyproject.toml` and `uv.lock` are the single source of truth; nothing else declares a
 dependency.
+
+**On a cluster, build the container. That is the supported way to run there.**
+
+```bash
+apptainer build graphinvent.sif container/graphinvent.def
+```
+
+One command on a login node, and it also installs PROTAC-Splitter, RetroTAC and REINVENT4 and
+downloads the RetroTAC ensemble, so a compute node needs no network. Then set `slurm.container` to
+the `.sif` and every submitted job runs inside it. The image is built per machine and is never
+committed or copied between clusters: which torch wheel is correct inside it depends on the
+architecture it was built on. `container/graphinvent.def` says what is in it and why; `RUN.md` Step 3
+is the procedure.
+
+**On a laptop, a native environment**, because Apptainer does not run on macOS and a container cannot
+reach MPS:
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -37,12 +57,12 @@ uv pip install -e . -e ".[dev]"
 bash tools/install.sh              # PROTAC-Splitter, RetroTAC, REINVENT4 and the MCF data
 ```
 
-On a GPU cluster the CUDA wheel goes on top of the locked one, because the locked resolution is the
-CPU-only build on Linux aarch64. `RUN.md` Step 3 has the exact line and the check that it worked.
+This is also the fallback if a cluster refuses an unprivileged image build. On Linux aarch64 the
+CUDA wheel then goes on top of the locked one, because the locked resolution is the CPU-only build
+there; `RUN.md` Step 3 has the line and the check that it worked.
 
-External tools that are not a plain install are inventoried in
-**[tools/README.md](tools/README.md)**: what each is, which metrics need it, its pinned version, and
-what records null when it is absent.
+Every external tool that is not a plain install is inventoried in
+[tools/README.md](tools/README.md), including this image.
 
 ## Run a job
 

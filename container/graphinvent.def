@@ -1,0 +1,166 @@
+# GraphINVENT2 as an Apptainer image. This is the default way to run on a
+# cluster; the laptop uses the uv venv in RUN.md Step 3 instead, because
+# Apptainer does not run on macOS and a container cannot reach MPS.
+#
+#   apptainer build graphinvent.sif container/graphinvent.def
+#   apptainer run --nv graphinvent.sif submit.py experiments/<exp>/jobs/<job>
+#
+# The .sif is NOT committed and NOT distributed. Every user builds their own on
+# the machine they will run on, because the architecture decides which torch
+# wheel is correct (see %post) and an image built elsewhere hides that choice.
+#
+# WHAT IS INSIDE, and why each piece is here rather than bind-mounted:
+#
+#   /opt/.venv      the project's dependencies, resolved from uv.lock. The
+#                   project itself is NOT installed: submit.py puts src/ on
+#                   sys.path itself, which is also what makes a repository path
+#                   containing spaces work here when an editable install's .pth
+#                   file does not.
+#   /opt/tools      PROTAC-Splitter, RetroTAC and REINVENT4, each in its own
+#                   interpreter, plus the ~1.5 GB RetroTAC ensemble and the
+#                   splitter weights. Baked in rather than bind-mounted so a
+#                   compute node with no outbound network needs nothing from
+#                   the login node. The code finds them through
+#                   GRAPHINVENT_TOOLS, set in %environment.
+#
+# WHAT IS NOT INSIDE:
+#
+#   the repository  bind-mounted at its own path, so edits take effect without
+#                   a rebuild. The rendered run.sbatch binds it.
+#   the data        data_root is configuration and is usually a project
+#                   filesystem; the rendered run.sbatch binds that too.
+#   splitter-cache  decomposition results are written at run time and must
+#                   survive the job, so tools/splitter-cache/ is bind-mounted
+#                   over the empty directory %post leaves at the same path.
+#   a CUDA toolkit  the torch wheel bundles its own CUDA runtime and needs only
+#                   the host driver, which `--nv` injects. Pinning a toolkit
+#                   version here would be a second place for CUDA to disagree.
+#   a compiler      deliberately. Every dependency must arrive as a wheel; if
+#                   one falls through to a source build the build fails here
+#                   rather than compiling for twenty minutes and then failing.
+#
+# REBUILD WHEN uv.lock, pyproject.toml or tools/install.sh CHANGES. Nothing
+# checks this for you: the image carries a copy of all three.
+
+Bootstrap: docker
+From: ubuntu:24.04
+
+%files
+    pyproject.toml /opt/pyproject.toml
+    uv.lock /opt/uv.lock
+    tools/install.sh /opt/tools/install.sh
+    tools/README.md /opt/tools/README.md
+    tools/data /opt/tools/data
+
+%post
+    set -eux
+    export DEBIAN_FRONTEND=noninteractive
+
+    # python3.12-venv, not for this project: PROTAC-Splitter and RetroTAC each
+    # pin an interpreter older than our 3.13 and tools/install.sh builds them
+    # their own. Ubuntu 24.04's python3 IS 3.12, which is the version RetroTAC
+    # asks for exactly.
+    # libgomp1 because every xgboost wheel dlopens an OpenMP runtime, and
+    # without one the splitter's whole import fails rather than degrading.
+    apt-get update
+    apt-get install -y --no-install-recommends \
+        ca-certificates curl git git-lfs \
+        python3.12-venv libgomp1 libxrender1 libxext6
+    rm -rf /var/lib/apt/lists/*
+
+    curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
+
+    export UV_PROJECT_ENVIRONMENT=/opt/.venv
+    export UV_LINK_MODE=copy
+    cd /opt
+    uv python install 3.13
+    uv venv --python 3.13 /opt/.venv
+
+    # --no-install-project: the repository is bind-mounted and must not be
+    # frozen into the image. --frozen: resolve from uv.lock and nothing else,
+    # which is the whole point of building from it.
+    uv sync --frozen --no-install-project --extra metrics --extra surrogates
+
+    # The one step that differs by architecture, and the reason an image is
+    # built on the machine it runs on. On Linux aarch64 the plain PyPI torch
+    # wheel is CPU-only up to and including 2.10: it imports, runs, and reports
+    # torch.cuda.is_available() False with no error. On x86_64 the PyPI wheel is
+    # already a CUDA build. Same rule as RUN.md Step 3, applied at build time.
+    if [ "$(uname -m)" = "aarch64" ]; then
+        uv pip install --python /opt/.venv/bin/python \
+            --index-url https://download.pytorch.org/whl/cu130 "torch>=2.11"
+    fi
+
+    # Assert it before going any further. torch.version.cuda is a property of
+    # the build, so this is answerable on a machine with no GPU, and it is the
+    # failure that otherwise surfaces as a job that runs correctly at CPU speed.
+    /opt/.venv/bin/python - <<'CHECK'
+import platform
+import torch
+print(platform.machine(), torch.__version__, torch.version.cuda)
+assert torch.version.cuda is not None, (
+    "this image holds a CPU-only torch build; it would run every job at CPU "
+    "speed and report plausible metrics. Check the uname branch above."
+)
+CHECK
+
+    # The external tools, each into its own interpreter. install.sh resolves
+    # every path from its own location, so with it at /opt/tools/install.sh the
+    # clones land in /opt/tools and its `$REPO/.venv` check finds /opt/.venv.
+    bash /opt/tools/install.sh
+
+    # The RetroTAC ensemble: 27 members, about 1.5 GB, downloaded on first use.
+    # RUN.md's checklist step A4 does this on the login node for a native
+    # install; here it happens at build time, which is what makes a compute node
+    # with no outbound network sufficient.
+    export HF_HOME=/opt/tools/hf-cache
+    /opt/tools/RetroTAC/.venv/bin/python - <<'WARM'
+from retrotac.models.ensemble import RetroTAC
+m = RetroTAC.from_pretrained("ailab-bio/RetroTAC", device="cpu")
+print("retrotac ensemble:", m.predict(["CCO", "c1ccccc1"]))
+WARM
+
+    # The bind target for the writable decomposition cache. It has to exist in
+    # the image: Apptainer will not create a missing bind point in a read-only
+    # SIF, and the bind fails the whole job rather than the metric.
+    mkdir -p /opt/tools/splitter-cache
+
+    uv cache clean
+    chmod -R a+rX /opt
+
+%environment
+    # Where the code looks for the external tools. Without this they resolve to
+    # <repo>/tools, which in a container is the bind-mounted repository copy
+    # and holds no interpreters.
+    export GRAPHINVENT_TOOLS=/opt/tools
+    export HF_HOME=/opt/tools/hf-cache
+    export PATH=/opt/.venv/bin:$PATH
+    # Headless: no display on a compute node, and matplotlib picking an
+    # interactive backend is an import-time crash rather than a missing figure.
+    export MPLBACKEND=Agg
+    export QT_QPA_PLATFORM=offscreen
+
+%runscript
+    exec python "$@"
+
+%test
+    set -eu
+    /opt/.venv/bin/python -c "import torch, rdkit, h5py, yaml, matplotlib; print(torch.__version__)"
+    /opt/.venv/bin/python -c "import torch; assert torch.version.cuda is not None"
+    test -x /opt/tools/PROTAC-Splitter/.venv/bin/python
+    test -x /opt/tools/RetroTAC/.venv/bin/python
+    test -s /opt/tools/data/mcf.csv
+    test -s /opt/tools/data/e3_binder_cores.smarts
+
+%labels
+    Name graphinvent2
+    Version 2.0.0
+
+%help
+    GraphINVENT2. Run a job from the repository root:
+
+        apptainer run --nv graphinvent.sif submit.py experiments/<exp>/jobs/<job>
+
+    Submit to SLURM from the HOST, not from in here: sbatch is not in this
+    image, and `submit.py --slurm` renders a run.sbatch that re-enters it.
+    Set slurm.container to this file's path first; see config/defaults.yaml.

@@ -47,9 +47,24 @@ When a task is ambiguous, ask rather than building the general version that cove
 ## Platform guarantees
 
 Two environments, and the code must work in both without edits: a MacBook on Apple silicon for
-development, and a SLURM cluster for the real runs. Everything small runs locally, which includes the
+development, and a SLURM cluster for the real runs. **The cluster is Berzelius**, NSC's DGX system
+for AI and ML — x86_64, 94 DGX-A100 nodes and 16 DGX-H200 nodes, and the H200 half is the target.
+Arrhenius is the secondary target and is a different shape of machine rather than a faster one: its
+GPU nodes are aarch64 Grace-Hopper. Everything that differs between the two is a value under
+`slurm:` in `config/defaults.yaml`, whose comments carry both sets. Everything small runs locally, which includes the
 tests, the development experiments, every tutorial and any debugging. If a change makes the laptop
 path slower or harder, that is a regression even when the cluster path gets faster.
+
+**On a cluster the environment is a container, and that is the default rather than an option.**
+`container/graphinvent.def` builds an Apptainer image from `uv.lock`, carrying the project's
+dependencies, PROTAC-Splitter, RetroTAC and REINVENT4 in their own interpreters, and the RetroTAC
+ensemble weights, so a compute node with no outbound network needs nothing from a login node. The
+repository, the data root and `tools/splitter-cache/` stay outside it and are bind-mounted, so a
+config or source edit needs no rebuild. **The laptop is native and must stay native**: Apptainer
+does not run on macOS and a container cannot reach MPS, so a container-only design would break the
+MPS guarantee below and the promise that the tests pass on a laptop with no GPU. The image is built
+per machine, is never committed and is never copied between clusters, because which torch wheel is
+correct inside it is decided by the architecture it was built on.
 
 - **Three devices: CPU, CUDA and MPS.** Device checks follow one pattern and `pin_memory` stays
   CUDA-only. A job produces the same metrics on all three within floating-point tolerance, and the
@@ -60,12 +75,21 @@ path slower or harder, that is a regression even when the cluster path gets fast
 - **`n_workers` is 0, and a non-zero value is rejected.** The HDF5 dataset holds an open file handle,
   which cannot be pickled for a spawned worker and is not fork-safe for a forked one, where it
   corrupts the loaded graphs rather than failing. Control loading cost with `block_size`.
-- **No cluster-specific code paths.** Anything that differs between Arrhenius and another SLURM
+- **No cluster-specific code paths.** Anything that differs between Berzelius and another SLURM
   cluster is a value under `slurm:`, never a branch in Python. If you find yourself writing
-  `if cluster == "arrhenius"`, stop.
-- **No architecture assumptions.** Arrhenius GPU nodes are aarch64 with CUDA 13, so every dependency
-  must resolve on both macOS arm64 and Linux aarch64. A dependency that only ships x86 wheels is not
-  usable here.
+  `if cluster == "berzelius"`, stop. A key may legitimately be null on one cluster and set on
+  another: `partition`, `reservation` and `constraint` all are, and no `#SBATCH` line is written
+  for a null one, because Berzelius' own batch script names no partition while Arrhenius needs one.
+  `container` is the same shape of key: set to an image path on a cluster, null on the laptop, where
+  the rendered `run.sbatch` runs the interpreter that rendered it instead. Where the external tools
+  of `tools/README.md` live is likewise a value and not a branch -- `GRAPHINVENT_TOOLS`, read once in
+  `src/metrics/_core.py`, which the image sets to its own copy.
+- **No architecture assumptions.** Berzelius is x86_64, Arrhenius GPU nodes are aarch64 with CUDA 13,
+  and development is on macOS arm64, so every dependency must resolve on all three. A dependency
+  shipping x86 wheels only is unusable on Arrhenius and on the laptop; one shipping arm64 wheels
+  only is unusable on Berzelius. The architecture also decides which torch wheel is correct — on
+  aarch64 the plain PyPI build is CPU-only through 2.10, on x86_64 it is already a CUDA build — and
+  that is the one install step that differs by machine. See `RUN.md` Step 3.
 - **Paths are configuration.** Cluster home directories have small quotas and data belongs on project
   filesystems, so the `data/` and `experiments/` roots are configurable and never hard-coded.
 - **Nothing requires a GPU.** Every job type runs on CPU, slowly. A code path that only works on CUDA
@@ -146,6 +170,7 @@ src/metrics/          evaluation (see Evaluation metrics)
 src/oracles/          oracle wrappers, surrogates, and the call-counting cache
 config/defaults.yaml  every parameter and its default value
 config/slurm.sh.template  the one SLURM template
+container/graphinvent.def  the Apptainer image, which is how a cluster job runs
 data/datasets/<name>/ source SMILES and provenance, plus one `split_<type>/` subdirectory
                       per split set holding that split's files (see Data splits)
 experiments/          one directory per experiment (see below)
@@ -154,6 +179,7 @@ tutorials/            one walkthrough per job type
 scripts/              data download, dataset construction, surrogate fitting
 submit.py             entry point
 visualize.py          render a .smi file to a grid image
+cleanup.py            delete job results, preprocessed HDF5 and split files, after a preview
 manuscript/           the paper, its figures, and the provenance of every number in it
 ```
 
@@ -979,32 +1005,33 @@ the Hub itself, so nothing about the download changed — only which strategy `S
 `src/metrics/_components.py` selects. `adaptive` remains available and is now the sensitivity arm.
 
 **The switch costs decomposition coverage and invalidates every committed component-level number.**
-On the 500-degrader set adaptive decomposed 492 and xgboost 472, so about 4% of molecules that used
-to yield components now record a split failure instead; `split_success_rate` is reported beside
-every component metric so that drop reads as decomposition rather than as chemistry. It is also
-**not only a metric change**: `split_type: warhead_scaffold` decomposes the whole corpus to group it
-by warhead scaffold, so the splits themselves move, and the on-disk cache is keyed by model and
-therefore starts cold. **All five** PROTAC experiments now use that split type, so all five are
-affected; MG and battery are not, being non-bifunctional. This paragraph previously said four of
-five, with `protac_conditional` on `scaffold` and unaffected. That was inverted twice over:
-`protac_conditional` declared `warhead_scaffold` and it was `protac_prior` that declared `scaffold`
-— on a corpus built by recombining 492 decomposed degraders, which is the worst case for a
-whole-molecule scaffold split. `protac_prior` has been moved to `warhead_scaffold`.
+Measured on 500 real degraders: adaptive decomposed 492 and xgboost 472, the second a strict subset
+of the first, so about 4% of molecules that used to yield components now record a split failure
+instead — which is why `split_success_rate` is reported beside every component metric, so the drop
+reads as decomposition rather than as chemistry. The two return identical fragments for 329 of the
+472 both decomposed, 69.7%. **Neither model is ground truth, so that is a concordance and not an
+accuracy**, and it bounds how much confidence any absolute component-level number deserves: report
+both models as a band, restrict headline claims to the agreeing subset, state its size, and if a
+conclusion flips between models it does not go in the paper.
 
-The cost argument that made `adaptive` primary still stands and is now the reason to budget for the
+It is also **not only a metric change**: `split_type: warhead_scaffold` decomposes the whole corpus
+to group it by warhead scaffold, so the splits themselves move, and the on-disk cache is keyed by
+model and therefore starts cold. **All five** PROTAC experiments use that split type and are
+affected; MG and battery are not, being non-bifunctional. This paragraph said four of five until
+2026-11-15, with `protac_conditional` on `scaffold` — inverted twice over, since it was
+`protac_prior` that declared `scaffold`, on a corpus built by recombining 492 decomposed degraders,
+which is the worst case for a whole-molecule scaffold split. `protac_prior` is now
+`warhead_scaffold`.
+
+The cost argument that made `adaptive` primary still stands, and is now the reason to budget for the
 switch rather than against it: adaptive costs 2.045 s per molecule serially against 0.143.
-Decomposition runs a pool of interpreters sized from `SLURM_CPUS_PER_TASK`
-and capped at eight, measured at 0.483 s per molecule — a 4.2x speedup — over a seeded 2,000-molecule
-subsample, so a 10,000-molecule sample that was 5.7 hours serially is about nine minutes. The fixed
-cost of an interpreter is about 21 s and inference dominates it a hundred to one, which is why this
-is a pool and not a larger batch; `tools/README.md` carries the measurement. The model and version are recorded
-in `metrics.json` either way, results are cached on disk by model, and the sensitivity pass — now
-the `adaptive` one — runs on every final generated set. On 500 real degraders adaptive decomposed 492 and xgboost 472, the
-second a strict subset of the first, and the two return identical fragments for 329 of the 472 both
-decomposed, which is 69.7%. **Neither model is ground truth, so that is a concordance and not an
-accuracy.** It bounds how much confidence any absolute component-level number deserves: report
-component results under both models as a band, restrict headline claims to the agreeing subset, state
-its size, and if a conclusion flips between models it does not go in the paper.
+Decomposition runs a pool of interpreters sized from `SLURM_CPUS_PER_TASK` and capped at eight,
+measured at 0.483 s per molecule — 4.2x — over a seeded 2,000-molecule subsample, so a
+10,000-molecule sample that was 5.7 hours serially is about nine minutes. An interpreter costs about
+21 s to start and inference dominates that a hundred to one, which is why this is a pool and not a
+larger batch; `tools/README.md` carries the measurement. Either way the model and version are
+recorded in `metrics.json`, results are cached on disk by model, and the sensitivity pass — now the
+`adaptive` one — runs on every final generated set.
 
 ### Goal-directed only
 
@@ -1306,13 +1333,16 @@ changes the reported sample efficiency.
 
 ## Status
 
-Verified by running the code on 2026-10-25, and the entries below reconciled
-against it on 2026-11-14: 174 tests pass, `ruff check` and
-`ruff format --check` are clean, and `manuscript/check-manuscript.py` passes
-32 of 32. Re-run on 2026-12-12 after the sparse storage change, the SDF
-corpus path, `use_dative_bonds` and a `/code-review max` pass whose findings
-were fixed: **192 tests pass**, `ruff check` is clean and
-`check-manuscript.py` still passes 32 of 32.
+Verified by running the code on 2026-10-25 and reconciled against it on
+2026-11-14 at 174 tests. Re-run on 2026-12-12 after the sparse storage change,
+the SDF corpus path, `use_dative_bonds` and a `/code-review max` pass whose
+findings were fixed, and again on 2026-12-13 after the Berzelius defaults, the
+conditional panel rebuild and the container: **192 tests pass**, `ruff check` is
+clean, `check-manuscript.py` passes 32 of 32, and `check-experiments.py` reports
+its known 133. `ruff format --check` is **not** clean and has not been since
+black was removed: 8 files would be reformatted, and `ruff` is unpinned in the
+dev extra, so pin it before reformatting anything or the diff is whichever
+version a machine happened to install.
 
 That review pass fixed one defect worth naming here, because it had nothing to
 do with the diff that prompted it and it discarded whole jobs:
@@ -1338,19 +1368,17 @@ element supports — and `enclosed_cavity` and `ligand_synthesizability` raise
 stack produced. Before this the stack existed only in the table above: a cage
 job either failed the behavior-key check or silently gated a 400-atom metal
 complex on MCF, PAINS and whole-molecule SA.
-`scripts/check-experiments.py` now reports **133** configs failing to resolve
-rather than 109, still naming no missing input and no silently inherited
-parameter. The cause is unchanged and is the one this section already gives: 132
-are a `split_dir` that does not exist because the `preprocess` job writing it has
-not run, and the 133rd is the unwritten `protac_enumerated.smi`. The count rose
+`scripts/check-experiments.py` reports **133** configs failing to resolve, and
+names no missing input and no silently inherited parameter. **None is a
+configuration defect**: 132 are a `split_dir` that does not exist because the
+`preprocess` job writing it has not run, and the 133rd is the unwritten
+`protac_enumerated.smi`. It was 109 when this section was written and rose
 because the PROTAC panel grew to five campaigns at three seeds, not because
-anything regressed. That count was **109** when this section was
-written, over eight datasets — `tpddb_protac` 24, `tpddb_glue` 18,
+anything regressed. The shape of that 109 is kept because it is still the shape
+of the failure, across eight datasets: `tpddb_protac` 24, `tpddb_glue` 18,
 `tpddb_glue_cond` 16, `tpddb_protac_cond` 16, `battpNk` 13, `battslm` 13,
-`zincNk` 4, `protac_enumerated` 4 — and the breakdown is kept because it is
-still the shape of the failure. None is a configuration defect. Six entries here
-and in `TODO.md` described conditions the code no longer had and were
-corrected in that pass.
+`zincNk` 4, `protac_enumerated` 4. Six entries here and in `TODO.md` described
+conditions the code no longer had and were corrected in that pass.
 
 **The design above was settled in a design review and the code has not caught
 up.** Everything this document specifies about the fourteen experiments, the
@@ -1359,6 +1387,16 @@ active holdout, the third triage stack and the two conditioning representations
 is a decision, not a description. What exists is the twelve-experiment skeleton
 it replaced, with the battery program restructured and the corpora curated. The
 list under *Not yet built* below is the gap, and it is the work queue.
+
+**The container is written and has never been built.**
+`container/graphinvent.def` builds the image from `uv.lock` and bakes in the
+external tools; `slurm.container` renders the `apptainer exec` line in
+`run.sbatch`; `GRAPHINVENT_TOOLS` points `src/metrics/_core.py`'s `TOOLS` at the
+image's copy while the decomposition cache stays in the repository, because it is
+output rather than an installed tool. Rendering was verified for both cluster
+shapes and the tools override both ways. **Nothing was built or run**: Apptainer
+does not exist on macOS, so the definition is documentation-derived in full, down
+to whether an unprivileged build is permitted on Berzelius. See TODO 102.
 
 **Sparse graph storage is built**, with the derived `block_size` and the `int16` node counters,
 verified 2026-12-12 by the full suite on this machine. What is deliberately NOT done is the
@@ -1422,8 +1460,14 @@ document and the code, in dependency order.
   which this document's design already named and which had no jobs until
   2026-11-15, plus **BCL2L1 and PARP1**, added on request. `mg_goal_directed`,
   `protac_selectivity` and `battery_goal_directed` still hold one campaign
-  each at three seeds, and **the conditional panels still name the superseded
-  targets**.
+  each at three seeds. **The conditional panels were moved onto the settled
+  targets on 2026-12-13** and no longer name the superseded ones:
+  `protac_conditional` is SMARCA2 / AR / KRAS over 8,141 molecules and
+  `mg_conditional` is GSPT1 / VAV1 / CK1-alpha over 2,158, both resolved
+  through `target_symbol_map.tsv`, so a conditional class and a reward target
+  name the same molecules. Two MG classes sit below the 300-molecule floor this
+  document states, at 196 and 260 unique flattened molecules; see TODO 100,
+  which records the trade and what is still undecided about it.
 
   All five PROTAC campaigns share one reward, `pooled/pdc50.pickle`, with the
   target selected at scoring time by `assay_context.poi`; adding a target is a
@@ -1684,33 +1728,43 @@ and a dependency used but not recorded there is a bug by the rule in
 [External tools](#external-tools).
 
 **Unverifiable without the cluster — the arrival checklist.** Run these in this
-order on Arrhenius before submitting anything. They are ordered by how early a
+order on Berzelius before submitting anything. They are ordered by how early a
 failure would waste the most time, and each says what the failure looks like,
 because several of them fail as something other than themselves.
 
-1. **The aarch64 CUDA torch wheel, which is out of the lock.** `uv.lock`
-   resolves torch to the PyPI build; on Linux aarch64 that is the **CPU-only**
-   build, and the CUDA wheel goes on top of it with the line in `RUN.md` Step 3.
-   *The failure looks like:* a job that runs, produces correct metrics, and
-   takes the CPU walltime — not a crash. `RUN.md`'s check asserts
-   `torch.version.cuda` is not `None`; run it before anything else, because
-   every walltime below assumes it passed. Inside a SLURM allocation an absent
-   accelerator is fatal rather than a fallback, which is the second guard on
-   the same failure.
+0. **That `apptainer build` works at all**, since everything below now happens
+   inside the image. *The failure looks like:* a permission error from the
+   build, if unprivileged builds are disabled. `RUN.md` Step 3 names the two
+   things to try and the native install to fall back to. **No image has ever
+   been built**: Apptainer does not run on the dev machine, so every line of
+   `container/graphinvent.def` is documentation-derived.
+1. **The torch wheel, which is the reason the image is per machine.** On Linux
+   aarch64 the PyPI build `uv.lock` resolves is **CPU-only** through 2.10, and
+   the CUDA wheel goes on top of it; on x86_64 the PyPI build is already CUDA.
+   The definition branches on `uname -m` and asserts `torch.version.cuda` is not
+   `None` in both `%post` and `%test`, so on the container route this cannot
+   reach a job. *The failure looks like,* on the native route: a job that runs,
+   produces correct metrics, and takes the CPU walltime — not a crash. Inside a
+   SLURM allocation an absent accelerator is fatal rather than a fallback, which
+   is the second guard on the same failure.
 2. **Whether the Lmod `module` function survives into the batch script.** It is
    a shell function, and a non-login shell does not have it. *The failure looks
    like:* a missing shared library three steps later, which reads as a build
    problem rather than a login-shell problem. The template asserts it in its
-   first seconds, so this one fails loudly and early by design.
-3. **RetroTAC and PROTAC-Splitter on Linux aarch64.** Both are Python with
-   compiled dependencies and neither has been run on that architecture. *The
-   failure looks like:* an import error in a subprocess whose stderr the metric
-   layer reports as `MissingInput`, so `retrotac_*` and every `warhead_*` key
-   record an explicit null with the reason and the job still completes. A
-   sparse component table is the symptom to look for.
+   first seconds, so this one fails loudly and early by design. Berzelius needs
+   no module loads at all, so with `modules: []` the assertion is inert there
+   and this check is Arrhenius'.
+3. **RetroTAC and PROTAC-Splitter, which have run on no Linux architecture.**
+   Both are Python with compiled dependencies, and xgboost cannot initialize its
+   OpenMP runtime under the dev machine's sandbox, so both are untested here.
+   The image's `%test` checks that their interpreters exist, not that they
+   import. *The failure looks like:* an import error in a subprocess whose
+   stderr the metric layer reports as `MissingInput`, so `retrotac_*` and every
+   `warhead_*` key record an explicit null with the reason and the job still
+   completes. A sparse component table is the symptom to look for.
 4. **REINVENT4's platform gating.** It pins `torch==2.12.0`, which publishes
    wheels for `manylinux_2_28_aarch64` and `x86_64` and none for macOS arm64, so
-   `tools/install.sh` installs it on the cluster and skips it here with a
+   `tools/install.sh` installs it inside the image and skips it here with a
    message. *The failure looks like:* a baseline arm that silently never ran.
    The fairness conditions are now asserted by
    `experiments/reinvent4_*/submit_reinvent.py` against the mirrored job's
@@ -1726,5 +1780,7 @@ because several of them fail as something other than themselves.
    checkpoint. Twenty-one jobs could not be sized at all because their dataset
    is not built yet; re-run the script once it is.
 
-Open defects are in `TODO.md`. Append to it; do not work from it without being
-asked.
+Open defects are in `TODO.md`, which is the maintainer's log and is
+deliberately gitignored rather than shipped: a clone does not have it. Append to
+it; do not work from it without being asked. What a new person needs from it is
+paraphrased in `TEAM.md`'s gotchas.

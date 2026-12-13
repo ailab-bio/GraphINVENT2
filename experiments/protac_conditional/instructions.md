@@ -7,25 +7,32 @@
 Conditioning a PROTAC generator on which protein is degraded produces molecules whose warhead chemistry matches
 the requested target, beyond what a nearest-neighbor retrieval lookup achieves.
 
-## The panel, and why it is not the one the brief specified
+## The panel: SMARCA2, AR, KRAS
 
-The brief specified AR, BRD4 and SMARCA2 with at least 300 molecules per class after curation, substituting BTK,
-then EGFR, then ER if SMARCA2 fell short. Measured on the curated set, unique flat canonical molecules per target:
+CLAUDE.md's settled trio, and the same three the goal-directed campaigns and the pooled pDC50 surrogate use, so a
+conditional class and a reward target name the same molecules. Measured on the rebuilt corpus of 2026-12-13,
+unique flat canonical molecules per class:
 
-| target | molecules | |
+| class | molecules | |
 |---|---|---|
-| AR | 3,579 | ok |
-| BRD4 | 140 | **below 300** |
-| SMARCA2 | 267 | **below 300** |
-| BTK | 988 | ok |
-| EGFR | 1,295 | ok |
-| ER | 5 | below 300 |
+| `is_ar` | 4,339 | ok |
+| `is_kras` | 2,266 | ok |
+| `is_smarca2` | 844 | ok |
 
-Both BRD4 and SMARCA2 fall short, and the substitution rule covers only SMARCA2. Applying it in the stated order
-gives **AR, BTK, EGFR**. The design intent survives: AR is a nuclear receptor with enzalutamide-like warheads and
-is the easy class, while BTK and EGFR are both kinases with distinct chemotypes and are the hard pair a model
-cannot pass by memorizing warhead families. Report the two contrasts separately. **This is a scope change and it
-is question 3 in the report.**
+8,141 rows, 7,449 unique once flattened, and **0 molecules dropped for carrying more than one of the three**,
+which is what makes this a clean one-hot.
+
+**The panel was AR / BTK / EGFR until 2026-12-13, on a substitution rule that no longer applies.** That rule
+substituted BTK and then EGFR because SMARCA2 measured 267 molecules, below the 300 floor. SMARCA2 now measures
+844, because the class is resolved through `data/surrogates/target_symbol_map.tsv` rather than by matching the
+raw target string, and the earlier count predates that resolver. With SMARCA2 clearing the floor there is nothing
+to substitute, and BTK and EGFR were never good choices on their merits: both fail on endpoint pairing — BTK's
+pDC50 and Dmax compound sets are disjoint and EGFR has two Dmax compounds — and neither has a goal-directed
+campaign, so a conditional result on them could not be read against anything else in the program.
+
+The design intent survives the change. AR is the nuclear receptor with enzalutamide-like warheads and is the easy
+class; SMARCA2 and KRAS are the hard pair, a bromodomain-adjacent ATPase and a small GTPase with unrelated
+chemotypes, which a model cannot pass by memorizing one warhead family. Report the two contrasts separately.
 
 ## Prerequisites
 
@@ -68,7 +75,7 @@ the training split and needing no configuration) and `baseline_posthoc_`.
   margin, the conditioning bought nothing and that is the finding. `baseline_lookup_*` is the retrieval ceiling
   and scores `class_match_median` 1.0 at `novelty` 0.0 by construction.
 - Every metric here is the macro-average over the three targets, with the per-class value under the same name
-  plus a `_is_ar` / `_is_btk` / `_is_egfr` suffix. The full table is `results/condition_per_class.json`.
+  plus a `_is_smarca2` / `_is_ar` / `_is_kras` suffix. The full table is `results/condition_per_class.json`.
 - This dataset is bifunctional, so the per-class table is computed over warheads and adds
   `warhead_novelty_in_class`. Read it beside the global `warhead_novelty`: the two are expected to disagree, and
   the in-class one is what separates conditioning from retrieval.
@@ -77,7 +84,7 @@ the training split and needing no configuration) and `baseline_posthoc_`.
 
 ## Core metrics come from
 
-`generate_panel` and its two seed siblings, for every macro-averaged key. `generate_ar`, `generate_btk` and `generate_egfr` for the per-class breakdown only. The baselines are `baseline_lookup_` and `baseline_posthoc_`, the second built from `generate_unconditional`'s sample.
+`generate_panel` and its two seed siblings, for every macro-averaged key. `generate_smarca2`, `generate_ar` and `generate_kras` for the per-class breakdown only. The baselines are `baseline_lookup_` and `baseline_posthoc_`, the second built from `generate_unconditional`'s sample.
 
 ## Failure mode
 

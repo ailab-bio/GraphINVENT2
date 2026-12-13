@@ -82,6 +82,12 @@ def render_slurm_script(params: dict) -> str:
             "the comment on slurm.account in config/defaults.yaml."
         )
 
+    # The partition is OPTIONAL, because not every cluster has one to name.
+    # Arrhenius routes GPU and CPU work to `gpu` and `cpu`; Berzelius has a
+    # single default partition and its own documented batch script passes no
+    # `-p` at all, so a hard-coded `#SBATCH -p` there is a submission error
+    # rather than a tuning choice. Left null on all three keys, no line is
+    # written and the cluster's default applies.
     partition = slurm["partition"] or (
         slurm["partition_gpu"] if slurm["gpus"] else slurm["partition_cpu"]
     )
@@ -98,14 +104,48 @@ def render_slurm_script(params: dict) -> str:
         account = account[: -len("-gpu")]
 
     extra = []
+    if partition:
+        extra.append(f"#SBATCH -p {partition}")
     if slurm["gpus"]:
         extra.append(f"#SBATCH --gpus={slurm['gpus']}")
     if slurm["memory"]:
         extra.append(f"#SBATCH --mem={slurm['memory']}")
+    # Two keys that exist for Berzelius and are null elsewhere. `reservation`
+    # reaches its `devel` lane, which is the right place for a first job and
+    # for anything short; `constraint` picks an A100 by memory (`thin` is the
+    # 40 GB card, `fat` the 80 GB one) on the Ampere half of the system. The
+    # H200 nodes need neither: the GPU generation is selected by which login
+    # node the job is submitted from, not by a batch directive.
+    if slurm.get("reservation"):
+        extra.append(f"#SBATCH --reservation={slurm['reservation']}")
+    if slurm.get("constraint"):
+        extra.append(f'#SBATCH -C "{slurm["constraint"]}"')
+
+    # Container or interpreter. `slurm.container` names an Apptainer image built
+    # from container/graphinvent.def, which is how a cluster job is meant to
+    # run; null means run whatever interpreter rendered this script, which is
+    # the laptop. Not a branch on the cluster -- it is a value under `slurm:`
+    # that is set on one machine and null on another, exactly like `partition`.
+    container = slurm.get("container")
+    if container:
+        # Apptainer binds $HOME and the current directory and nothing else, so
+        # a repository or a data root on a project filesystem is invisible
+        # inside the image unless it is named here. A relative data_root lives
+        # under the repository and is already covered.
+        binds = [str(REPO_ROOT)]
+        data_root = Path(params["data_root"])
+        if data_root.is_absolute():
+            binds.append(str(data_root))
+        run_command = " ".join(
+            ["apptainer", "exec", "--nv"]
+            + [f"-B {shlex.quote(b)}" for b in binds]
+            + [shlex.quote(str(Path(container))), "python"]
+        )
+    else:
+        run_command = shlex.quote(sys.executable)
 
     return TEMPLATE.read_text().format(
         account=account,
-        partition=partition,
         job_name=job_dir.name,
         time=slurm["time"],
         ntasks=slurm["ntasks"],
@@ -116,7 +156,7 @@ def render_slurm_script(params: dict) -> str:
         modules="\n".join(f"module load {m}" for m in slurm["modules"]),
         # shlex.quote because a repository path may contain spaces.
         repo_root=shlex.quote(str(REPO_ROOT)),
-        python=shlex.quote(sys.executable),
+        run_command=run_command,
         job_dir=shlex.quote(str(job_dir)),
     )
 

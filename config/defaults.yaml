@@ -334,38 +334,84 @@ property_window:
 # --- SLURM -----------------------------------------------------------------
 
 # Everything that differs between clusters lives here. Another cluster is a
-# different block, not a code change. The values below are Arrhenius.
+# different block, not a code change.
+#
+# THE VALUES BELOW ARE BERZELIUS, which is the primary cluster for this work --
+# an NVIDIA DGX system dedicated to AI and ML, 94 DGX-A100 nodes on its Ampere
+# half and 16 DGX-H200 nodes (node101-node116, 8 H200 each) on its Hopper half.
+# Hopper is the target. The Arrhenius values are kept in comments on each key,
+# because that is the other machine this project can run on and a GH200 is a
+# different shape of node rather than a faster one.
+#
+# One difference is architectural and reaches past this block: Berzelius is
+# x86_64 and Arrhenius GPU nodes are aarch64 Grace-Hopper. That decides which
+# torch wheel is correct -- see RUN.md Step 3 -- and it is why every dependency
+# must resolve on both.
 
 slurm:
   # MANDATORY: the project to charge. Submission fails without it.
-  # A GPU job may need a -gpu suffix on the account name while a CPU job uses
-  # the bare name; on Arrhenius it does, e.g. naiss2024-5-630-gpu for a GPU job
-  # and naiss2024-5-630 for a CPU one.
+  # Berzelius names a project `berzelius-<year>-<n>` and takes it as-is.
+  # On Arrhenius a GPU job wants a `-gpu` suffix and a CPU job the bare name,
+  # e.g. naiss2024-5-630-gpu against naiss2024-5-630.
   account: null
 
-  # A CPU job is charged to the bare project name on Arrhenius while a GPU job
-  # needs the -gpu suffix, so submit.py strips the suffix when gpus is 0. Set
-  # this only if your cluster names the CPU account some other way.
+  # Only for a cluster that names the CPU account something other than the
+  # GPU account with `-gpu` removed, which submit.py already handles. Inert on
+  # Berzelius, where one account serves both.
   account_cpu: null
 
-  # Left unset, partition_gpu is used when gpus > 0 and partition_cpu otherwise.
+  # OPTIONAL, and null on Berzelius: its documented batch script passes no
+  # `-p`, and the single default partition is correct for every job here. With
+  # all three null, no `#SBATCH -p` line is written at all. On Arrhenius set
+  # partition_cpu: cpu and partition_gpu: gpu, and the right one is chosen from
+  # whether the job asks for a GPU.
   partition: null
-  partition_cpu: cpu
-  partition_gpu: gpu
+  partition_cpu: null
+  partition_gpu: null
 
-  # Always set explicitly: the Arrhenius default is 2 hours, which kills a
-  # real training run part-way through. See the walltime procedure in RUN.md.
+  # Berzelius' `devel` reservation is 1 GPU for up to 2 hours and exists for
+  # exactly this: a first job, a smoke job, anything short. Jobs inside a
+  # reservation are also exempt from the GPU Usage Efficiency Policy, which
+  # otherwise terminates a job that leaves its GPU idle -- worth knowing for a
+  # `generate` job, whose decode is a sequential Python loop. Confirm the
+  # current reservation names against the NSC guide; they are documented for
+  # the Ampere half and not stated for Hopper.
+  reservation: null
+
+  # Ampere only, and a memory selector rather than a GPU count: `thin` is the
+  # 40 GB A100 and `fat` the 80 GB one. The H200 nodes need no constraint --
+  # the GPU generation follows the login node the job is submitted from, not a
+  # batch directive -- so this stays null for Hopper.
+  constraint: null
+
+  # Always set explicitly. Both clusters default to about 2 hours, which kills
+  # a real training run part-way through. See the walltime procedure in RUN.md.
   time: "24:00:00"
 
-  # One GH200 superchip: one GPU, one task, 72 cores. Not a whole node.
+  # One GPU's share of a DGX node, not a whole node: 8 GPUs to 112 cores gives
+  # 14, which is also Berzelius' own default interactive allocation. Ask for
+  # all 8 with `--exclusive` and `-N 1` instead of raising this.
+  # On Arrhenius one GH200 superchip is 1 GPU and 72 cores.
   gpus: 1
   ntasks: 1
-  cpus_per_task: 72
+  cpus_per_task: 14
 
-  # null leaves it to the partition default, which on a GPU node is the memory
-  # attached to the requested superchip.
+  # null leaves it to the partition default, which on Berzelius is 256 GB for a
+  # single-GPU allocation -- ample for every block size this repository
+  # derives. See BLOCK_BYTE_BUDGET under Sparse graph storage in CLAUDE.md.
   memory: null
 
-  # Lmod modules, loaded in order. A different cluster is a different list.
-  modules:
-    - GPU/buildenv-nvhpc/25.9-cu13.0
+  # Path to the Apptainer image, which is how a cluster job is meant to run:
+  # `apptainer build graphinvent.sif container/graphinvent.def`, then set this
+  # to the .sif. The rendered run.sbatch then enters the image with --nv and
+  # binds the repository and, when it is absolute, data_root. Null runs the
+  # interpreter that rendered the script instead, which is what a laptop does.
+  # The image is per machine and per architecture and is never committed; see
+  # the header of container/graphinvent.def.
+  container: null
+
+  # Lmod modules, loaded in order. A different cluster is a different list, and
+  # an empty list is a valid one: on Berzelius the environment comes from the
+  # uv venv alone and no module load is needed. Arrhenius needs its compiler
+  # and CUDA runtime, which was `GPU/buildenv-nvhpc/25.9-cu13.0`.
+  modules: []

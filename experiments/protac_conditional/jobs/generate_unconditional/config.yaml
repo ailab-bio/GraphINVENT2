@@ -8,9 +8,9 @@ device: cuda
 # The unconditional baseline: the SAME model, sampled with every class set to
 # zero. CLAUDE.md requires every conditional metric to be reported beside this.
 sample_conditions:
+  is_smarca2: 0.0
   is_ar: 0.0
-  is_btk: 0.0
-  is_egfr: 0.0
+  is_kras: 0.0
 # WALLTIME AND MEMORY DERIVED, NOT MEASURED ON THE CLUSTER. By the
 # RUN.md Part 1 procedure, from the CPU per-unit costs in RUN.md and
 # manuscript/experiment-plan.md, times 1.5, rounded up to the hour:

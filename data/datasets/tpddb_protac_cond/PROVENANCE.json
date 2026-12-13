@@ -2,7 +2,7 @@
   "database": "TPDdb",
   "homepage": "https://tpddb.idrblab.net",
   "citation": "Qin X, Zhang Y, Wang Y, et al. TPDdb: the comprehensive database of targeted protein degrader. Nucleic Acids Research 54(D1):D1683-D1691 (2026). doi:10.1093/nar/gkaf996",
-  "retrieved_utc": "2026-10-25T16:42:18.398862+00:00",
+  "retrieved_utc": "2026-12-13T13:45:32.698656+00:00",
   "sources": [
     {
       "modality": "protac",
@@ -15,10 +15,10 @@
   ],
   "selection": {
     "rule": "sorted by (heavy atom count, canonical SMILES); first N kept",
-    "n_molecules": 6721,
+    "n_molecules": 8141,
     "modality": "protac",
     "max_heavy_atoms": null,
-    "n_candidates_after_curation": 6721
+    "n_candidates_after_curation": 8141
   },
   "curation": {
     "allowed_elements": [
@@ -53,11 +53,11 @@
   "summary": {
     "heavy_atoms_min": 40,
     "heavy_atoms_max": 128,
-    "logp_min": 0.168,
-    "logp_max": 13.05,
+    "logp_min": 1.054,
+    "logp_max": 12.718,
     "modalities": [
       "protac"
     ]
   },
-  "regenerate_with": "python scripts/tpddb-create-dataset.py --modality protac --n-molecules None --conditioning-classes AR,BTK,EGFR --output data/datasets/tpddb_protac_cond/"
+  "regenerate_with": "python scripts/tpddb-create-dataset.py --modality protac --n-molecules None --conditioning-classes SMARCA2,AR,KRAS --output data/datasets/tpddb_protac_cond/"
 }

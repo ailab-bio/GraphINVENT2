@@ -19,11 +19,12 @@ from __future__ import annotations
 
 import csv
 from functools import lru_cache
-from pathlib import Path
+
+from ._core import TOOLS
 
 # tools/data/, not src/: it is externally sourced data, inventoried in
 # tools/README.md alongside every other external dependency.
-MCF_PATH = Path(__file__).resolve().parents[2] / "tools" / "data" / "mcf.csv"
+MCF_PATH = TOOLS / "data" / "mcf.csv"
 
 # Lipinski et al., Adv. Drug Deliv. Rev. 46:3 (2001).
 RO5_LIMITS = {"mw": 500.0, "logp": 5.0, "hbd": 5, "hba": 10}

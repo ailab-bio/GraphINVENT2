@@ -20,11 +20,25 @@ slurm:
 # columns: a one-hot label IS three numeric columns.
 condition_dim: 3
 conditioning:
-  properties: ["is_ikzf", "is_gspt1", "is_rbm39"]
+  properties: ["is_gspt1", "is_vav1", "is_csnk1a1"]
   source: smiles_file
 # The same three columns named as a panel, which is what selects the
 # categorical metric set over the continuous one.
-condition_classes: ["is_ikzf", "is_gspt1", "is_rbm39"]
+# GSPT1, VAV1 and CK1-alpha, CLAUDE.md's settled trio, replacing the
+# IKZF / GSPT1 / RBM39 panel of the superseded grid on 2026-12-13. `is_csnk1a1`
+# and not `is_ck1a`: the column is named for the canonical symbol
+# `data/surrogates/target_symbol_map.tsv` resolves CK1-alpha onto, so the class
+# holds the same molecules as that target's surrogate label set.
+#
+# THE COST IS REAL AND IS REPORTED RATHER THAN HIDDEN. The corpus falls from
+# 2,455 molecules (IKZF 531 / GSPT1 1,396 / RBM39 528) to 2,158
+# (GSPT1 1,692 / CK1-alpha 263 / VAV1 203), and two of the three classes are
+# below the 300-molecule floor CLAUDE.md states for a conditional class. A
+# further 731 molecules are dropped for carrying more than one of the three,
+# against 0 on the PROTAC panel. Every per-class number here is quoted with
+# `n_unique_valid_<class>` beside it, and the two small classes are reported
+# with their denominators rather than omitted.
+condition_classes: ["is_gspt1", "is_vav1", "is_csnk1a1"]
 
 # Names the split directory every job here reads; see Data splits.
 split_type: scaffold

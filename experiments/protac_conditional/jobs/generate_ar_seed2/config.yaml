@@ -11,9 +11,9 @@ n_samples: 10000
 batch_size: 500
 device: cuda
 sample_conditions:
+  is_smarca2: 0.0
   is_ar: 1.0
-  is_btk: 0.0
-  is_egfr: 0.0
+  is_kras: 0.0
 # WALLTIME AND MEMORY DERIVED, NOT MEASURED ON THE CLUSTER. By the
 # RUN.md Part 1 procedure, from the CPU per-unit costs in RUN.md and
 # manuscript/experiment-plan.md, times 1.5, rounded up to the hour:

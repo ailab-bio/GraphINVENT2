@@ -1,8 +1,12 @@
 # Ignore the QSAR model to be used for fine-tuning in RL jobs
 data/fine-tuning/qsar_model.pickle
 
-# Ignore the Docker container
-docker/graphinvent.sif
+# The Apptainer image. Never committed and never distributed: it is 8-10 GB,
+# and which torch wheel is correct inside it depends on the architecture it was
+# built on, so an image built elsewhere hides that choice. Everyone builds their
+# own with `apptainer build graphinvent.sif container/graphinvent.def`, and
+# rebuilds it when uv.lock, pyproject.toml or tools/install.sh moves.
+*.sif
 
 # Ignore all VSCode and Claude Code files in the entire project
 .vscode/*

@@ -7,14 +7,37 @@
 Conditioning a glue generator on which neosubstrate is degraded, with a hard pair and a positive control built
 in on purpose.
 
-## The panel, which measures out as specified
+## The panel: GSPT1, VAV1, CK1-alpha, and two of the three are thin
 
-Unique flat canonical molecules per class on the curated set: **IKZF1/3 merged 1,493; GSPT1 2,358; RBM39 526.**
-All three clear the 300-molecule minimum, so the panel is the one the brief specified. IKZF1/3 and GSPT1 are both
-cereblon neosubstrates reached by glutarimide-containing molecules and are the hard pair that tests whether
-conditioning does anything. RBM39 is recruited through DCAF15 by aryl sulfonamides, a chemically distinct series,
-and is the positive control: a model that cannot separate RBM39 from the other two has a broken mechanism rather
-than a hard task. Report the two contrasts separately.
+CLAUDE.md's settled trio, replacing the IKZF / GSPT1 / RBM39 panel on 2026-12-13 so that a conditional class and
+a surrogate label set name the same target. The column is `is_csnk1a1` and not `is_ck1a`, because that is the
+canonical symbol `data/surrogates/target_symbol_map.tsv` resolves CK1-alpha onto. Measured on the rebuilt corpus,
+unique flat canonical molecules per class:
+
+| class | molecules | |
+|---|---|---|
+| `is_gspt1` | 1,634 | ok |
+| `is_csnk1a1` | 260 | **below 300** |
+| `is_vav1` | 196 | **below 300** |
+
+2,158 rows, 2,090 unique once flattened, and a further **731 molecules dropped for carrying more than one of the
+three** — against 0 on the PROTAC panel, because cereblon neosubstrates are routinely annotated against several
+degraded proteins at once.
+
+**This is a worse panel than the one it replaces and it is the right one anyway.** IKZF / GSPT1 / RBM39 gave 1,493
+/ 2,358 / 526 molecules, all clearing the floor; the settled trio gives two classes under 300. The reason to take
+the trade is that the program has to be internally consistent: `mg_goal_directed` optimizes a GSPT1-selectivity
+reward, the pooled glue surrogates are fitted over these targets, and a conditional panel naming three others
+produces a result that cannot be read against either. CLAUDE.md names this cost in advance — VAV1 and CK1-alpha
+below 300 for a conditional class, reported with their denominators rather than omitted — and that is how it is
+handled: every per-class key carries `n_unique_valid_<class>` beside it, and a class with fewer than two unique
+warheads reports a categorized null rather than 0.0.
+
+GSPT1 is the large easy class and the one the campaign also optimizes. CK1-alpha is likewise a cereblon
+neosubstrate reached by glutarimide-containing molecules, so GSPT1 against CK1-alpha is the hard contrast that
+tests whether conditioning does anything. VAV1 is the positive control at 196 molecules: it is degraded through a
+distinct series, so a model that cannot separate it has a broken mechanism rather than a hard task — but read that
+contrast against its denominator before concluding anything from it.
 
 ## Prerequisites
 
@@ -26,7 +49,7 @@ than a hard task. Report the two contrasts separately.
 
 ## What to check
 
-Each `jobs/generate_*/results/metrics.json`. The RBM39 contrast should be clean; the IKZF1/3 against GSPT1
+Each `jobs/generate_*/results/metrics.json`. The VAV1 contrast should be clean; the CK1-alpha against GSPT1
 contrast is the real test.
 
 Read `class_selectivity_margin` first, then `novelty` beside `class_match_*`, then the two baselines. The
@@ -42,9 +65,9 @@ generated nothing valid. Positive means a held-out molecule is more likely under
 
 ## Core metrics come from
 
-`generate_panel` and its two seed siblings, for every macro-averaged key: a job that pins one class cannot produce a macro-average over the panel. `generate_ikzf`, `generate_gspt1` and `generate_rbm39` for the per-class breakdown only. The baselines are `baseline_lookup_` (the retrieval ceiling) and `baseline_posthoc_`, built from `generate_unconditional`'s sample; that job cannot emit a categorical metric itself, because an all-zeros condition has no requested label to group by.
+`generate_panel` and its two seed siblings, for every macro-averaged key: a job that pins one class cannot produce a macro-average over the panel. `generate_gspt1`, `generate_vav1` and `generate_csnk1a1` for the per-class breakdown only. The baselines are `baseline_lookup_` (the retrieval ceiling) and `baseline_posthoc_`, built from `generate_unconditional`'s sample; that job cannot emit a categorical metric itself, because an all-zeros condition has no requested label to group by.
 
 ## Failure mode
 
-RBM39 failing to separate means the conditioning mechanism is not working at all. All three separating equally
+VAV1 failing to separate means the conditioning mechanism is not working at all. All three separating equally
 well suggests the model keyed on something other than the label; check `condition_vector` is non-constant.

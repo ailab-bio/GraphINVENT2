@@ -59,13 +59,11 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-from pathlib import Path
 
 import numpy as np
 
-from ._core import MissingInput
+from ._core import TOOLS, MissingInput
 
-TOOLS = Path(__file__).resolve().parents[2] / "tools"
 RETROTAC_ROOT = TOOLS / "RetroTAC"
 RETROTAC_PYTHON = RETROTAC_ROOT / ".venv" / "bin" / "python"
 

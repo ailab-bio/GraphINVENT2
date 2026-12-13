@@ -20,3 +20,18 @@ sample_conditions: all_classes
 # The unconditional arm's sample, which the post-hoc filter baseline reranks.
 # Without it the conditional numbers can be reported but not falsified.
 baseline_results_dir: experiments/protac_transfer/jobs/smoke_generate/results/molecules.smi
+
+# THE SMOKE CHAIN KEEPS ITS OWN PANEL, and that is deliberate. These jobs run
+# on `dev_protac_classes`, a 300-molecule fixture with its own three class
+# columns, and their job is interface breakage rather than science: a few steps
+# on a tiny dataset asserting the job completes and writes its outputs. The
+# scientific panel moved to SMARCA2 / AR / KRAS on 2026-12-13 and the fixture did not,
+# because rebuilding it would mean re-running a warhead-scaffold split through
+# PROTAC-Splitter for a test that does not care which proteins the labels name.
+# Declaring the fixture's own columns here keeps the smoke chain consistent
+# with its committed checkpoint instead of inheriting a panel its dataset does
+# not have.
+conditioning:
+  properties: ["is_ar", "is_btk", "is_egfr"]
+  source: smiles_file
+condition_classes: ["is_ar", "is_btk", "is_egfr"]

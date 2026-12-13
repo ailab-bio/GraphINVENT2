@@ -32,13 +32,13 @@ from pathlib import Path
 from ._core import (
     ECFP4_BITS,
     ECFP4_RADIUS,
+    TOOLS,
     MissingInput,
     bemis_murcko,
     compute_core_metrics,
     ecfp4,
 )
 
-TOOLS = Path(__file__).resolve().parents[2] / "tools"
 SPLITTER_PYTHON = TOOLS / "PROTAC-Splitter" / ".venv" / "bin" / "python"
 # Decomposition costs about 2 s per molecule, so a 21,429-molecule corpus is
 # roughly 12 hours and a warhead_scaffold split needs every molecule
@@ -60,7 +60,13 @@ SPLITTER_PYTHON = TOOLS / "PROTAC-Splitter" / ".venv" / "bin" / "python"
 # component metrics are denominated over molecules that split. Any number
 # computed before this change is not comparable with one computed after it.
 SPLITTER_MODEL = "xgboost"
-SPLITTER_CACHE = TOOLS / "splitter-cache"
+
+# Deliberately NOT under TOOLS. The cache is output, not an installed tool:
+# TOOLS follows GRAPHINVENT_TOOLS into the Apptainer image, which is read-only,
+# and these results are written during a job and have to outlive it. Keeping it
+# in the repository is also what makes it shared between a native run and a
+# containerized one, which is the point of a cache that costs hours to refill.
+SPLITTER_CACHE = Path(__file__).resolve().parents[2] / "tools" / "splitter-cache"
 
 # The concordance between the two splitter models, which every absolute
 # component-level number has to be read against. On 500 real degraders adaptive

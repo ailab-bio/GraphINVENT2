@@ -40,6 +40,13 @@ run `ruff format` yourself before committing. To run them across the whole tree:
 pre-commit run --all-files
 ```
 
+### If you change a dependency
+
+`pyproject.toml` and `uv.lock` move together: run `uv lock` after any edit to the first, or
+`uv sync --frozen` installs a set the second no longer describes and nothing warns you.
+Then **rebuild the Apptainer image** on every cluster you use, since it carries its own copy of
+`pyproject.toml`, `uv.lock` and `tools/install.sh`. A stale image is a silently old environment.
+
 ## Type hints
 
 New public functions should carry PEP 484 annotations. For tensor-heavy code, annotate at

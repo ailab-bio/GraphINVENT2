@@ -10,11 +10,54 @@ is idempotent and reports what it installed and what was already there. The
 software and come from `python scripts/download_data.py --source battslm`,
 which is pinned the same way and recorded in the same table.
 
+**On a cluster you do not run `install.sh` yourself.** The Apptainer image runs
+it at build time and ships the result, which is the entry immediately below.
+`install.sh` by hand is the laptop route.
+
 Downloaded weights land under `tools/`, never in a library's default cache.
 Cluster home directories have small quotas and a surprise download into one is
-a failure waiting to happen.
+a failure waiting to happen. Inside the image they land in the image, and
+`GRAPHINVENT_TOOLS` is what points the code at them.
 
 **A dependency used but not listed here is a bug.** If you add one, add it here.
+
+---
+
+## Apptainer — required, and the default way to run on a cluster
+
+| | |
+|---|---|
+| What | The container that holds the project's environment and every tool below it |
+| Needed by | Every job on a cluster. Nothing on a laptop, where Apptainer does not run |
+| Source | the definition is `container/graphinvent.def` in this repository |
+| Pinned to | `uv.lock`, `pyproject.toml` and `tools/install.sh`, copied into the image at build time |
+| License | Apache 2.0 (Apptainer itself); the image's contents keep their own, listed below |
+| Install | `apptainer build graphinvent.sif container/graphinvent.def`, then set `slurm.container` to the `.sif` |
+| Required? | Required on a cluster. The native `uv venv` of RUN.md Step 3 is the fallback and the laptop route |
+
+**The image is built per machine and is never committed or shared.** `*.sif` is
+in `.gitignore`. Which torch wheel is correct inside it depends on the
+architecture it was built on — the CPU-only-on-aarch64 trap of RUN.md Step 3 —
+so an image built on one cluster and copied to another hides exactly the choice
+that matters. It is 8 to 10 GB; a cluster project filesystem, not a home
+directory.
+
+**Rebuild it when `uv.lock`, `pyproject.toml` or `tools/install.sh` changes.**
+Nothing checks this for you. The image carries a copy of all three, so a stale
+image is a silently old environment rather than an error.
+
+What is in it, and why each piece is baked in rather than bind-mounted, is in
+the header of `container/graphinvent.def`. The short version: the project's
+dependencies from `uv.lock`, plus PROTAC-Splitter, RetroTAC and REINVENT4 in
+their own interpreters, plus the ~1.5 GB RetroTAC ensemble and the splitter
+weights — so that **a compute node with no outbound network needs nothing from
+the login node**. The repository, the data root and `tools/splitter-cache/` stay
+outside and are bind-mounted, the first two by the rendered `run.sbatch`.
+
+*Unverified: no image has been built. Apptainer does not run on macOS, so every
+line of the definition is documentation-derived, including whether an
+unprivileged `apptainer build` is permitted on Berzelius. Build it before
+trusting any of it; see TODO 102.*
 
 ---
 

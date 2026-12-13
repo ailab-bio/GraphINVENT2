@@ -10,10 +10,23 @@ ratio of.
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
 import numpy as np
 
 from ._internal_diversity import compute_internal_diversity
 from ._properties import sa_score
+
+# Where the external tools of tools/README.md are installed. The repository's
+# own `tools/` by default, and GRAPHINVENT_TOOLS when it is set, which is how
+# the Apptainer image of container/graphinvent.def points this at the copy baked
+# into the image: the repository is bind-mounted there and carries no
+# interpreters. Read here, by both `_components` and `_retrotac`, so there is
+# one answer to where PROTAC-Splitter is rather than two that can disagree.
+TOOLS = Path(
+    os.environ.get("GRAPHINVENT_TOOLS") or Path(__file__).resolve().parents[2] / "tools"
+)
 
 # Morgan radius 2, 2048 bits: ECFP4, as CLAUDE.md's definitions specify.
 ECFP4_RADIUS = 2

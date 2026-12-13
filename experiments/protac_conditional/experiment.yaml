@@ -18,13 +18,21 @@ slurm:
 # so the float32 condition_vector carries it unchanged.
 condition_dim: 3
 conditioning:
-  properties: ["is_ar", "is_btk", "is_egfr"]
+  properties: ["is_smarca2", "is_ar", "is_kras"]
   source: smiles_file
 # The same three columns named as a panel, which is what selects the
 # categorical metric set. CLAUDE.md gives the continuous conditional metrics no
 # definition for a class label: condition_success_rate within a tolerance of
 # 0.5 of a requested 1.0 would measure whether the model echoed its own input.
-condition_classes: ["is_ar", "is_btk", "is_egfr"]
+# The panel is SMARCA2, AR and KRAS, which is CLAUDE.md's settled trio and the
+# same three the goal-directed campaigns and the pooled surrogate use, so a
+# conditional class and a reward target now mean the same molecules. It was
+# AR / BTK / EGFR until 2026-12-13, which was the superseded grid: BTK and EGFR
+# are the tempting alternatives on molecule count and fail on endpoint pairing,
+# and neither has a campaign. Rebuilding moved the corpus from 6,721 molecules
+# (AR 4,286 / BTK 1,032 / EGFR 1,403) to 8,141 (AR 4,568 / SMARCA2 895 /
+# KRAS 2,678), so the panel is both correct and larger.
+condition_classes: ["is_smarca2", "is_ar", "is_kras"]
 
 # property_window_rate for a bifunctional program. The Rule of 5 default is not
 # merely wrong here, it is inverted: measured on 2,000 real TPD-DB degraders
