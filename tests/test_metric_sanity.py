@@ -349,9 +349,19 @@ class TestCompositeBudgetCurve:
         sf.device = "cpu"
         sf.n_graphs = 0
         sf.n_molecules_scored = 0
+        # The log's x value is `oracle_calls`, the counter the optimization
+        # loop enforces its budget against, so the scorer needs the oracle
+        # registry `__init__` would have built. Empty here: these cases are
+        # about the composite reaching the log, and with no oracle the budget
+        # falls back to the unique metered molecule count.
+        sf._oracles = {}
         sf._component_uncertainty = {}
         sf._composite_log = []
         sf._composite_seen = set()
+        # Set by `__init__`, which `object.__new__` skips. False means "this is
+        # optimization spend", which is what this test is about; `unmetered()`
+        # flips it so a reporting sample stays out of the trajectory log.
+        sf._unmetered = False
         sf._modulation = type("M", (), {"modulates_score": lambda self: False})()
 
         # Rising and falling in the same quantity: their product peaks in the
@@ -483,7 +493,7 @@ class TestConditioningDeclarationMatchesTheFile:
 class TestOpenShellIsNotAMolecule:
     """
     The bug: an atom whose bonds and predicted hydrogens fall short of its
-    valence becomes a radical centre, and `SanitizeMol` accepts it. Measured on
+    valence becomes a radical center, and `SanitizeMol` accepts it. Measured on
     the first toy runs, 253 of 253 molecules counted valid carried unpaired
     electrons, methylidyne among them, and validity, uniqueness, novelty,
     diversity and every synthesizability number was computed over them.
@@ -610,7 +620,7 @@ class TestCategoricalBaselinesAreNotTheSample:
 
     def test_the_conditional_warhead_keys_discriminate_at_the_component_level(self):
         """
-        CLAUDE.md defines `warhead_*` as the core AND conditional metrics
+        CLAUDE.md defines `warhead_*` as the core and conditional metrics
         recomputed over the target-binding component, because a whole-molecule
         statistic for a PROTAC is dominated by the linker. Only the core half
         existed, so `class_selectivity_margin` for a degrader panel was a
@@ -981,3 +991,359 @@ class TestTheEvaluationSampleIsNotChargedToTheBudget:
         oracle.metering = False
         oracle(["CCC", "CCCC"])
         assert [count for count, _ in oracle.optimization_log] == [1]
+
+
+class TestTheMissingToolRecordsItsReasonRatherThanCrashing:
+    """
+    `_component_metrics` called `_training_warheads` one line ABOVE the `try`
+    written to catch it.
+
+    Both calls decompose, so both raise `MissingInput` when PROTAC-Splitter is
+    not installed -- but only the second was guarded. A bifunctional
+    `generate` or `goal_directed` job on a machine where `tools/install.sh` has
+    not run therefore crashed and lost the WHOLE job's `metrics.json`, where
+    the block one line below was written to record `optional_tool_missing`
+    against every component key and carry on. `_filtered_metrics` had the same
+    call inside its own `try` all along, so the two paths disagreed.
+
+    The structural cause was five identical `MissingInput` classes aliased at
+    ten catch sites in `_run`; catching the wrong one of five fails neither at
+    import nor at type-check, only on the one run where the tool is absent.
+    There is now one class in `_core`.
+    """
+
+    def _constants(self, tmp_path, training):
+        from types import SimpleNamespace
+
+        path = tmp_path / "train.smi"
+        path.write_text("\n".join(training) + "\n")
+        return SimpleNamespace(
+            bifunctional=True,
+            training_set=str(path),
+            results_dir=str(tmp_path) + "/",
+            use_chirality=False,
+            seed=0,
+        )
+
+    def test_the_component_block_is_nulled_with_its_reason(self, tmp_path, monkeypatch):
+        from metrics import _run
+
+        # The one thing that is different about a machine without the tool.
+        monkeypatch.setattr(
+            _components, "SPLITTER_PYTHON", tmp_path / "definitely" / "absent"
+        )
+
+        metrics: dict = {}
+        unavailable: dict = {}
+        _run._component_metrics(
+            self._constants(tmp_path, ["CCO", "CCC"]),
+            ["c1ccccc1", "CCCCO"],
+            metrics,
+            unavailable,
+        )
+
+        assert metrics, "the call raised instead of recording nulls"
+        for key in _run.COMPONENT_KEYS:
+            assert metrics[key] is None
+            assert "optional_tool_missing" in unavailable[key] or (
+                "PROTAC-Splitter" in unavailable[key]
+            ), f"{key} carries no reason a reader could act on"
+
+    def test_every_metrics_module_raises_the_same_class(self):
+        """
+        The guard on the cause, not the symptom: a second `MissingInput` is how
+        a wrong catch becomes possible again.
+        """
+        from metrics import _baselines, _budget, _conditions, _core, _retrotac
+
+        for module in (_budget, _components, _conditions, _retrotac, _baselines):
+            assert (
+                module.MissingInput is _core.MissingInput
+            ), f"{module.__name__} defines its own MissingInput again"
+
+        # A declared-but-unimplemented stage is a different condition with a
+        # different `unavailable` category, and stays its own class.
+        from metrics._filters import MissingStage
+
+        assert MissingStage is not _core.MissingInput
+
+
+class TestTheScreeningComparisonIsOneImplementation:
+    """
+    `vs_delta_top10_at_*` was a subtraction between two implementations.
+
+    `scripts/screen-library.py` carried its own `top_mean` beside
+    `_budget._top_mean`, its own composite-score rule, and its own aggregation
+    dividing by `n` -- a POPULATION standard deviation -- while
+    `scripts/aggregate-seeds.py` deliberately uses the sample SD and records
+    why: pstdev understates it by 22% at n = 3, which makes the stated
+    non-overlap rule anti-conservative. CLAUDE.md says the metrics layer
+    computes the `vs_*` keys from the screen's file; `_run` read them out of it.
+
+    The screen now records the scores it drew and `_budget` computes every
+    at-budget statistic, for both arms.
+    """
+
+    def test_the_standard_deviation_is_the_sample_one(self):
+        from metrics._budget import screening_baseline_metrics
+
+        # Three seeds whose top-10 means are 1.0, 2.0 and 3.0: sample SD 1.0,
+        # population SD 0.8165. The two differ by the 22% the aggregator's
+        # comment names.
+        per_seed = {
+            1: {"scores": [1.0]},
+            2: {"scores": [2.0]},
+            3: {"scores": [3.0]},
+        }
+        entry = screening_baseline_metrics(per_seed)["vs_baseline_top10_at_1k"]
+        assert entry["mean"] == pytest.approx(2.0)
+        assert entry["std"] == pytest.approx(1.0), (
+            "a population SD here would read 0.8165 and understate every "
+            "screening interval the comparison is decided on"
+        )
+        assert entry["std_kind"] == "sample (statistics.stdev)"
+
+    def test_the_at_budget_point_truncates_in_draw_order(self):
+        from metrics._budget import screening_baseline_metrics
+
+        # The first 1,000 drawn are all 0.0 and a high score arrives later, so
+        # a reader of the 1k point must not see it. This is why the screen
+        # records scores in draw order rather than a summary.
+        scores = [0.0] * 1000 + [9.0] * 10
+        entry = screening_baseline_metrics({1: {"scores": scores}})
+        assert entry["vs_baseline_top10_at_1k"]["mean"] == pytest.approx(0.0)
+        assert entry["vs_baseline_top10_at_5k"]["mean"] == pytest.approx(9.0)
+
+    def test_a_pre_computed_summary_is_refused_rather_than_reused(self):
+        """
+        The shape this replaced carried only the derived numbers, computed with
+        the wrong SD. Reading it would reintroduce exactly the defect.
+        """
+        from metrics._budget import screening_baseline_metrics
+        from metrics._core import MissingInput
+
+        with pytest.raises(MissingInput) as raised:
+            screening_baseline_metrics(
+                {1: {"vs_baseline_top10_at_1k": 0.5, "oracle_calls": 1000}}
+            )
+        assert "no `scores` list" in str(raised.value)
+
+
+class TestTheSurrogateFeatureWidthIsChecked:
+    """
+    The trainer records `n_features` and the oracle read every key but that one.
+
+    The two featurizations are separate implementations on purpose -- the
+    trainer builds the categorical vocabulary from data, the oracle consumes it
+    -- so the pickle's spec is what keeps them in agreement. A width drift
+    reached sklearn as an unhelpful error at best and, on the `model_key` path,
+    as uniformly poor predictions with nothing raised.
+    """
+
+    def test_a_width_mismatch_names_both_widths(self, tmp_path):
+        import pickle
+
+        import numpy as np
+        from sklearn.dummy import DummyRegressor
+
+        from oracles._surrogate import SklearnOracle
+
+        # A real fitted estimator, so the pickle is the shape the trainer
+        # writes; only `n_features` is wrong.
+        model = DummyRegressor().fit(np.zeros((4, 16)), np.zeros(4))
+        path = tmp_path / "surrogate.pickle"
+        with open(path, "wb") as fh:
+            pickle.dump(
+                {
+                    "model": model,
+                    "featurization": {
+                        "radius": 2,
+                        "n_bits": 16,
+                        "use_counts": False,
+                        "descriptors": None,
+                        "n_features": 999,  # the lie this guard catches
+                    },
+                },
+                fh,
+            )
+
+        oracle = SklearnOracle(name="t", path=str(path))
+        with pytest.raises(ValueError) as raised:
+            oracle.predict(["CCO"])
+        message = str(raised.value)
+        assert "999" in message and "16" in message
+
+
+class TestNoveltyHasOneReferenceSet:
+    """
+    The in-run novelty and the reported novelty were measured against
+    different corpora, and the in-run one was systematically the flattering
+    one.
+
+    `Analyzer._load_training_smiles` read `constants.training_set` -- one split
+    -- while `src/metrics/_run.read_novelty_reference` read
+    `constants.novelty_reference_sets`, every training split in the
+    checkpoint's lineage, which is what CLAUDE.md defines novelty over. Every
+    goal-directed campaign resumes from a prior or a transfer arm, so the
+    lineage always holds more than one corpus and the two never agreed.
+
+    `compute_core_metrics` is a pure function with its own tests and was never
+    the bug: which list each caller handed it was. No locality.
+    """
+
+    def test_the_analyzer_reads_the_whole_lineage(self, tmp_path, monkeypatch):
+        from types import SimpleNamespace
+
+        import Analyzer as analyzer_module
+
+        task = tmp_path / "task.smi"
+        task.write_text("SMILES\nCCO\n")
+        base = tmp_path / "base.smi"
+        base.write_text("SMILES\nc1ccccc1\n")
+
+        monkeypatch.setattr(
+            analyzer_module,
+            "constants",
+            SimpleNamespace(
+                training_set=str(task),
+                novelty_reference_sets=[str(task), str(base)],
+            ),
+        )
+
+        got = analyzer_module.Analyzer._load_training_smiles(SimpleNamespace())
+        assert got == {"CCO", "c1ccccc1"}, (
+            "the Analyzer is measuring novelty against a shorter lineage than "
+            "metrics.json does, which can only move novelty upward"
+        )
+
+    def test_both_paths_resolve_it_the_same_way(self, tmp_path, monkeypatch):
+        """
+        The two call sites agree, including on the fallback for a job whose
+        resolved config carries no lineage.
+        """
+        from types import SimpleNamespace
+
+        import Analyzer as analyzer_module
+
+        from metrics import _run
+
+        only = tmp_path / "train.smi"
+        only.write_text("SMILES\nCCO\n")
+        stub = SimpleNamespace(training_set=str(only), novelty_reference_sets=None)
+
+        monkeypatch.setattr(analyzer_module, "constants", stub)
+        analyzer_side = analyzer_module.Analyzer._load_training_smiles(
+            SimpleNamespace()
+        )
+        molecules, corpora = _run.read_novelty_reference(stub)
+        metrics_side = set(molecules)
+        assert corpora == [str(only)]
+        assert analyzer_side == metrics_side
+
+
+class TestWarheadCapping:
+    """
+    The bug: `cap_attachment_points` promised "attachment points replaced by
+    hydrogen" and instead DELETED the dummy atom, leaving RDKit to backfill an
+    implicit hydrogen. That only works where the attachment atom is
+    implicit-H-capable, and the atoms a fragment is cut at often are not --
+    anything bracketed carries `noImplicit`, which covers every stereocenter and
+    every aromatic nitrogen. Measured over the 2,804 decomposed degraders in the
+    committed splitter cache, deletion produced 28 radical-bearing warheads
+    recorded as `ok` and 90 `capping_failed` that cap cleanly with a real
+    hydrogen.
+
+    The novelty consequence is why this is a metric test and not a chemistry
+    nicety: the two sides of a warhead comparison are cut differently. A
+    training warhead comes from a real degrader carrying stereochemistry at the
+    cut point and capped to a radical; a generated one is flat and capped
+    closed-shell. The same ligand then canonicalized to two strings and counted
+    as novel, and no `isomeric` setting suppresses it, because an unpaired
+    electron is not stereochemistry.
+    """
+
+    @staticmethod
+    def _radicals(smiles):
+        from rdkit import Chem
+
+        mol = Chem.MolFromSmiles(smiles)
+        assert mol is not None, f"capped fragment does not parse: {smiles}"
+        return sum(a.GetNumRadicalElectrons() for a in mol.GetAtoms())
+
+    def test_capping_a_stereocenter_leaves_no_radical(self):
+        from metrics._components import cap_attachment_points
+
+        capped = cap_attachment_points(
+            "Cn1nc(C2CCC(=O)NC2=O)c2ccc([C@H]3CC[C@H]([*:2])CC3)cc21"
+        )
+        assert capped is not None, "a stereocenter cut point must still cap"
+        assert self._radicals(capped) == 0
+
+    def test_capping_an_n_linked_heteroaryl_succeeds(self):
+        # This one returned None -- `capping_failed` -- because removing the
+        # dummy from an aromatic nitrogen leaves its valence short. The correct
+        # cap is [nH].
+        from metrics._components import cap_attachment_points
+
+        capped = cap_attachment_points(
+            "C=CC(=O)N[C@@H]1CN(c2nc(Nc3c(OC)nn([*:1])c3C)c3ncn(C)c3n2)C[C@H]1F"
+        )
+        assert capped is not None, "an N-linked heteroaryl cut point must cap"
+        assert "[nH]" in capped, f"expected an [nH] cap, got {capped}"
+        assert self._radicals(capped) == 0
+
+    def test_the_same_warhead_cut_with_and_without_stereo_caps_identically(self):
+        # The novelty-inflating asymmetry, directly.
+        from rdkit import Chem
+
+        from metrics._components import cap_attachment_points
+
+        stereo = "Cn1nc(C2CCC(=O)NC2=O)c2ccc([C@H]3CC[C@H]([*:2])CC3)cc21"
+        flat = Chem.MolToSmiles(
+            Chem.MolFromSmiles(stereo.replace("[C@H]", "C").replace("[C@@H]", "C"))
+        )
+
+        def flat_canonical(fragment):
+            capped = cap_attachment_points(fragment)
+            return Chem.MolToSmiles(Chem.MolFromSmiles(capped), isomericSmiles=False)
+
+        assert flat_canonical(stereo) == flat_canonical(flat), (
+            "a generated warhead identical to a training warhead must not "
+            "canonicalize differently because the training side carried stereo "
+            "at the cut point"
+        )
+
+
+class TestRingFreeMoleculesAreNotAScaffold:
+    """
+    The bug: RDKit returns the empty string as the Murcko scaffold of a molecule
+    with no ring system, and `_core` counted it with `if s is not None`, adding
+    one phantom scaffold to `n_scaffolds` whenever any acyclic molecule was in
+    the sample. `_budget.top100_scaffold_count` and `_components` both used
+    `if s` and excluded it, so two keys over the same molecules disagreed by
+    one: visible in the committed
+    `protac_goal_directed/jobs/smoke_rl/results/metrics.json`, where 34 unique
+    valid molecules report `n_scaffolds` 4 against `top100_scaffold_count` 3.
+    """
+
+    def test_an_acyclic_molecule_contributes_no_scaffold(self):
+        from metrics._core import bemis_murcko, compute_core_metrics
+
+        assert (
+            bemis_murcko("CCOC(=O)OC") == ""
+        ), "the empty string is RDKit's real answer for a ring-free molecule"
+
+        # Two acyclic molecules and one benzene: exactly one scaffold.
+        core = compute_core_metrics(
+            ["CCOC(=O)OC", "CCOCC", "c1ccccc1"],
+            n_sampled=3,
+            training_smiles=[],
+        )
+        assert core["n_scaffolds"] == 1, (
+            "only benzene has a ring system, so the two acyclic molecules must "
+            "not add a phantom scaffold between them"
+        )
+        assert core["n_no_ring_system"] == 2, (
+            "and the count is reported, so a low scaffold_diversity can be read "
+            "as 'mostly acyclic' rather than 'collapsed onto one scaffold'"
+        )

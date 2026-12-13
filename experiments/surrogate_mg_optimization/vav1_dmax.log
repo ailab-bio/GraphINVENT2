@@ -1,0 +1,24 @@
+* Read 49 rows from data/surrogates/glue_vav1_dmax.tsv
+  one-hot columns: ['cell_line', 'ligase']
+  feature width 2059: 2048 fingerprint (count) + 9 descriptors + 2 indicators
+* scaffold split: 39 train / 10 test
+* Held-out performance
+  RMSE    : 0.182   (mean-prediction baseline 0.215)
+  Spearman: 0.527
+  margin over baseline: 0.033 [95% bootstrap 0.000, 0.066] over 10 held-out compounds in 10 rows (clustered on compound)
+  beats the mean-prediction baseline: YES
+  R^2     : 0.283 against the mean-prediction baseline (the stated kill criterion); -0.196 against the test mean (sklearn r2_score)
+  MAE     : 0.158
+* Wrote experiments/surrogate_mg_optimization/vav1_dmax.pickle
+
+Use it by adding this to the 'oracles' block of a goal_directed config:
+  "vav1_dmax": {
+      "type": "sklearn",
+      "path": "experiments/surrogate_mg_optimization/vav1_dmax.pickle",
+      "output": "predict",
+      "transform": {"type": "clipped_linear", "low": 0.1, "high": 1.0},
+      "direction": "maximize"
+  }
+and naming it in 'score_components'. The featurization is stored in the pickle and the oracle reads it, so there is nothing to keep in sync by hand.
+
+THE TRANSFORM IS REQUIRED for a regression output and the oracle raises without one: the raw value is not a desirability, and the identity transform clamps to [0, 1] while this fit's labels span 0.08 to 0.99. Choose low and high on the label scale as a modeling decision and state them in the write-up; the bounds below are this fit's label range, not advice. Then re-derive success_threshold on the transformed [0, 1] scale, because success_rate compares the transformed composite.

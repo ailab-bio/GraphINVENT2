@@ -1,0 +1,24 @@
+* Read 10 rows from data/surrogates/glue_ck1a_pdc50.tsv
+  one-hot columns: ['cell_line', 'ligase']
+  feature width 2060: 2048 fingerprint (count) + 9 descriptors + 3 indicators
+* scaffold split: 8 train / 2 test
+* Held-out performance
+  RMSE    : 0.174   (mean-prediction baseline 0.182)
+  Spearman: 1.000
+  margin over baseline: 0.008 [95% bootstrap 0.001, 0.049] over 2 held-out compounds in 2 rows (clustered on compound)
+  beats the mean-prediction baseline: YES
+  R^2     : 0.087 against the mean-prediction baseline (the stated kill criterion); -0.168 against the test mean (sklearn r2_score)
+  MAE     : 0.136
+* Wrote experiments/surrogate_mg_optimization/ck1a_pdc50.pickle
+
+Use it by adding this to the 'oracles' block of a goal_directed config:
+  "ck1a_pdc50": {
+      "type": "sklearn",
+      "path": "experiments/surrogate_mg_optimization/ck1a_pdc50.pickle",
+      "output": "predict",
+      "transform": {"type": "clipped_linear", "low": 6.5, "high": 8.2},
+      "direction": "maximize"
+  }
+and naming it in 'score_components'. The featurization is stored in the pickle and the oracle reads it, so there is nothing to keep in sync by hand.
+
+THE TRANSFORM IS REQUIRED for a regression output and the oracle raises without one: the raw value is not a desirability, and the identity transform clamps to [0, 1] while this fit's labels span 6.51 to 8.22. Choose low and high on the label scale as a modeling decision and state them in the write-up; the bounds below are this fit's label range, not advice. Then re-derive success_threshold on the transformed [0, 1] scale, because success_rate compares the transformed composite.

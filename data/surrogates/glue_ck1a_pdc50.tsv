@@ -1,0 +1,11 @@
+smiles	pdc50	cell_line	ligase	poi	poi_raw	n_replicates
+COc1ccccc1C(NC(=O)c1ccc2c(c1)CN(C1CCC(=O)NC1=O)C2=O)C1CC1	7.1818	.	crbn	CSNK1A1	CK1α	1
+O=C1CCC(N2Cc3cc(C(=O)NC(c4ccc(Cl)cc4F)C4CC4)ccc3C2=O)C(=O)N1	6.5467	.	crbn	CSNK1A1	CK1α	1
+O=C1CCC(N2Cc3cc(C(=O)NC(c4ncccc4Cl)C4CC4)ccc3C2=O)C(=O)N1	7.1851	.	crbn	CSNK1A1	CK1α	1
+O=C1CCC(N2Cc3cc(C(=O)N[C@H](c4c(F)cccc4F)C4CC4)ccc3C2=O)C(=O)N1	6.9101	.	crbn	CSNK1A1	CK1α	1
+O=C1CCC(N2Cc3cc(C(=O)N[C@H](c4ccc(F)cc4)C4CC4)ccc3C2=O)C(=O)N1	6.7545	.	crbn	CSNK1A1	CK1α	1
+O=C1CCC(N2Cc3cc(C(=O)N[C@H](c4ccc(F)cc4Cl)C4CC4)ccc3C2=O)C(=O)N1	6.5331	.	crbn	CSNK1A1	CK1α	1
+O=C1CCC(N2Cc3cc(C(=O)N[C@H](c4ccccc4Cl)C4CC4)ccc3C2=O)C(=O)N1	6.8539	.	crbn	CSNK1A1	CK1α	1
+O=C1CCC(N2Cc3cc(C(=O)N[C@H](c4ccccc4F)C4CC4)ccc3C2=O)C(=O)N1	6.5114	.	crbn	CSNK1A1	CK1α	1
+O=C1CCC(N2Cc3cc(C(=O)N[C@H](c4ncccc4Cl)C4CCC4)ccc3C2=O)C(=O)N1	6.8633	.	crbn	CSNK1A1	CK1α	1
+O=C1CCC(N2Cc3cc(Nc4noc5ccccc45)ccc3C2=O)C(=O)N1	8.2218	hek293	crbn	CSNK1A1	CK1α	1

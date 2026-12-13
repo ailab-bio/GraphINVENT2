@@ -5,7 +5,10 @@ Contains various miscellaneous useful functions.
 import ast
 import csv
 import datetime
+import os
+import pickle
 import re
+import signal
 import subprocess
 import sys
 from collections import namedtuple
@@ -26,10 +29,16 @@ from rdkit.Chem import MolToSmiles
 from torch.utils.tensorboard import SummaryWriter
 
 
-def get_feature_vector_indices() -> list:
+def get_feature_vector_indices(vocabulary: namedtuple = None) -> list:
     """
     Gets the indices of the different segments of the feature vector. The
     indices are analogous to the lengths of the various segments.
+
+    Args:
+    ----
+        vocabulary (namedtuple) : The constants whose feature widths to use.
+            Defaults to the resolved global, which is what every production
+            caller wants.
 
     Returns:
     -------
@@ -37,15 +46,27 @@ def get_feature_vector_indices() -> list:
           segments used in the feature vector representations of nodes in
           `MolecularGraph`s. These segments are, in order, atom type, formal
           charge, number of implicit Hs, and chirality.
+
+    The parameter exists because this read the module-level `constants`
+    unconditionally, which made a `MolecularGraph` built with its own
+    `constants` argument silently use a different vocabulary for this one
+    computation. The segment offsets it returns are what
+    `get_nonzero_feature_indices` subtracts to locate an atom's type, charge and
+    hydrogen count, so a mismatch does not raise -- it writes the action
+    probabilities at the wrong offsets and corrupts the training target. In
+    production there is one global and the two always agreed, so nothing ever
+    showed; it also made `PreprocessingGraph` impossible to exercise in
+    isolation, and no test reached this path until one did.
     """
-    idc = [constants.n_atom_types, constants.n_formal_charge]
+    vocabulary = vocabulary if vocabulary is not None else constants
+    idc = [vocabulary.n_atom_types, vocabulary.n_formal_charge]
 
     # indices corresponding to implicit H's and chirality are optional (below)
-    if not constants.use_explicit_H and not constants.ignore_H:
-        idc.append(constants.n_imp_H)
+    if not vocabulary.use_explicit_H and not vocabulary.ignore_H:
+        idc.append(vocabulary.n_imp_H)
 
-    if constants.use_chirality:
-        idc.append(constants.n_chirality)
+    if vocabulary.use_chirality:
+        idc.append(vocabulary.n_chirality)
 
     return np.cumsum(idc).tolist()
 
@@ -96,7 +117,7 @@ def get_last_epoch() -> str:
 def get_restart_epoch() -> Union[int, str]:
     """
     Gets the restart epoch e.g. epoch for the last saved model state
-    (`model_restart.pth`). Will simply return zero if called outside of a
+    (`model_restart.pth`). Returns zero if called outside of a
     restart job.
 
     Returns:
@@ -233,13 +254,31 @@ def one_hot_encode(x: Union[str, int], allowable_set: list) -> Iterator[int]:
         Generator of ints representing the one-hot vector.
 
     Raises:
-        Exception: If `x` is not in `allowable_set`.
+        ValueError: If `x` is not in `allowable_set`.
     """
     if x not in set(allowable_set):  # use set for speedup over list
-        raise Exception(
-            f"Input {x} not in allowable set {allowable_set}. Add {x} to "
-            f"allowable set in either a) `features.py` or b) your submission "
-            f"script (`submit.py`) and run again."
+        # The remediation this message gives has to be the one that works. It
+        # used to say "add it to the allowable set in either `features.py` or
+        # your submission script (`submit.py`)": there is no `features.py`
+        # anywhere in this repository, and `submit.py` takes one job directory
+        # and a flag. The feature vocabulary is DERIVED, by scanning the corpus
+        # during `preprocess` and recording the result in the split's
+        # `preprocessing.yaml`, and every later job reads it from there -- or,
+        # when resuming or transferring, from the checkpoint, which locks it.
+        # So the only paths that reach this are a corpus carrying a value the
+        # recorded vocabulary does not, which is what a transfer pair does when
+        # the task corpus has an element the base corpus lacked.
+        raise ValueError(
+            f"{x!r} is not in the recorded feature vocabulary "
+            f"{list(allowable_set)}.\n"
+            "That vocabulary is derived from the corpus by `preprocess` and "
+            "recorded in the split's `preprocessing.yaml`; a job that resumes "
+            "or transfers reads it from the checkpoint instead, where it is "
+            "fixed by the architecture.\n"
+            "So this corpus carries something the vocabulary does not. Either "
+            "preprocess this corpus into its own `dataset_dir`, or drop the "
+            "offending molecules -- the vocabulary of an existing checkpoint "
+            "cannot be widened without retraining it."
         )
     one_hot_generator = (int(x == s) for s in allowable_set)
     return one_hot_generator
@@ -298,9 +337,120 @@ def suppress_warnings() -> None:
     RDLogger.logger().setLevel(RDLogger.CRITICAL)
     filterwarnings(action="ignore", category=UserWarning)
     filterwarnings(action="ignore", category=FutureWarning)
-    # could instead suppress ALL warnings with:
+    # could instead suppress all warnings with:
     # `filterwarnings(action="ignore")`
     # but choosing not to do this
+
+
+_stop_signal: list = []
+
+
+def install_stop_on_signal() -> None:
+    """
+    Ask the training loops to checkpoint and exit on SIGTERM or SIGUSR1.
+
+    SLURM sends SIGTERM when a job is canceled or hits its walltime, and
+    ``--signal=USR1@<seconds>`` in the batch script sends SIGUSR1 that many
+    seconds before the walltime. Python's default for both is to die on the
+    spot, so a job killed at 99% of a 24-hour allocation left whatever the last
+    `sample_every` or milestone checkpoint happened to be and nothing else --
+    no final agent, no `metrics.json`, and for a budget-capped campaign no
+    record of the spend, since all of those are written after the loop.
+
+    CLAUDE.md's walltimes are CPU extrapolations applied to GPU runs, so being
+    wrong about one is expected rather than exceptional; this makes being wrong
+    cost the time since the last step instead of the whole allocation.
+
+    The handler only sets a flag. Checkpointing from inside a signal handler
+    would run `torch.save` at an arbitrary point in the step -- mid-backward,
+    or mid-write of another checkpoint -- so the loops test the flag at their
+    own step boundary, where the model and the optimizer agree.
+    """
+
+    def request_stop(signum: int, _frame) -> None:
+        if not _stop_signal:
+            _stop_signal.append(signum)
+            print(
+                f"\n* {signal.Signals(signum).name} received. Finishing the "
+                "current step, then checkpointing and writing results. Send it "
+                "again to abort immediately.",
+                flush=True,
+            )
+        else:
+            # A second signal means whoever sent it wants the process gone.
+            signal.signal(signum, signal.SIG_DFL)
+            os.kill(os.getpid(), signum)
+
+    for sig in (signal.SIGTERM, signal.SIGUSR1):
+        signal.signal(sig, request_stop)
+
+
+def stop_requested() -> bool:
+    """Whether a stop signal has arrived since `install_stop_on_signal`."""
+    return bool(_stop_signal)
+
+
+def stop_signal_name() -> str:
+    """The name of the signal that asked for the stop, for the log line."""
+    return signal.Signals(_stop_signal[0]).name if _stop_signal else "none"
+
+
+def orient_dative_bond(
+    molecule: "rdkit.Chem.Mol", begin: int, end: int, acceptors: frozenset
+) -> Union[Tuple[int, int], None]:
+    """
+    Point a dative bond from the donor at the metal, or report that it cannot be.
+
+    A dative bond is DIRECTIONAL and the stored edge tensor is not: it is
+    symmetric by construction, so `edge_features[i, j]` and `edge_features[j, i]`
+    are the same bond and the direction is not in the graph at all. RDKit does
+    not treat that direction as cosmetic -- `BondType.DATIVE` contributes to the
+    valence of the atom it points AT and not to the one it comes from -- so a
+    bond reconstructed backwards makes the ligand hypervalent and the metal
+    electron-poor, sanitizes cleanly, and yields a different molecule.
+
+    In coordination chemistry the acceptor is always the metal, so the direction
+    is recoverable from the two elements. When it is not -- both atoms metals, or
+    neither -- it genuinely is not recoverable, and this returns None so each
+    caller can apply its own policy: preprocessing raises, because a curated
+    corpus containing such a bond is a corpus error, while generation counts the
+    molecule invalid, because a model proposing a dative bond between two carbons
+    has proposed nonsense and that is what the validity funnel is for.
+
+    One function for all three reconstruction sites -- `MolecularGraph`, and the
+    two generators' own `_graph_to_mol` -- because it was implemented in the
+    first and not the other two, and generated metal complexes came out with
+    their coordination reversed in silence.
+
+    Returns:
+    -------
+        (begin, end) ordered donor -> metal, or None when undecidable.
+    """
+    begin_is_metal = molecule.GetAtomWithIdx(begin).GetSymbol() in acceptors
+    end_is_metal = molecule.GetAtomWithIdx(end).GetSymbol() in acceptors
+    if begin_is_metal == end_is_metal:
+        return None
+    return (end, begin) if begin_is_metal else (begin, end)
+
+
+def save_checkpoint(obj: dict, path: str) -> None:
+    """
+    Write a checkpoint so that an interrupted write cannot be mistaken for one.
+
+    `torch.save` straight to the destination leaves a truncated file if the
+    process dies mid-write, and `get_restart_epoch` selects by filename: a
+    half-written `model_restart_<n>.pth` is the newest checkpoint, so the
+    restart that the interruption was supposed to survive picks it and fails on
+    an unpickling error far from the cause. Writing beside it and renaming
+    makes the destination either the previous checkpoint or the complete new
+    one, since `os.replace` is atomic within a filesystem.
+
+    This matters most for exactly the checkpoints written under a stop signal,
+    where the walltime that prompted the write may expire during it.
+    """
+    temp_path = f"{path}.partial"
+    torch.save(obj=obj, f=temp_path, pickle_protocol=pickle.HIGHEST_PROTOCOL)
+    os.replace(temp_path, path)
 
 
 def write_last_molecule_idx(
@@ -364,16 +514,48 @@ def _build_run_info(device: str | None = None) -> dict:
 
 
 def _split_notes() -> dict:
-    """Extra split facts the splitter measured, if it measured any."""
-    try:
-        from DataProcessor import LAST_SPLIT_NOTES
+    """
+    Extra split facts the splitter measured, if it measured any.
 
-        return dict(LAST_SPLIT_NOTES)
-    except Exception:
-        return {}
+    No `try`/`except` around the import. `LAST_SPLIT_NOTES` is a plain module
+    global, so there is nothing here that legitimately fails -- and this is the
+    only path by which `n_without_warhead_scaffold` reaches
+    `preprocessing.yaml`. CLAUDE.md states the no-shared-warhead guarantee
+    "over the molecules that yielded one", so swallowing an import error left
+    the recorded split asserting that guarantee with its denominator missing.
+    """
+    from DataProcessor import LAST_SPLIT_NOTES
+
+    return dict(LAST_SPLIT_NOTES)
 
 
-def write_preprocessing_parameters(params: namedtuple, n_oversized: int = 0) -> None:
+def _split_molecule_count(split_dir: Path, split: str, split_counts: dict) -> int:
+    """
+    How many molecules one split holds.
+
+    Taken from the splitter when it just ran, because it already counted them.
+    Otherwise -- a pre-split directory the user supplied, which is the only
+    other case -- the file is parsed, format-aware.
+
+    This counted LINES of `<split>.smi` until 2026-12-12, which was wrong twice
+    over: one too many for any split carrying a property header, and zero for a
+    connection-table corpus, where it recorded `n_train: 0` beside a split that
+    held molecules.
+    """
+    import parameters.load as load
+
+    if split_counts is not None and split in split_counts:
+        return int(split_counts[split])
+    for suffix in (".smi", ".sdf"):
+        path = split_dir / f"{split}{suffix}"
+        if path.exists():
+            return sum(1 for mol in load.molecules(str(path)) if mol is not None)
+    return 0
+
+
+def write_preprocessing_parameters(
+    params: namedtuple, n_oversized: int = 0, split_counts: dict = None
+) -> None:
     """
     Record how a dataset was preprocessed, in ``preprocessing.yaml``.
 
@@ -395,6 +577,16 @@ def write_preprocessing_parameters(params: namedtuple, n_oversized: int = 0) -> 
             "use_chirality",
             "use_explicit_H",
             "ignore_H",
+            # Both of these change `n_edge_features` and so the width of every
+            # stored tensor, which is why both are in `config.SHAPE_KEYS`.
+            # `use_dative_bonds` was absent here until 2026-12-12 while being in
+            # SHAPE_KEYS, so the guard that compares a dataset's feature
+            # vocabulary against a checkpoint's had nothing to compare and could
+            # not fire: training on a dative dataset without the flag built a
+            # four-channel model, loaded a five-channel HDF5, and failed as
+            # `size of tensor a (3801) must match tensor b (3041)` inside
+            # `kl_div`, several frames from the cause.
+            "use_dative_bonds",
             # The decoding route fixes the subgraph sequence, and the ORDER of
             # conditioning["properties"] fixes the meaning of each slot in the
             # stored condition vectors.
@@ -408,7 +600,12 @@ def write_preprocessing_parameters(params: namedtuple, n_oversized: int = 0) -> 
         "seed": params.seed,
         "train_frac": params.train_frac,
         "valid_frac": params.valid_frac,
+        # The corpus this split set was made from, whichever format it was in.
+        # `smiles_file` alone recorded `null` for an SDF corpus, so the
+        # authoritative record of how the splits were made named no input at
+        # all.
         "smiles_file": params.smiles_file,
+        "sdf_file": getattr(params, "sdf_file", None),
         # Molecules above max_n_nodes, dropped before splitting. Part of the
         # split record because the dataset is not the input file without it.
         "n_dropped_oversized": n_oversized,
@@ -416,11 +613,7 @@ def write_preprocessing_parameters(params: namedtuple, n_oversized: int = 0) -> 
         # and so sit outside the no-shared-warhead guarantee.
         **_split_notes(),
         **{
-            f"n_{split}": (
-                sum(1 for _ in open(split_dir / f"{split}.smi"))
-                if (split_dir / f"{split}.smi").exists()
-                else 0
-            )
+            f"n_{split}": _split_molecule_count(split_dir, split, split_counts)
             for split in ("train", "valid", "test")
         },
     }
@@ -491,7 +684,7 @@ def write_graphs_to_smi(
                 # An open shell is not a molecule anyone can order, and RDKit
                 # sanitizes a radical without complaint: an atom whose bonds
                 # and predicted hydrogens fall short of its valence becomes a
-                # radical centre and passes. Measured on the first toy runs,
+                # radical center and passes. Measured on the first toy runs,
                 # 253 of 253 "valid" generated molecules carried unpaired
                 # electrons, methylidyne `[CH]` among them, and every validity,
                 # uniqueness, novelty, diversity and synthesizability number
@@ -705,8 +898,13 @@ def save_training_set_properties(training_set_properties: dict) -> None:
     ----
         training_set_properties (dict) : The properties of the training set.
     """
-    training_set = constants.training_set  # path to "train.smi"
-    dict_path = f"{training_set[:-4]}.csv"
+    # `with_suffix`, not slicing. This stripped a fixed four characters while
+    # `Workflow.load_training_set_properties` stripped three and re-added
+    # "csv"; the two agree only because every corpus suffix happens to be three
+    # letters, so a `.mol2` corpus would have made the writer and the reader
+    # disagree on the filename.
+    training_set = Path(constants.training_set)  # train.smi or train.sdf
+    dict_path = str(training_set.with_suffix(".csv"))
 
     with open(dict_path, "w") as csv_file:
         csv_writer = csv.writer(csv_file, delimiter=";")
@@ -897,7 +1095,7 @@ def _warm_start_conditional(model: torch.nn.Module, state_dict: dict) -> None:
     * the first linear layer of ``fAddNet2``, ``fConnNet2`` and ``fTermNet2``,
       whose input grew by ``condition_embedding_dim`` because the condition
       embedding is concatenated onto the graph embedding.  The concatenation
-      puts the condition **last**, so the new input columns are the trailing
+      puts the condition last, so the new input columns are the trailing
       ones and the pretrained columns keep their meaning.
 
     The virtual-edge message network is *not* in that list: the message nets are
@@ -915,7 +1113,7 @@ def _warm_start_conditional(model: torch.nn.Module, state_dict: dict) -> None:
     the comparison in the conditional experiments a measurement of
     conditioning rather than of a different initialization.
 
-    One consequence worth knowing before reading a training curve.  The zeroed
+    One consequence for reading a training curve.  The zeroed
     readout columns receive gradient on the first backward pass, because the
     gradient of a weight is its input times the upstream gradient and the
     condition embedding is not zero.  The condition *encoder* does not: the
@@ -928,7 +1126,7 @@ def _warm_start_conditional(model: torch.nn.Module, state_dict: dict) -> None:
     target = model.state_dict()
     loaded, grown, zeroed, fresh = [], [], [], []
 
-    # The ONLY tensors a conditional warm start may reshape, and by exactly how
+    # The only tensors a conditional warm start may reshape, and by exactly how
     # much. Naming them explicitly rather than accepting any tensor that merely
     # fits keeps a genuine architecture difference an error: a permissive rule
     # that zero-padded whatever was too small would quietly accept a checkpoint
@@ -962,7 +1160,7 @@ def _warm_start_conditional(model: torch.nn.Module, state_dict: dict) -> None:
                 "would produce a partly initialized model rather than a warm "
                 "start."
             )
-        # The condition embedding is concatenated AFTER the graph embedding, so
+        # The condition embedding is concatenated after the graph embedding, so
         # the new columns are the trailing ones and every pretrained column
         # keeps its meaning. They are zeroed, never left at random.
         destination.zero_()

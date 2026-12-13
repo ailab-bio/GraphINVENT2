@@ -11,7 +11,7 @@ a decomposition, which comes from PROTAC-Splitter (Ribes et al., J. Cheminform.
 component metrics are computed only over the molecules that split: a falling
 split rate otherwise masquerades as improving component quality.
 
-**PROTAC-Splitter runs in its own interpreter**, not in ours. Its XGBoost
+PROTAC-Splitter runs in its own interpreter, not in ours. Its XGBoost
 edge-classifier was pickled under `xgboost<3`, and loading it under the
 `xgboost>=3.2` this project needs for aarch64 GPU support fails with
 `'XGBModel' object has no attribute 'feature_weights'`. The two pins are
@@ -32,6 +32,7 @@ from pathlib import Path
 from ._core import (
     ECFP4_BITS,
     ECFP4_RADIUS,
+    MissingInput,
     bemis_murcko,
     compute_core_metrics,
     ecfp4,
@@ -43,14 +44,29 @@ SPLITTER_PYTHON = TOOLS / "PROTAC-Splitter" / ".venv" / "bin" / "python"
 # roughly 12 hours and a warhead_scaffold split needs every molecule
 # decomposed once. The cache is keyed by splitter model and by isomeric
 # canonical SMILES, and lives under tools/ rather than in a home directory.
-SPLITTER_MODEL = "adaptive"
+# `xgboost` selects the published graph edge classifier, which
+# PROTAC-Splitter 1.5.0 pulls from the Hub at
+# `ailab-bio/PROTAC-Splitter-XGBoost` (joblib, sha256 f0cc4191..., 512-bit
+# Morgan r6 with 50 SVD components, per its manifest.json) into
+# SPLITTER_HF_HOME. Changed from "adaptive" on 2026-11-14 on the instruction
+# to score against the lab's published models rather than a locally-chosen
+# strategy.
+#
+# It costs decomposition coverage and that is not a detail: on the 500-degrader
+# concordance set below, adaptive decomposed 492 and xgboost 472, so ~4% of
+# molecules that previously yielded components now record a split failure
+# instead. `split_success_rate` is reported beside every component metric
+# precisely so that drop is visible rather than read as worse chemistry, and
+# component metrics are denominated over molecules that split. Any number
+# computed before this change is not comparable with one computed after it.
+SPLITTER_MODEL = "xgboost"
 SPLITTER_CACHE = TOOLS / "splitter-cache"
 
 # The concordance between the two splitter models, which every absolute
 # component-level number has to be read against. On 500 real degraders adaptive
 # decomposed 492 and xgboost 472, the second a strict subset of the first, and
 # the two return identical fragments for 329 of the 472 both decomposed: 69.7%.
-# NEITHER MODEL IS GROUND TRUTH, so that is a concordance and not an accuracy,
+# Neither model is ground truth, so that is a concordance and not an accuracy,
 # and it bounds how much confidence a component metric deserves.
 #
 # It is emitted beside every component metric because the detector that carries
@@ -114,8 +130,8 @@ def splitter_workers() -> int:
         n = 1000                     2.045 s per molecule, marginal
 
     So the fixed cost is about 21 s and the per-molecule cost about 2.0 s, with
-    an order of magnitude of variance between molecules. **Inference dominates
-    the fixed cost by a hundred to one**, which is why this is a process pool
+    an order of magnitude of variance between molecules. Inference dominates
+    the fixed cost by a hundred to one, which is why this is a process pool
     and not a larger batch: batching is already done -- one invocation per call
     -- and at 1,000 molecules it amortizes 21 s over 2,040 s of work, or 1%.
     There is nothing left there. Parallelism is the only lever, and k workers
@@ -211,6 +227,25 @@ def cap_attachment_points(fragment_smiles: str) -> str | None:
     low, and `warhead_sa_score_mean` against a score systematically too high.
 
     Returns None when the capped fragment will not parse.
+
+    The dummy is turned INTO a hydrogen rather than deleted. Deleting it and
+    relying on RDKit to backfill an implicit hydrogen only works where the
+    attachment atom is implicit-H-capable, and the atoms a fragment is cut at
+    frequently are not: anything written in brackets carries `noImplicit`, which
+    covers every stereocenter (`[C@@H]`), every charged atom (`[NH2+]`) and every
+    aromatic nitrogen. Deleting the neighbor of one of those leaves the valence
+    short, so the fragment came back as a radical or failed to sanitize at all.
+    Measured over the 2,804 decomposed degraders in `tools/splitter-cache`,
+    deletion produced 28 radical-bearing warheads recorded as `ok` and 90
+    `capping_failed` that cap cleanly with a real hydrogen.
+
+    A radical matters beyond its own molecule, because the two sides of a
+    warhead comparison are cut differently: a training warhead comes from a real
+    degrader whose SMILES carries stereochemistry at the cut point and so caps to
+    a radical, while a generated one is flat and caps closed-shell. The same
+    ligand then canonicalizes to two different strings and counts as novel, and
+    no `isomeric` setting suppresses it, because an unpaired electron is not
+    stereochemistry.
     """
     from rdkit import Chem
 
@@ -220,23 +255,27 @@ def cap_attachment_points(fragment_smiles: str) -> str | None:
     if mol is None:
         return None
     editable = Chem.RWMol(mol)
-    # Reverse order: removing an atom renumbers the ones after it.
-    for atom in sorted(
-        (a for a in editable.GetAtoms() if a.GetAtomicNum() == 0),
-        key=lambda a: a.GetIdx(),
-        reverse=True,
-    ):
-        editable.RemoveAtom(atom.GetIdx())
+    for atom in editable.GetAtoms():
+        if atom.GetAtomicNum() != 0:
+            continue
+        atom.SetAtomicNum(1)
+        # The map number would otherwise be written back out as `[H:2]`, and a
+        # mapped hydrogen is not removable, so the cap would survive as an
+        # explicit atom and defeat the comparison this function exists for.
+        atom.SetAtomMapNum(0)
+        atom.SetIsotope(0)
+        atom.SetFormalCharge(0)
+        atom.SetNoImplicit(False)
+        atom.SetNumExplicitHs(0)
     try:
         capped = editable.GetMol()
         Chem.SanitizeMol(capped)
-    except Exception:
+        # Folds each cap into its neighbor's hydrogen count, which is what makes
+        # the capped fragment comparable to a reference ligand drawn without one.
+        capped = Chem.RemoveHs(capped)
+    except Chem.rdchem.MolSanitizeException:
         return None
     return Chem.MolToSmiles(capped) or None
-
-
-class MissingInput(Exception):
-    """A metric's input is absent. The message says which and where from."""
 
 
 def _cache_path(model: str) -> Path:
@@ -249,9 +288,18 @@ def _load_cache(model: str) -> dict:
         return {}
     try:
         return json.loads(path.read_text())
-    except json.JSONDecodeError:
-        # A truncated cache is a cache, not a crash: rebuild it.
-        return {}
+    except json.JSONDecodeError as error:
+        # Raised, not rebuilt. Returning {} here silently discarded every
+        # decomposition in the file -- up to twelve hours of splitter time by
+        # this module's own estimate -- and charged it to the next run with
+        # nothing in the log saying so. A truncated cache means a previous run
+        # was killed mid-write, which is worth knowing about.
+        raise MissingInput(
+            f"The splitter cache at {path} is not valid JSON ({error}). It was "
+            "most likely truncated by a run that was killed while writing it. "
+            "Delete it to rebuild from scratch, which costs the full "
+            "decomposition time for this model, or restore it from a backup."
+        ) from error
 
 
 def _save_cache(model: str, cache: dict) -> None:
@@ -259,13 +307,15 @@ def _save_cache(model: str, cache: dict) -> None:
     _cache_path(model).write_text(json.dumps(cache, sort_keys=True))
 
 
-def decompose(smiles_list: list, *, model: str = SPLITTER_MODEL) -> list:
+def decompose_with_reasons(smiles_list: list, *, model: str = SPLITTER_MODEL) -> list:
     """
     Decompose each molecule into its POI warhead, linker and E3 ligand.
 
-    Returns one dict per input with keys `poi`, `linker` and `e3`, or None where
-    the decomposition failed or did not yield exactly three fragments. Use
-    `decompose_with_reasons` when the reason matters.
+    Returns one entry per input, in order: either the three-fragment dict with
+    keys `poi`, `linker` and `e3`, or `{"failed": "<reason>"}`. `decompose` is
+    this function with the reasons flattened to None, for the callers that need
+    only the verdict; both share one subprocess run and one cache, and this is
+    the one that does the work.
 
     Only distinct molecules reach the splitter, and results are cached on disk
     under `tools/splitter-cache/<model>.json`, because the call costs seconds
@@ -291,11 +341,7 @@ def decompose(smiles_list: list, *, model: str = SPLITTER_MODEL) -> list:
     cache = _load_cache(model)
     pending = [s for s in dict.fromkeys(smiles_list) if s and s not in cache]
     if not pending:
-        # Through `_fragments_or_none` like every other return, because the
-        # cache now stores a failure as its reason rather than as None, and a
-        # caller handed `{"failed": ...}` would read it as a successful split
-        # and then fail on the missing fragment keys.
-        return [_fragments_or_none(cache.get(s)) for s in smiles_list]
+        return [_entry_or_reason(cache.get(s)) for s in smiles_list]
     print(
         f"* PROTAC-Splitter ({model}): {len(pending)} molecules to decompose, "
         f"{len(smiles_list) - len(pending)} served from cache.",
@@ -351,21 +397,23 @@ def decompose(smiles_list: list, *, model: str = SPLITTER_MODEL) -> list:
     with ThreadPoolExecutor(max_workers=len(running)) as pool:
         finished = list(pool.map(talk, zip(running, chunks)))
 
-    results = []
-    for returncode, chunk, stdout, stderr in finished:
-        if returncode != 0:
-            tail = (stderr or stdout).strip().splitlines()[-5:]
-            raise MissingInput(
-                "PROTAC-Splitter failed to run:\n    " + "\n    ".join(tail)
-            )
-        results.append((chunk, stdout))
-
     # A failed split carries its reason rather than a bare None, so a falling
     # split rate can be explained without re-running anything. The reason is
     # kept in the cache too: it is the only record of why a molecule did not
     # decompose, and discarding it meant a sparse component table could not be
     # read without a re-run that costs hours.
-    for chunk, stdout in results:
+    #
+    # Every chunk that came back is banked before a failed one is reported.
+    # Raising first threw away the healthy workers' output: with eight
+    # interpreters over a 2,000-molecule set, one dying on an oversized PROTAC
+    # or a transient Hub error discarded the other seven's work, up to an hour
+    # of splitter time, and charged it again to the next run.
+    failures: list = []
+    for returncode, chunk, stdout, stderr in finished:
+        if returncode != 0:
+            tail = (stderr or stdout).strip().splitlines()[-5:]
+            failures.append("\n    ".join(tail))
+            continue
         payload = None
         # The last parseable line is the payload; the library prints progress
         # before it.
@@ -376,11 +424,20 @@ def decompose(smiles_list: list, *, model: str = SPLITTER_MODEL) -> list:
                 continue
             break
         if payload is None:
-            raise MissingInput("PROTAC-Splitter produced no parseable output.")
+            failures.append("produced no parseable output")
+            continue
         for smi, entry in zip(chunk, payload):
             cache[smi] = entry
-    _save_cache(model, cache)
-    return [_fragments_or_none(cache.get(s)) for s in smiles_list]
+
+    if cache:
+        _save_cache(model, cache)
+    if failures:
+        raise MissingInput(
+            f"PROTAC-Splitter failed in {len(failures)} of {len(finished)} "
+            "interpreters; what the others decomposed is cached:\n    "
+            + "\n    ".join(failures)
+        )
+    return [_entry_or_reason(cache.get(s)) for s in smiles_list]
 
 
 def _fragments_or_none(entry) -> dict | None:
@@ -390,31 +447,36 @@ def _fragments_or_none(entry) -> dict | None:
     return entry if all(entry.get(r) for r in ("poi", "linker", "e3")) else None
 
 
-def decompose_with_reasons(smiles_list: list, *, model: str = SPLITTER_MODEL) -> list:
-    """
-    `decompose`, but each failure comes back as its reason rather than as None.
+def _entry_or_reason(entry) -> dict:
+    """One cache entry as either its three fragments or `{"failed": reason}`."""
+    if entry is None:
+        # Written by a cache from before the reasons were kept, or a molecule
+        # the splitter was never asked about.
+        return {"failed": "no_prediction"}
+    if isinstance(entry, dict) and "failed" in entry:
+        return entry
+    if _fragments_or_none(entry) is None:
+        return {"failed": "malformed_prediction"}
+    return entry
 
-    One entry per input: either the three-fragment dict, or
-    `{"failed": "<reason>"}`. The per-molecule component record needs the
-    reason, and the aggregate rates need only the verdict, so the two callers
-    share one subprocess run and one cache.
+
+def decompose(smiles_list: list, *, model: str = SPLITTER_MODEL) -> list:
     """
-    decompose(smiles_list, model=model)
-    cache = _load_cache(model)
-    out: list = []
-    for smi in smiles_list:
-        entry = cache.get(smi)
-        if entry is None:
-            # Written by a cache from before the reasons were kept, or a
-            # molecule the splitter was never asked about.
-            out.append({"failed": "no_prediction"})
-        elif isinstance(entry, dict) and "failed" in entry:
-            out.append(entry)
-        elif _fragments_or_none(entry) is None:
-            out.append({"failed": "malformed_prediction"})
-        else:
-            out.append(entry)
-    return out
+    `decompose_with_reasons`, with each failure flattened to None.
+
+    One entry per input: the three-fragment dict, or None where the molecule
+    did not decompose. For the callers that need only the verdict.
+
+    This used to be the function that did the work, and
+    `decompose_with_reasons` called it and then re-read the cache from disk to
+    recover the reasons that call had just discarded -- a second full parse of
+    a multi-megabyte JSON file on every one of the six-odd calls a bifunctional
+    conditional job makes.
+    """
+    return [
+        _fragments_or_none(entry)
+        for entry in decompose_with_reasons(smiles_list, model=model)
+    ]
 
 
 def warhead_of(fragment_smiles: str | None) -> tuple:
@@ -572,7 +634,7 @@ def compute_component_metrics(
     Returns `(metrics, records)`. The records go to
     `results/component_records.json`.
 
-    TWO DENOMINATORS, NOT ONE. `split_success_rate` is stage one only: the
+    Two denominators, not one. `split_success_rate` is stage one only: the
     fraction of the sample PROTAC-Splitter decomposed into three fragments.
     `warhead_usable_rate` is stage two: of those, the fraction whose POI
     fragment survived capping and canonicalization into a molecule that can be
@@ -596,9 +658,20 @@ def compute_component_metrics(
     split_ok = [r for r in records if r["split_status"] == "ok"]
     usable = [r for r in split_ok if r["status"] == "ok"]
 
+    # A failed split reports its own reason. Collapsing every non-`ok`
+    # `split_status` to `no_prediction` made `malformed_prediction`
+    # unreachable in the counts although `decompose_with_reasons` produces it,
+    # and lost the distinction the two-denominator design exists for: "the
+    # splitter never predicted" and "the splitter predicted something
+    # unusable" are different problems with different fixes.
     status_counts: dict = {}
     for record in records:
-        key = record["status"] if record["split_status"] == "ok" else "no_prediction"
+        if record["split_status"] == "ok":
+            key = record["status"]
+        elif record["split_status"] in WARHEAD_STATUSES:
+            key = record["split_status"]
+        else:
+            key = "no_prediction"
         status_counts[key] = status_counts.get(key, 0) + 1
 
     results: dict = {
@@ -610,7 +683,7 @@ def compute_component_metrics(
         "warhead_fingerprint_radius": ECFP4_RADIUS,
         "warhead_fingerprint_bits": ECFP4_BITS,
         "split_status_counts": status_counts,
-        "e3_similarity_floor": e3_similarity_floor_for_report(),
+        "e3_similarity_floor": E3_SIMILARITY_FLOOR,
         "ecfp4_radius": ECFP4_RADIUS,
         **provenance,
     }
@@ -640,7 +713,14 @@ def compute_component_metrics(
         training_smiles=training_warheads,
         isomeric=isomeric,
     )
-    warhead_core.pop("_filter_unavailable", None)
+    # The core table's own null reasons, kept and prefixed rather than
+    # discarded. Dropping them meant `warhead_filter_pass_rate`,
+    # `warhead_property_window_rate` and the rest arrived as nulls with no
+    # entry in `unavailable`, so `_json` fell back to its generic "computed as
+    # undefined for this run" -- which is not what happened, and is exactly the
+    # mislabeling the category set exists to prevent.
+    for key, reason in warhead_core.pop("_filter_unavailable", {}).items():
+        results.setdefault("_warhead_unavailable", {})[f"warhead_{key}"] = reason
     for key, value in warhead_core.items():
         results[f"warhead_{key}"] = value
 
@@ -660,13 +740,21 @@ def compute_component_metrics(
     # good CRBN binder.
     recognized = 0
     similarities: list = []
-    n_tested = 0
+    # Denominated over every usable split, not over the E3 fragments that
+    # happened to cap. `CLAUDE.md` defines this as the fraction of usable splits
+    # whose predicted E3 fragment contains a recognized core, and an E3 fragment
+    # that will not cap has not been shown to contain one -- so dropping it from
+    # the denominator biased the rate upward and, worse, moved it in the same
+    # direction as a decomposition failure, leaving the metric unable to
+    # distinguish a bad cut from a real but unlisted ligase ligand.
+    n_tested = len(usable)
+    n_uncappable = 0
     for record in usable:
         capped, _ = warhead_of(record["e3_fragment"])
         mol = Chem.MolFromSmiles(capped) if capped else None
         if mol is None:
+            n_uncappable += 1
             continue
-        n_tested += 1
         if any(mol.HasSubstructMatch(query) for _, query in cores):
             recognized += 1
         if known_fps:
@@ -675,6 +763,9 @@ def compute_component_metrics(
 
     results["e3_recognizable_rate"] = recognized / n_tested if n_tested else None
     results["e3_n_tested"] = n_tested
+    # Supporting field: separates "no recognized core" from "no testable
+    # fragment", which the single rate above deliberately merges.
+    results["e3_n_uncappable"] = n_uncappable
     results["e3_n_cores"] = len(cores)
     results["e3_max_similarities"] = [round(v, 4) for v in similarities]
     return results, records
@@ -687,6 +778,23 @@ def reference_e3_ligands() -> list:
     One per family in tools/data/e3_binder_cores.smarts, so the supporting
     similarity is comparable with the substructure verdict rather than against
     a different set of molecules.
+
+    These are the real compounds, verified against their PubChem structures.
+    Two were not: the MDM2 entry wrote nutlin-3a's piperazin-2-one as a plain
+    piperazine, losing the ring ketone (ECFP4 Tanimoto 0.809 to the real
+    compound), and the IAP entry was not LCL161 at all but a generic
+    N-methylalanyl-prolinamide anilide carrying a biphenyl (Tanimoto 0.286).
+    `e3_max_similarities` is the field `CLAUDE.md` says the substructure verdict
+    should be read against, so measuring it against a molecule that is not the
+    named ligand made it unable to support that reading.
+
+    The IAP SMARTS in `e3_binder_cores.smarts` does not match the real
+    LCL161 below, for two independent reasons: LCL161 is a tripeptide mimetic
+    whose N-methylalanine is bonded to a cyclohexylglycine rather than directly
+    to the proline nitrogen, and its proline C2 bears a thiazole rather than the
+    `C(=O)[NX3]` the SMARTS requires. That SMARTS therefore recognizes a
+    narrower motif than the file claims, and widening it is a decision about
+    which AVPI mimetics count as a recognized IAP binder rather than a typo.
     """
     return [
         # thalidomide (CRBN)
@@ -696,20 +804,11 @@ def reference_e3_ligands() -> list:
         # VH032 (VHL)
         "CC(C)(C)[C@H](NC(=O)C)C(=O)N1C[C@H](O)C[C@H]1C(=O)NCc1ccc(cc1)-c1scnc1C",
         # nutlin-3a (MDM2)
-        "COc1ccc(cc1OC(C)C)C1=N[C@@H](c2ccc(Cl)cc2)[C@H](c2ccc(Cl)cc2)N1C(=O)N1CCNCC1",
+        "CC(C)Oc1cc(ccc1OC)C1=N[C@H](c2ccc(Cl)cc2)[C@@H](c2ccc(Cl)cc2)"
+        "N1C(=O)N1CCNC(=O)C1",
         # LCL161 (IAP)
-        "CNC(C)C(=O)N1CCCC1C(=O)Nc1cccc(c1)-c1ccccc1",
+        "C[C@@H](NC)C(=O)N[C@@H](C1CCCCC1)C(=O)N1CCC[C@H]1c1scc(n1)C(=O)c1ccc(F)cc1",
     ]
-
-
-def e3_similarity_floor_for_report() -> float:
-    """
-    The similarity floor, kept only so `e3_max_similarities` can be read.
-
-    It is no longer the criterion for `e3_recognizable_rate`, which is an exact
-    substructure test, and nothing branches on it.
-    """
-    return E3_SIMILARITY_FLOOR
 
 
 def compute_top100_warhead_scaffolds(top100_smiles: list) -> dict:
@@ -791,7 +890,7 @@ def compute_class_warhead_metrics(
     `warhead_class_selectivity_margin` are the component-level versions of the
     three keys the conditional claim is actually read on, and they are computed
     here when `training_warheads_by_label` is supplied.  They did not exist:
-    CLAUDE.md defines ``warhead_*`` as "the core **and conditional** metrics
+    CLAUDE.md defines ``warhead_*`` as "the core and conditional metrics
     recomputed over target-binding components", on the stated ground that a
     whole-molecule statistic for a PROTAC is dominated by the linker, but only
     the core half was implemented.  So ``class_selectivity_margin`` for a

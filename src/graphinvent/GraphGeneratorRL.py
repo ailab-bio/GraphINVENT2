@@ -22,6 +22,7 @@ from typing import Tuple
 import numpy as np
 import rdkit
 import torch
+import util
 from MolecularGraph import GenerationGraph
 
 # load GraphINVENT-specific functions
@@ -65,6 +66,15 @@ class GraphGeneratorRL:
         if condition_vector is not None and condition_vector.dim() == 1:
             condition_vector = condition_vector.unsqueeze(0)
         self.condition_vector = condition_vector
+
+        # Upper-triangular mask used when decoding bonds, so that a bond is not
+        # added twice. It depends only on `max_n_nodes`, so rebuilding it inside
+        # `graph_to_graph()` meant allocating the same matrix once per molecule.
+        # It is kept on the CPU because decoding runs there.
+        n_max_nodes = constants.dim_nodes[0]
+        self.edge_mask = torch.triu(
+            torch.ones((n_max_nodes, n_max_nodes)), diagonal=1
+        ).view(n_max_nodes, n_max_nodes, 1)
 
         # initializes `self.nodes`, `self.edges`, and `self.n_nodes`, which are
         # tensors for keeping track of the batch of graphs
@@ -117,7 +127,7 @@ class GraphGeneratorRL:
         # convert the molecular graphs (currently separate node and edge
         # features tensors) into `GenerationGraph` objects; sometimes
         # `n_generated_graphs` > `self.batch_size`, in which case the extra
-        # generated graphs are simply discarded below
+        # generated graphs are discarded below
         graphs = [self.graph_to_graph(idx) for idx in range(self.batch_size)]
 
         # remove extra zero padding from NLLs
@@ -154,7 +164,7 @@ class GraphGeneratorRL:
         t_bar = tqdm(total=self.batch_size)
         generation_round = 0
 
-        # Reset ALL per-batch state.  `Workflow.sample_molecules` reuses one
+        # Reset all per-batch state.  `Workflow.sample_molecules` reuses one
         # generator across batches; without this, half-built graphs from the
         # previous batch are carried over and finish as "new" molecules, and
         # their stale likelihood columns corrupt the reported NLLs.
@@ -268,9 +278,15 @@ class GraphGeneratorRL:
             (n_allocate, *edge_shape[1:]), dtype=torch.float32, device=constants.device
         )
 
-        # placeholder for number of nodes per graph in all graphs
+        # placeholder for number of nodes per graph in all graphs.
+        # int16, not int8: `apply_actions` does `self.n_nodes[batch] += 1`, and
+        # int8 wraps to -128 at the 128th atom. Every subsequent add action then
+        # fails `f_add_idc[1] >= self.n_nodes[...]` and the graph is silently
+        # reset as invalid, so generation capped at 127 heavy atoms with no
+        # error -- just under the 108 this project's largest program used, which
+        # is why it never surfaced. `config.py` asserts `max_n_nodes` fits.
         self.generated_n_nodes = torch.zeros(
-            n_allocate, dtype=torch.int8, device=constants.device
+            n_allocate, dtype=torch.int16, device=constants.device
         )
 
         # placeholder for sampled NLL per action for all graphs
@@ -581,8 +597,10 @@ class GraphGeneratorRL:
         self.edges = torch.zeros(
             edge_shape, dtype=torch.float32, device=constants.device
         )
+        # int16 for the reason given in `allocate_graph_tensors`: int8 wraps at
+        # the 128th atom and every later add action is then discarded as invalid.
         self.n_nodes = torch.zeros(
-            n_nodes_shape, dtype=torch.int8, device=constants.device
+            n_nodes_shape, dtype=torch.int16, device=constants.device
         )
 
         # Per-graph action counter.  The likelihood buffer must be indexed by
@@ -614,44 +632,22 @@ class GraphGeneratorRL:
         ----
             idc (torch.Tensor) : Indices corresponding to graphs to reset.
         """
-        # define constants
-        node_shape = [self.batch_size] + constants.dim_nodes
-        edge_shape = [self.batch_size] + constants.dim_edges
-        n_nodes_shape = [self.batch_size]
-        likelihoods_shape = [self.batch_size] + [constants.max_n_nodes * 4]
-
-        # reset the "bad" graphs with zero tensors
+        # Reset the "bad" graphs by writing zeros straight into the existing
+        # buffers. Building a zero tensor for each field only to assign it away
+        # allocated five tensors the size of the reset slice on every one of the
+        # hundreds of rounds in a batch, which at `max_n_nodes` 108 is tens of
+        # megabytes of churn per molecule built.
         if len(idc) > 0:
-            self.nodes[idc] = torch.zeros(
-                (len(idc), *node_shape[1:]),
-                dtype=torch.float32,
-                device=constants.device,
-            )
-            self.edges[idc] = torch.zeros(
-                (len(idc), *edge_shape[1:]),
-                dtype=torch.float32,
-                device=constants.device,
-            )
-            self.n_nodes[idc] = torch.zeros(
-                (len(idc), *n_nodes_shape[1:]),
-                dtype=torch.int8,
-                device=constants.device,
-            )
-            self.agent_likelihoods[idc] = torch.zeros(
-                (len(idc), *likelihoods_shape[1:]),
-                dtype=torch.float32,
-                device=constants.device,
-            )
-            self.prior_likelihoods[idc] = torch.zeros(
-                (len(idc), *likelihoods_shape[1:]),
-                dtype=torch.float32,
-                device=constants.device,
-            )
+            self.nodes[idc] = 0
+            self.edges[idc] = 0
+            self.n_nodes[idc] = 0
+            self.agent_likelihoods[idc] = 0
+            self.prior_likelihoods[idc] = 0
 
             self.action_counter[idc] = 0
 
         # create a dummy non-empty graph
-        self.nodes[0] = torch.ones(([1] + constants.dim_nodes), device=constants.device)
+        self.nodes[0] = 1.0
         self.edges[0, 0, 0, 0] = 1
         self.n_nodes[0] = 1
 
@@ -839,11 +835,16 @@ class GraphGeneratorRL:
         # get invalid indices for when creating self-loops
         invalid_sconn_idc = torch.nonzero(f_conn_idc[1] == f_conn_idc[3])
 
-        # get invalid indices for when attemting to add multiple edges
+        # Get invalid indices for when attempting to add multiple edges. The
+        # handful of positions are gathered before the bond-type axis is summed,
+        # because summing first reduced the whole (batch, N, N, n_edge_features)
+        # tensor and allocated a (batch, N, N) intermediate -- 9M elements and
+        # 12 MB per generation round at `max_n_nodes` 108 and batch 256 -- to
+        # read a few dozen of its entries.
         invalid_dconn_idc = torch.nonzero(
-            torch.sum(self.edges, dim=-1)[
+            self.edges[
                 f_conn_idc[0].long(), f_conn_idc[1].long(), f_conn_idc[-1].long()
-            ]
+            ].sum(-1)
             == 1
         )
 
@@ -1020,20 +1021,33 @@ class GraphGeneratorRL:
             # add bonds to atoms in editable mol object; to not add the same
             # bond twice (which leads to an error), mask half of the edge
             # features beyond diagonal
-            n_max_nodes = constants.dim_nodes[0]
-            edge_mask = torch.triu(
-                torch.ones((n_max_nodes, n_max_nodes), device=constants.device),
-                diagonal=1,
-            )
-            edge_mask = edge_mask.view(n_max_nodes, n_max_nodes, 1)
-            edges_idc = torch.nonzero(edge_features * edge_mask)
+            edges_idc = torch.nonzero(edge_features * self.edge_mask)
 
             for node_idx1, node_idx2, bond_idx in edges_idc:
-                molecule.AddBond(
-                    node_to_idx[node_idx1.item()],
-                    node_to_idx[node_idx2.item()],
-                    constants.int_to_bondtype[bond_idx.item()],
-                )
+                begin = node_to_idx[node_idx1.item()]
+                end = node_to_idx[node_idx2.item()]
+                bond_type = constants.int_to_bondtype[bond_idx.item()]
+                if bond_type == rdkit.Chem.BondType.DATIVE:
+                    # `self.edge_mask` is an upper triangle, so without this the
+                    # bond is added from the LOWER node index to the higher one
+                    # -- an ordering with nothing to do with which atom is the
+                    # metal. A dative bond contributes valence to the atom it
+                    # points at, so half of every generated metal complex came
+                    # out with its coordination reversed, sanitizing cleanly
+                    # into a different molecule. See `util.orient_dative_bond`.
+                    oriented = util.orient_dative_bond(
+                        molecule, begin, end, constants.dative_acceptors
+                    )
+                    if oriented is None:
+                        # A dative bond between two non-metals, or between two
+                        # metals. The model is free to propose one and this is
+                        # what the validity funnel is for: returning None here
+                        # counts the molecule invalid, where repairing the bond
+                        # into a single bond would be exactly the repair
+                        # CLAUDE.md's validity definition forbids.
+                        return None
+                    begin, end = oriented
+                molecule.AddBond(begin, end, bond_type)
 
             try:  # convert editable mol object to non-editable mol object
                 molecule = molecule.GetMol()
@@ -1054,17 +1068,24 @@ class GraphGeneratorRL:
             return molecule
 
         try:
-            # first get the `rdkit.Mol` object corresponding to the selected graph
+            # first get the `rdkit.Mol` object corresponding to the selected
+            # graph. Decoding reads the tensors one element at a time, and on
+            # CUDA or MPS every such read blocks on a device-to-host sync: one
+            # per atom in `_features_to_atom()` and one per bond in the `.item()`
+            # calls that add it, roughly 120 per molecule and 600k over a
+            # 10,000-molecule sample. Copying to the host once replaces all of
+            # them with a single transfer per molecule.
             mol = _graph_to_mol(
-                self.generated_nodes[idx],
-                self.generated_edges[idx],
-                self.generated_n_nodes[idx],
+                self.generated_nodes[idx].cpu(),
+                self.generated_edges[idx].cpu(),
+                self.generated_n_nodes[idx].cpu(),
             )
         except (KeyError, IndexError, AttributeError):  # raised when graph is empty
             mol = None
 
         # use the `rdkit.Mol` object, and node and edge features tensors, to get
-        # the `GenerationGraph` object
+        # the `GenerationGraph` object. These stay on `constants.device`, since
+        # `Analyzer` accumulates its feature histograms there.
         graph = GenerationGraph(
             constants=constants,
             molecule=mol,

@@ -49,7 +49,7 @@ def read_table(
     path: Path, smiles_column: str, label_column: str, extra=(), optional=()
 ):
     """
-    Read SMILES, labels and any extra columns from a CSV/TSV, in ONE pass.
+    Read SMILES, labels and any extra columns from a CSV/TSV, in one pass.
 
     One pass is the point. The one-hot columns used to be read by a second
     `DictReader` over the same file, which indexed them by raw file row while
@@ -112,6 +112,7 @@ def featurize(
     n_bits: int,
     counts: bool = False,
     categorical: dict | None = None,
+    use_fingerprint: bool = True,
 ):
     """
     Morgan fingerprints, physicochemical descriptors and one-hot categoricals.
@@ -130,6 +131,13 @@ def featurize(
 
     `categorical` is {column name: [value per row]}; each column becomes one
     indicator per observed value, with the vocabulary pickled alongside.
+
+    `use_fingerprint=False` drops the fingerprint and leaves the descriptors
+    and the indicators. That is not a cheaper model, it is the ABLATION: the
+    descriptors carry size and polarity and nothing about substructure, so a
+    fit that keeps its performance without the fingerprint was never reading
+    chemistry. For a classifier whose classes differ in molecular weight the
+    difference between the two is the whole question.
     """
     from rdkit.Chem import Descriptors
 
@@ -143,11 +151,13 @@ def featurize(
         mol = Chem.MolFromSmiles(smi) if smi else None
         if mol is None:
             continue
-        if counts:
-            fp = generator.GetCountFingerprintAsNumPy(mol)
-        else:
-            fp = generator.GetFingerprintAsNumPy(mol)
-        parts = [np.asarray(fp, dtype=np.float64)]
+        parts = []
+        if use_fingerprint:
+            if counts:
+                fp = generator.GetCountFingerprintAsNumPy(mol)
+            else:
+                fp = generator.GetFingerprintAsNumPy(mol)
+            parts.append(np.asarray(fp, dtype=np.float64))
         parts.append(
             np.asarray(
                 [getattr(Descriptors, d)(mol) for d in DESCRIPTORS], dtype=np.float64
@@ -203,7 +213,7 @@ def _warhead_key(smiles_list):
     return keys
 
 
-GROUP_KINDS = ("scaffold", "warhead_scaffold", "poi", "compound")
+GROUP_KINDS = ("scaffold", "warhead_scaffold", "poi", "compound", "series")
 CV_MODES = ("none", "grouped")
 
 # The measured noise floor of the degrader pDC50 labels: the pooled
@@ -223,7 +233,7 @@ def label_noise_floor(labels, compound_keys):
     say, so it bounds achievable performance: R^2_max = 1 - (noise/total)^2.
     Returns (noise_sd, total_sd, r2_ceiling, n_compounds_with_replicates).
 
-    `compound_keys` must identify the compound AND the target. On a pooled
+    `compound_keys` must identify the compound and the target. On a pooled
     multi-target table, keying on the compound alone pools a degrader's
     SMARCA2 and SMARCA4 potencies into one "replicate" group, so a real
     difference between two proteins is counted as assay noise and the ceiling
@@ -245,6 +255,46 @@ def label_noise_floor(labels, compound_keys):
     return noise_sd, total_sd, ceiling, len(repeated)
 
 
+def _spearman(truth, predictions):
+    """
+    Spearman's rho, with the UNDEFINED case told apart from a failure.
+
+    A constant vector has no ranks to correlate, so rho is undefined rather
+    than missing -- and scipy returns `nan` for it, which is also what the
+    bare `except Exception` here returned for an import or runtime failure.
+    The two were indistinguishable in every committed fold report: KRAS Dmax
+    fold 2 holds out constant labels and printed as `nan` beside folds whose
+    `nan` would have meant scipy was absent.
+
+    Returns `(rho, reason)`. `reason` is None when rho is a number, and
+    otherwise says which of the two happened, in the same
+    one-null-one-reason form `src/metrics/_json.py` requires of a metric.
+    """
+    if len(truth) < 2:
+        too_few = f"rho needs two held-out rows and this fold has {len(truth)}"
+        return float("nan"), too_few
+    if float(np.ptp(truth)) == 0.0:
+        return float("nan"), "the held-out labels are constant, so their ranks are tied"
+    if float(np.ptp(predictions)) == 0.0:
+        return float("nan"), "the predictions are constant, so their ranks are tied"
+    try:
+        from scipy.stats import spearmanr
+
+        rho = float(spearmanr(truth, predictions).statistic)
+    except Exception as exc:  # scipy absent, or it raised on this input
+        return float("nan"), f"spearmanr failed: {type(exc).__name__}: {exc}"
+    if np.isnan(rho):
+        return rho, "spearmanr returned nan on an input that is not constant"
+    return rho, None
+
+
+def rho_text(report):
+    """`rho` for a one-line fold summary, saying `undefined` instead of `nan`."""
+    if report["spearman_undefined"] is None:
+        return f"rho {report['spearman']:+.3f}"
+    return "rho undefined"
+
+
 def regression_report(truth, predictions, train_labels):
     """
     The held-out numbers for one test set, against the mean-prediction baseline.
@@ -260,12 +310,7 @@ def regression_report(truth, predictions, train_labels):
     baseline = np.full_like(truth, float(np.mean(train_labels)))
     rmse = float(np.sqrt(np.mean((truth - predictions) ** 2)))
     rmse_baseline = float(np.sqrt(np.mean((truth - baseline) ** 2)))
-    try:
-        from scipy.stats import spearmanr
-
-        rho = float(spearmanr(truth, predictions).statistic)
-    except Exception:
-        rho = float("nan")
+    rho, rho_undefined = _spearman(truth, predictions)
     return {
         "n": int(len(truth)),
         "rmse": rmse,
@@ -278,6 +323,9 @@ def regression_report(truth, predictions, train_labels):
         ),
         "r2_test_mean": float(r2_score(truth, predictions)),
         "spearman": rho,
+        # None when `spearman` is a number; otherwise the reason it is not,
+        # so a reader can tell an undefined rho from an uncomputed one.
+        "spearman_undefined": rho_undefined,
         "mae": float(mean_absolute_error(truth, predictions)),
     }
 
@@ -314,7 +362,7 @@ def clustered_bootstrap_margin(truth, predictions, baseline, clusters, seed, n=2
     return lo, hi, len(blocks)
 
 
-def group_keys(smiles, kind: str, poi=None):
+def group_keys(smiles, kind: str, column=None):
     """
     One group key per molecule, for a grouped split or a grouped k-fold.
 
@@ -326,8 +374,19 @@ def group_keys(smiles, kind: str, poi=None):
       warhead_scaffold  Bemis-Murcko of the target-binding component
       compound          canonical SMILES, which groups the replicate rows of
                         one compound measured in several cell lines
-      poi               the protein, as the CONNECTED COMPONENT over shared
+      poi               the protein, as the connected component over shared
                         canonical symbols
+      series            the value of --group-column verbatim, which for a
+                        TPDdb table is the source publication
+
+    `series` exists because a Bemis-Murcko scaffold does not separate a
+    congeneric series: the members of one patent's SAR campaign differ at the
+    periphery and so carry different Murcko scaffolds, which puts near
+    analogues on both sides of a scaffold-grouped fold. Holding out a whole
+    publication is the closest thing this data allows to asking whether the
+    model works on chemistry it has not seen a relative of, and the gap
+    between the two numbers is how much of a scaffold-grouped result was
+    series memorization.
 
     The `poi` case is the one with a decision in it. A composite target such as
     `KRAS/CRAF` carries two symbols, so grouping on the string alone would put
@@ -351,8 +410,27 @@ def group_keys(smiles, kind: str, poi=None):
             mol = Chem.MolFromSmiles(smi) if smi else None
             keys.append(Chem.MolToSmiles(mol) if mol is not None else smi)
         return keys
+    if kind == "series":
+        if column is None:
+            raise SystemExit(
+                "--group-by series needs the column naming each molecule's "
+                "series, which this table does not have. Pass --group-column "
+                "with the name of a column holding it; for a TPDdb "
+                "selectivity table that column is `source`."
+            )
+        keys = []
+        for value in column:
+            text = str(value).strip()
+            if not text:
+                raise SystemExit(
+                    "A row has an empty series column. A fold cannot place it, "
+                    "and giving it a group of its own would hold out nothing "
+                    "identifiable."
+                )
+            keys.append(text)
+        return keys
     if kind == "poi":
-        if poi is None:
+        if column is None:
             raise SystemExit(
                 "--group-by poi needs the target column, which this table does "
                 "not have. Rebuild the labels with "
@@ -368,14 +446,14 @@ def group_keys(smiles, kind: str, poi=None):
                 symbol = parent[symbol]
             return symbol
 
-        for value in poi:
+        for value in column:
             symbols = [s for s in str(value).split(";") if s]
             for other in symbols[1:]:
                 root_a, root_b = find(symbols[0]), find(other)
                 if root_a != root_b:
                     parent[root_a] = root_b
         keys = []
-        for value in poi:
+        for value in column:
             symbols = [s for s in str(value).split(";") if s]
             if not symbols:
                 raise SystemExit(
@@ -461,7 +539,146 @@ ESTIMATES = {
     "poi": "the error for a target the model has NEVER seen; for an unseen POI "
     "the one-hot column is all zeros, so this estimate is honest and "
     "pessimistic",
+    "series": "the error on a chemical series the model has never seen, with "
+    "every molecule from the held-out publication absent from training. This "
+    "is the strictest split this data supports and the only one a scaffold "
+    "split's congeneric analogues cannot flatter",
 }
+
+
+def _threshold_table(
+    out_of_fold, labels, clusters, target_precision: float = 0.90, seed: int = 1
+):
+    """
+    Out-of-fold precision and recall against the score, on the right unit.
+
+    `success_rate` counts the molecules scoring at or above a threshold, so
+    that threshold is a claim about what a score MEANS and it cannot be
+    chosen before the fit exists. Reading it off the shipped model is worse
+    than arbitrary: the shipped model is refitted on all rows, so it scores
+    its own training molecules near 0 and 1 and every threshold in between
+    looks equally good. These numbers come from the grouped folds, where each
+    molecule was scored by a model that did not see its group.
+
+    Precision is reported twice and the second one is the estimate. Weighting
+    by molecule treats every row as an independent observation, which on a
+    grouped table it is not: `clusters` is the CV group, and the group is the
+    independent unit by construction, since it is what a fold holds out. This
+    is not a refinement. On the GSPT1 chemotype label every one of 225 source
+    publications is single-class, 499 molecules called at 0.70 came from 17
+    publications, and one patent was 48% of them, so the molecule-weighted
+    precision of 0.926 was one patent's correctness repeated 240 times. The
+    cluster-weighted figure is 0.706, with 5 of those 17 publications
+    entirely misclassified, and the clustered interval is [0.66, 1.00]
+    against [0.90, 0.95] per molecule -- not a wider estimate of the same
+    thing, but an interval for a sample size the data has.
+
+    `clustered_bootstrap_margin` does this for the regression path, for a far
+    milder version of the same problem. This function did not, and shipped a
+    "nine in ten" claim in three configs on the strength of it.
+
+    Recall stays molecule-weighted and stays beside precision rather than
+    being chosen on: an RL campaign generating fresh molecules does not care
+    how many good ones it missed.
+    """
+    scored = ~np.isnan(out_of_fold)
+    probabilities, truth = out_of_fold[scored], np.asarray(labels)[scored]
+    keys = np.asarray([str(c) for c in clusters])[scored]
+    if truth.sum() == 0 or truth.sum() == len(truth):
+        return None
+    rng = np.random.default_rng(seed)
+    table, chosen = [], None
+    for threshold in (0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9):
+        called = probabilities >= threshold
+        n_called = int(called.sum())
+        precision = float(truth[called].mean()) if n_called else float("nan")
+        recall = float(called[truth == 1].mean())
+        # One vote per cluster, and a bootstrap that resamples clusters rather
+        # than rows. With few clusters the interval is wide, which is the
+        # point: it is wide because the evidence is thin.
+        by_cluster = {
+            key: np.flatnonzero(called & (keys == key)) for key in np.unique(keys)
+        }
+        present = [key for key, rows in by_cluster.items() if len(rows)]
+        per_cluster = [float(truth[by_cluster[key]].mean()) for key in present]
+        clustered = float(np.mean(per_cluster)) if present else float("nan")
+        if present:
+            # The resampled statistic must be the same quantity as the point
+            # estimate: the unweighted mean of the drawn clusters' own
+            # precisions. Pooling the drawn clusters' rows and taking one mean
+            # over them instead gives a molecule-weighted figure, which is an
+            # interval for a different quantity -- on the descriptors-only
+            # ablation it put the interval [0.455, 0.899] around a point
+            # estimate of 0.405, outside its own interval.
+            votes = np.asarray(per_cluster)
+            draws = [
+                float(votes[rng.integers(0, len(votes), len(votes))].mean())
+                for _ in range(2000)
+            ]
+            low, high = (float(v) for v in np.percentile(draws, [2.5, 97.5]))
+        else:
+            low, high = float("nan"), float("nan")
+        table.append(
+            {
+                "threshold": threshold,
+                "n_called": n_called,
+                "n_clusters_called": len(present),
+                "n_clusters_all_wrong": sum(1 for v in per_cluster if v == 0.0),
+                "precision": precision,
+                "precision_clustered": clustered,
+                "precision_ci": [low, high],
+                "recall": recall,
+            }
+        )
+        # Chosen on the CLUSTERED figure. Against the molecule-weighted one,
+        # 0.70 looked like "the lowest threshold reaching 90% precision"; on
+        # the real unit nothing on this label reaches it at all.
+        if chosen is None and present and clustered >= target_precision:
+            chosen = threshold
+    print(
+        f"* Out-of-fold threshold table over {len(truth)} molecules "
+        f"({int(truth.sum())} positive) in {len(set(keys))} groups. Read "
+        "success_threshold off this, not off the shipped model, which was "
+        "refitted on all rows.",
+        flush=True,
+    )
+    print(
+        "    thresh  called  groups  per-mol  per-group  95% CI on per-group"
+        "    groups all wrong",
+        flush=True,
+    )
+    for row in table:
+        mark = (
+            f"  <- lowest reaching {target_precision:.2f} per group"
+            if (chosen is not None and row["threshold"] == chosen)
+            else ""
+        )
+        low, high = row["precision_ci"]
+        print(
+            f"     {row['threshold']:.2f}  {row['n_called']:6d}  "
+            f"{row['n_clusters_called']:6d}   {row['precision']:.3f}     "
+            f"{row['precision_clustered']:.3f}     [{low:.3f}, {high:.3f}]"
+            f"        {row['n_clusters_all_wrong']:3d} of "
+            f"{row['n_clusters_called']:<4d}{mark}",
+            flush=True,
+        )
+    print(
+        "  PER-GROUP IS THE ESTIMATE. A group is what a fold holds out, so it "
+        "is the independent unit; per-molecule precision counts one group's "
+        "molecules as that many observations.",
+        flush=True,
+    )
+    if chosen is None:
+        print(
+            f"    NO threshold reaches per-group precision "
+            f"{target_precision:.2f} out of fold, so no threshold is derived "
+            "here. A success_threshold set in a config is then a stated "
+            "choice, and whatever is written beside it must quote the "
+            "per-group number and its interval rather than the per-molecule "
+            "one.",
+            flush=True,
+        )
+    return {"target_precision": target_precision, "chosen": chosen, "rows": table}
 
 
 def run_grouped_cv(
@@ -491,7 +708,11 @@ def run_grouped_cv(
     keys = group_keys(
         kept_smiles,
         args.group_by,
-        poi=extras.get(args.group_column) if args.group_by == "poi" else None,
+        column=(
+            extras.get(args.group_column)
+            if args.group_by in ("poi", "series")
+            else None
+        ),
     )
     # A molecule the grouping could not place gets its own group rather than a
     # shared None group, which would be a fold holding out an arbitrary mixture.
@@ -508,7 +729,7 @@ def run_grouped_cv(
         )
     if folds < args.folds:
         print(
-            f"* Only {n_groups} groups, so {folds} folds rather than " f"{args.folds}",
+            f"* Only {n_groups} groups, so {folds} folds rather than {args.folds}",
             flush=True,
         )
 
@@ -521,6 +742,12 @@ def run_grouped_cv(
     print(f"  this estimates {ESTIMATES[args.group_by]}", flush=True)
 
     fold_models, rows, per_group = [], [], defaultdict(list)
+    # Out-of-fold probabilities, one per row, each from the fold model that
+    # did not see that row's group. For a classifier these are what a
+    # threshold has to be chosen on: the all-rows refit scores its own
+    # training molecules near 0 and 1, so a threshold read off it is a
+    # threshold on memorization.
+    out_of_fold = np.full(len(labels), np.nan)
     splitter = GroupKFold(n_splits=folds)
     for number, (train_idx, test_idx) in enumerate(
         splitter.split(features, labels, groups=keys), start=1
@@ -546,6 +773,7 @@ def run_grouped_cv(
                 if len(set(labels[test_idx])) > 1
                 else float("nan")
             )
+            out_of_fold[test_idx] = probabilities
             report = {"n": int(len(test_idx)), "roc_auc": auc}
             print(
                 f"  fold {number}: n={report['n']:5d}  ROC-AUC {auc:.3f}  "
@@ -559,7 +787,7 @@ def run_grouped_cv(
                 f"  fold {number}: n={report['n']:5d}  RMSE {report['rmse']:.3f} "
                 f"(baseline {report['rmse_baseline']:.3f})  "
                 f"R^2 {report['r2_train_mean']:+.3f}  "
-                f"rho {report['spearman']:+.3f}  "
+                f"{rho_text(report)}  "
                 f"({len(held_out)} groups held out)",
                 flush=True,
             )
@@ -579,6 +807,23 @@ def run_grouped_cv(
         "folds": rows,
     }
 
+    if is_classification:
+        aucs = [r["roc_auc"] for r in rows if not np.isnan(r["roc_auc"])]
+        summary["roc_auc_mean"] = float(np.mean(aucs)) if aucs else None
+        summary["roc_auc_sd"] = float(np.std(aucs, ddof=1)) if len(aucs) > 1 else None
+        if aucs:
+            print(
+                f"  across folds: ROC-AUC {summary['roc_auc_mean']:.3f} "
+                f"({summary['roc_auc_sd']:.3f} SD) against 0.500 for the "
+                f"majority class; worst fold {min(aucs):.3f}",
+                flush=True,
+            )
+        # `keys` is the CV group, which is the independent unit: it is what
+        # a fold holds out, so precision has to be weighted on it.
+        summary["out_of_fold_thresholds"] = _threshold_table(
+            out_of_fold, labels, keys, seed=args.seed
+        )
+
     if not is_classification:
         for field in ("rmse", "rmse_baseline", "margin", "r2_train_mean", "spearman"):
             values = [r[field] for r in rows if not np.isnan(r[field])]
@@ -587,6 +832,20 @@ def run_grouped_cv(
             # understate the spread by about 10% at that size.
             summary[f"{field}_sd"] = (
                 float(np.std(values, ddof=1)) if len(values) > 1 else None
+            )
+        # `spearman_mean` is taken over the folds where rho is defined, and a
+        # mean over three of five folds is a different quantity from a mean
+        # over five. Say how many were dropped and why, rather than letting
+        # the nan-filter above do it silently.
+        undefined = [r["spearman_undefined"] for r in rows if r["spearman_undefined"]]
+        summary["spearman_undefined_folds"] = len(undefined)
+        summary["spearman_undefined_reasons"] = sorted(set(undefined))
+        for reason in sorted(set(undefined)):
+            print(
+                f"  rho is undefined on "
+                f"{sum(1 for u in undefined if u == reason)} of {len(rows)} "
+                f"folds: {reason}",
+                flush=True,
             )
         print(
             f"  across folds: RMSE {summary['rmse_mean']:.3f} "
@@ -659,25 +918,67 @@ def run_grouped_cv(
                 summary["fraction_of_achievable"] = float(fraction)
 
         # Per-TARGET performance, because a pooled R^2 can look healthy while
-        # one target sits at zero. Only for a POI grouping: on a scaffold
-        # grouping the groups are mostly singletons, and a per-group table of
-        # hundreds of n=1 RMSEs is noise that buries the fold summary above it.
-        if args.group_by == "poi" and len(per_group) > 1:
-            print("  per group, pooled over the folds that held it out:", flush=True)
+        # one target sits at zero -- CLAUDE.md asks for this alongside the
+        # overall number, and it matters MOST for the warhead-scaffold scheme,
+        # which is the one the reward runs under. The condition is whether
+        # there is a target column to key on, not which scheme is in use: with
+        # one, `per_group` is per TARGET and holds a useful 18 rows; without
+        # one it falls back to the grouping key, and on a scaffold grouping
+        # that is hundreds of n=1 RMSEs that bury the fold summary above.
+        per_target = args.group_column in extras
+        if len(per_group) > 1 and (per_target or args.group_by == "poi"):
+            label = args.group_column if per_target else "group"
+            print(
+                f"  per {label}, pooled over the folds that held it out:",
+                flush=True,
+            )
             summary["per_group"] = {}
             for name, pairs in sorted(per_group.items(), key=lambda kv: -len(kv[1])):
                 truth = np.asarray([p for p, _ in pairs])
                 predicted = np.asarray([q for _, q in pairs])
                 rmse = float(np.sqrt(np.mean((truth - predicted) ** 2)))
                 spread = float(np.std(truth, ddof=1)) if len(truth) > 1 else None
+                # R^2 WITHIN this target: the error against predicting this
+                # target's own held-out mean, not the pooled mean. It is the
+                # number a single-target campaign lives on, because the POI is
+                # fixed for the whole campaign and the reward only ever has to
+                # rank molecules against each other at that one target. The
+                # pooled R^2 above is a different and easier quantity: much of
+                # it is between-target variance -- knowing that degraders of
+                # one protein are more potent than degraders of another -- and
+                # none of that helps inside a campaign.
+                within = (
+                    float(1.0 - (rmse / spread) ** 2) if spread and spread > 0 else None
+                )
                 summary["per_group"][name] = {
                     "n": len(pairs),
                     "rmse": rmse,
                     "label_sd": spread,
+                    "r2_within_target": within,
                 }
+                flag = ""
+                if within is not None and within <= 0.0:
+                    flag = "  <- no better than this target's own mean"
                 print(
                     f"    {name:22s} n={len(pairs):5d}  RMSE {rmse:.3f}"
-                    + (f"  (its own label SD {spread:.3f})" if spread else ""),
+                    + (f"  label SD {spread:.3f}" if spread else "")
+                    + (f"  R^2_within {within:+.3f}" if within is not None else "")
+                    + flag,
+                    flush=True,
+                )
+            usable = [
+                v["r2_within_target"]
+                for v in summary["per_group"].values()
+                if v["r2_within_target"] is not None
+            ]
+            if usable:
+                print(
+                    f"  R^2 within target: median {np.median(usable):+.3f} over "
+                    f"{len(usable)} targets, {sum(1 for v in usable if v <= 0)} "
+                    "of them no better than their own mean. A pooled R^2 can "
+                    "look healthy while a target sits at zero, so this line is "
+                    "the one to read before using the fit as a single-target "
+                    "reward.",
                     flush=True,
                 )
     else:
@@ -705,6 +1006,17 @@ def main() -> int:
     )
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--radius", type=int, default=2)
+    parser.add_argument(
+        "--features",
+        choices=("fingerprint_and_descriptors", "descriptors"),
+        default="fingerprint_and_descriptors",
+        help="descriptors drops the Morgan fingerprint and fits on the "
+        f"{len(DESCRIPTORS)} physicochemical descriptors and the assay "
+        "indicators alone. It is the ablation that says whether a fit read "
+        "chemistry or only size and polarity, and it is never a reward: two "
+        "classes that differ in molecular weight are separable by a model "
+        "that knows no substructure at all.",
+    )
     parser.add_argument("--n-bits", type=int, default=2048)
     parser.add_argument("--n-estimators", type=int, default=200)
     parser.add_argument(
@@ -737,12 +1049,15 @@ def main() -> int:
         "novel molecules for a target the model has seen, which is what the "
         "reward actually does. poi estimates the error for a target it has "
         "never seen, which is what a held-out-target experiment needs. The two "
-        "are different quantities and both are labeled with what they estimate.",
+        "are different quantities and both are labeled with what they estimate. "
+        "series holds out a whole --group-column value, which for a TPDdb "
+        "table is one source publication, and is the only one of the three a "
+        "congeneric series cannot leak across.",
     )
     parser.add_argument(
         "--group-column",
         default="poi",
-        help="the column holding the canonical target symbols, for " "--group-by poi",
+        help="the column holding the canonical target symbols, for --group-by poi",
     )
     parser.add_argument("--folds", type=int, default=5)
     parser.add_argument(
@@ -771,6 +1086,21 @@ def main() -> int:
         "without telling the model which is which fits a label that means "
         "different things in different rows.",
     )
+    parser.add_argument(
+        "--augment-unspecified",
+        action="append",
+        default=[],
+        metavar="COLUMN",
+        help="duplicate every row whose COLUMN is specified, with a copy whose "
+        "COLUMN reads 'unspecified'. Repeatable. A generated molecule has no "
+        "assay context, so inference has to fill the indicator block with "
+        "something; without this the only thing it can fill it with is the "
+        "modal training value, and every generated molecule is then scored as "
+        "though it had been assayed in that one cell line. Training on both "
+        "readings of each measurement makes 'unspecified' a value the model "
+        "has actually seen, so scoring without a cell line is a prediction "
+        "rather than an extrapolation.",
+    )
     args = parser.parse_args()
 
     RDLogger.DisableLog("rdApp.*")
@@ -783,7 +1113,7 @@ def main() -> int:
     # it is 0.755, because one compound measured against two proteins became
     # its own replicate pair.
     wanted = list(dict.fromkeys(args.categorical))
-    if args.cv == "grouped" and args.group_by == "poi":
+    if args.cv == "grouped" and args.group_by in ("poi", "series"):
         wanted = list(dict.fromkeys([*wanted, args.group_column]))
     try:
         smiles, labels, extras = read_table(
@@ -798,25 +1128,83 @@ def main() -> int:
         return 1
     print(f"* Read {len(smiles)} rows from {args.input}", flush=True)
 
+    # Augmentation, before featurization and before the vocabulary is built, so
+    # 'unspecified' becomes a real column of the indicator block rather than an
+    # unseen token at inference. `augmented` marks the copies: they are the
+    # Same measurement read a second way, not a second measurement, so the
+    # label-noise floor must not count a row against its own copy as replicate
+    # agreement -- that would drive the apparent assay noise to zero and the
+    # apparent R^2 ceiling to one.
+    augmented = [False] * len(smiles)
+    for column in dict.fromkeys(args.augment_unspecified):
+        # The one-hot check comes first and is the actionable one: a column
+        # that is not encoded is also not read, so the "not a column" message
+        # would fire for it and point at the wrong thing.
+        if column not in args.categorical:
+            print(
+                f"--augment-unspecified names '{column}', which is not one of "
+                "the --categorical columns, so duplicating it would add rows "
+                "the model cannot tell apart.",
+                file=sys.stderr,
+            )
+            return 1
+        if column not in extras:
+            print(
+                f"--augment-unspecified names '{column}', which is not a "
+                f"column of {args.input}; it has {sorted(extras)}.",
+                file=sys.stderr,
+            )
+            return 1
+        source = [
+            i
+            for i, v in enumerate(extras[column])
+            if str(v).strip() and str(v).strip() != "." and not augmented[i]
+        ]
+        smiles = smiles + [smiles[i] for i in source]
+        labels = np.concatenate([labels, labels[source]])
+        for name, values in extras.items():
+            extras[name] = values + [
+                "unspecified" if name == column else values[i] for i in source
+            ]
+        augmented = augmented + [True] * len(source)
+        print(
+            f"  augmented '{column}': {len(source)} rows duplicated with "
+            f"{column}=unspecified, {len(smiles)} rows total",
+            flush=True,
+        )
+
     categorical = {column: extras[column] for column in args.categorical}
     if categorical:
         print(f"  one-hot columns: {list(categorical)}", flush=True)
 
+    use_fingerprint = args.features == "fingerprint_and_descriptors"
     features, kept, vocabulary = featurize(
         smiles,
         args.radius,
         args.n_bits,
         counts=args.count_fingerprint,
         categorical=categorical or None,
+        use_fingerprint=use_fingerprint,
     )
+    fingerprint_width = args.n_bits if use_fingerprint else 0
     print(
         f"  feature width {features.shape[1]}: "
-        f"{args.n_bits} fingerprint "
+        f"{fingerprint_width} fingerprint "
         f"({'count' if args.count_fingerprint else 'binary'}) + "
         f"{len(DESCRIPTORS)} descriptors + "
-        f"{features.shape[1] - args.n_bits - len(DESCRIPTORS)} indicators",
+        f"{features.shape[1] - fingerprint_width - len(DESCRIPTORS)} indicators",
         flush=True,
     )
+    if not use_fingerprint:
+        print(
+            "  THIS IS THE ABLATION, not a candidate reward. With no "
+            "fingerprint the model sees size, polarity and the assay "
+            "indicators and nothing about substructure. Read its number as "
+            "the floor the real fit has to clear: a fingerprint model that "
+            "does not beat it has learned the gross physical properties of "
+            "its positive class rather than its chemistry.",
+            flush=True,
+        )
     labels = labels[kept]
     kept_smiles = [smiles[i] for i in kept]
     # Every parallel column follows the same `kept` subset as the labels, or
@@ -824,6 +1212,7 @@ def main() -> int:
     # the row they are used with.
     extras = {name: [values[i] for i in kept] for name, values in extras.items()}
     categorical = {name: extras[name] for name in categorical}
+    augmented = [augmented[i] for i in kept]
     if len(kept) < len(smiles):
         print(f"  {len(smiles) - len(kept)} unparseable SMILES dropped", flush=True)
 
@@ -893,7 +1282,13 @@ def main() -> int:
                 f"{report['rmse_baseline']:.3f})",
                 flush=True,
             )
-            print(f"  Spearman: {report['spearman']:.3f}", flush=True)
+            if report["spearman_undefined"] is None:
+                print(f"  Spearman: {report['spearman']:.3f}", flush=True)
+            else:
+                print(
+                    f"  Spearman: undefined ({report['spearman_undefined']})",
+                    flush=True,
+                )
             print(
                 f"  margin over baseline: {report['margin']:.3f} "
                 f"[95% bootstrap {lo:.3f}, {hi:.3f}] over {n_clusters} held-out "
@@ -937,8 +1332,20 @@ def main() -> int:
         if targets
         else list(compound_of)
     )
+    # Computed on the ORIGINAL rows only. An augmented copy carries the same
+    # label as the row it came from, so counting it as a replicate would read
+    # a duplication we performed as agreement between two measurements and
+    # drive the estimated assay noise toward zero.
+    original = [i for i, is_copy in enumerate(augmented) if not is_copy]
+    if len(original) < len(augmented):
+        noise_keys = [noise_keys[i] for i in original]
+        noise_labels = labels[original]
+    else:
+        noise_labels = labels
     unit = "(compound, target)" if targets else "compound"
-    noise_sd, total_sd, ceiling, n_repeated = label_noise_floor(labels, noise_keys)
+    noise_sd, total_sd, ceiling, n_repeated = label_noise_floor(
+        noise_labels, noise_keys
+    )
     if not is_classification and noise_sd is not None:
         print(
             f"* Label noise floor: within-{unit} SD {noise_sd:.3f} "
@@ -958,11 +1365,28 @@ def main() -> int:
                 "several targets, this ceiling is not trustworthy.",
                 flush=True,
             )
-        print(
-            f"  so R^2 for this label is capped at {ceiling:.3f}, not 1.0; read "
-            "the held-out R^2 against that ceiling",
-            flush=True,
-        )
+        if ceiling <= 0:
+            # noise_sd >= total_sd. Two measurements of the same compound
+            # against the same target disagree by as much as two measurements
+            # picked at random, so the label carries no reproducible signal
+            # for any model to find. Printing this as "capped at -0.406, not
+            # 1.0" read as a tight ceiling rather than as a dead label.
+            print(
+                f"  THE REPLICATE DISAGREEMENT ({noise_sd:.3f}) EQUALS OR "
+                f"EXCEEDS THE TOTAL LABEL SPREAD ({total_sd:.3f}), so this "
+                "label has no reproducible signal: repeat measurements of one "
+                "compound against one target differ by as much as two "
+                "measurements drawn at random. No model of it can explain "
+                "anything, and a held-out R^2 above zero here is fitting "
+                "noise. This is a data problem, not a modeling one.",
+                flush=True,
+            )
+        else:
+            print(
+                f"  so R^2 for this label is capped at {ceiling:.3f}, not 1.0; "
+                "read the held-out R^2 against that ceiling",
+                flush=True,
+            )
 
     fold_models, cv_summary = [], None
     if args.cv == "grouped":
@@ -976,12 +1400,12 @@ def main() -> int:
             model_cls,
             ceiling,
         )
-        # The shipped model is refitted on EVERY row. CLAUDE.md specifies an
+        # The shipped model is refitted on every row. CLAUDE.md specifies an
         # oracle "fitted on all available data", and with grouped CV in hand
         # the held-out error estimate no longer comes from the single split,
         # so there is nothing left for the 20% to do but be withheld from the
         # reward. Before this it was fitted on train_idx alone while the fold
-        # models each saw 80% of ALL rows, so the reward came from a narrower
+        # models each saw 80% of all rows, so the reward came from a narrower
         # fit than the disagreement reported beside it.
         print(
             f"* Refitting on all {len(labels)} rows for the shipped model; the "
@@ -1008,7 +1432,7 @@ def main() -> int:
                 # the all-rows fit under --cv grouped, the train-split fit
                 # under --cv none, where the split is the only held-out
                 # estimate there is. These exist so the oracle can report
-                # per-molecule disagreement between models fitted on DIFFERENT
+                # per-molecule disagreement between models fitted on different
                 # data, which is the reward-hacking detector CLAUDE.md
                 # specifies. Empty when --cv none, and the oracle then falls
                 # back to one forest's trees and records which source it used.
@@ -1018,6 +1442,7 @@ def main() -> int:
                     "radius": args.radius,
                     "n_bits": args.n_bits,
                     "use_counts": bool(args.count_fingerprint),
+                    "use_fingerprint": use_fingerprint,
                     "descriptors": list(DESCRIPTORS),
                     "categorical_vocab": vocabulary,
                     # A generated molecule has no assay context, so inference fills

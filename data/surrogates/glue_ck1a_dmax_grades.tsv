@@ -1,0 +1,4 @@
+smiles	grade	grade_rank	cell_line	ligase	poi	poi_raw
+CC(C)(C)c1ccc(C(=O)C(=O)NCc2ccc3c(c2)CN(C2CCC(=O)NC2=O)C3=O)cc1	B	1	mv-4-11	crbn	CSNK1A1	CK1α
+CC(C)(C)c1ccc(C(=O)C(=O)NCc2scc3c2CN(C2CCC(=O)NC2=O)C3=O)cc1	B	1	mv-4-11	crbn	CSNK1A1	CK1α
+O=C1CCC(N2Cc3c(csc3CNC(=O)C(=O)c3ccc(C4(C(F)(F)F)CC4)cc3)C2=O)C(=O)N1	A	0	mv-4-11	crbn	CSNK1A1	CK1α

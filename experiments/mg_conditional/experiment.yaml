@@ -28,3 +28,25 @@ condition_classes: ["is_ikzf", "is_gspt1", "is_rbm39"]
 
 # Names the split directory every job here reads; see Data splits.
 split_type: scaffold
+
+# property_window_rate for the glue task corpus. INHERITING THE RULE-OF-5
+# DEFAULT WOULD BE WRONG HERE for the same reason it is wrong for the
+# bifunctional programs, if less dramatically: measured on all 5,210 molecules
+# of data/datasets/tpddb_glue/tpddb_glue.smi, only 53.2% fall inside the
+# default window, so half of a corpus of real, made-and-tested degraders would
+# score as drift. The default also carries upper bounds only, which inverts the
+# metric: a model collapsing toward small fragments scores 1.0 on it, and
+# catching that collapse is what the metric is for.
+#
+# These are the 1st to 99th percentile of that corpus, which is the rule
+# mg_goal_directed's window already follows. The windows combine with AND, so
+# the joint rate is the one that matters: 94.0% of the real corpus clears all
+# six, against 69.7% at the 5th-95th percentile, which would leave the metric
+# no attainable ceiling. Derived 2026-11-15; re-derive if the corpus changes.
+property_window:
+  mol_weight: [291.2, 738.9]
+  logp: [0.2, 6.2]
+  tpsa: [58.9, 171.5]
+  rotatable_bonds: [2.0, 11.0]
+  hba: [3.0, 11.0]
+  hbd: [0.0, 5.0]

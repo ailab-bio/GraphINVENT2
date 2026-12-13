@@ -19,3 +19,42 @@ slurm:
 
 # Names the split directory every job here reads; see Data splits.
 split_type: scaffold
+
+# property_window_rate's bounds. CLAUDE.md requires this per experiment and
+# never inherited, and it was missing here; the Rule of 5 default would have
+# been wrong in both directions for a glue and useless against the specific
+# failure this campaign has.
+#
+# THESE BOUNDS ARE THE REWARD'S GUARD RAIL, not a drug-likeness filter. The
+# GSPT1 chemotype classifier that scores this campaign reaches series-grouped
+# ROC-AUC 0.909 from nine physicochemical descriptors alone, because the
+# GSPT1-selective molecules of TPDdb are systematically larger and more polar
+# than the rest of the glue corpus: TPSA 129 against 93, MW 558 against 460.
+# A policy can therefore collect most of the reward by drifting to big polar
+# molecules and learning no pharmacophore at all. These bounds are the 1st to
+# 99th percentile of the 1,342 GSPT1-selective molecules themselves, measured
+# 2026-10-28, so property_window_rate reads as "still inside the chemotype's
+# own envelope" and a falling rate beside a rising score is the hack.
+# See experiments/surrogate_mg_optimization/PERFORMANCE.md.
+#
+# THE PERCENTILE IS 1-99 AND NOT 5-95 FOR A REASON WORTH STATING, because the
+# metric is an AND over five windows and the joint rate is not any single
+# window's rate. At the 5th-95th percentile each property admits 90% to 99%
+# of the real GSPT1-selective molecules, but only **81.1%** of them clear all
+# five at once, so a model perfectly reproducing the real chemotype would
+# score 0.81 and the metric would have no attainable ceiling. At the 1st-99th
+# percentile the joint rate on the same molecules is **95.3%**, measured, so
+# a rate near 0.95 means "indistinguishable from the real chemotype on these
+# five axes" and a falling rate is drift rather than arithmetic.
+property_window:
+  mol_weight: [373.9, 778.0]
+  tpsa: [84.9, 182.3]
+  hbd: [1.0, 4.0]
+  hba: [4.0, 11.0]
+  rotatable_bonds: [3.0, 12.0]
+
+# The set the reward surrogate was fitted on, for top100_outside_domain_rate.
+# Not the generative model's training split: this is every molecule the
+# classifier saw, both classes, so "outside the domain" means the fit has no
+# nearby chemistry in either direction.
+surrogate_training_set: data/surrogates/glue_gspt1_selectivity.tsv

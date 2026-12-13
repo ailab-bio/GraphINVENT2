@@ -68,7 +68,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 HERE=experiments/surrogate_protac_optimization
 python scripts/download_data.py --source tpddb
 
-for TARGET in SMARCA2 AR KRAS; do
+for TARGET in SMARCA2 AR KRAS BCL2L1 PARP1; do
   LOWER=$(echo "$TARGET" | tr '[:upper:]' '[:lower:]')
   for ENDPOINT in pdc50 dmax; do
     python scripts/tpddb-activity-labels.py \
@@ -91,34 +91,64 @@ done
 
 # THE POOLED FIT, and the POI-grouped estimate only it can give.
 #
-# With one target per file there is no unseen target to hold out, so the
-# POI-grouped error -- what CLAUDE.md calls the estimate for "a target it has
-# never seen" -- is not computable from the per-target fits above at all. This
-# builds the pooled multi-target table and fits it once, with folds grouped by
-# protein.
+# This is THE reward: CLAUDE.md specifies one pooled ensemble per endpoint per
+# program, fitted across every target at once, with the target selected at
+# scoring time by the POI one-hot in the input. The per-target fits above are
+# diagnostics, not rewards -- a per-target model cannot use the fact that a
+# degrader's chemistry informs potency against a different protein, which is
+# the whole reason to pool.
 #
-# READ THE RESULT BEFORE USING IT. Measured 2026-10-26 on 1,584 rows over 18
-# canonical POIs: mean R^2 across the five POI-grouped folds is -0.150 (SD
-# 0.159), and FOUR OF FIVE FOLDS ARE WORSE THAN PREDICTING THE TRAINING MEAN.
-# The pooled surrogate has no demonstrated ability to score a target it has not
-# seen. By this repository's own rule -- a fit that fails to beat its baseline
-# is reported as a failed fit rather than used as a reward -- the POI-grouped
-# arm is a failed fit, and anything that depends on scoring an unseen target
-# cannot lean on it. The same table under a random split scores R^2 0.613,
-# which is what that leakage looks like from the inside.
+# TWO CROSS-VALIDATION SCHEMES FROM THE ONE ENSEMBLE, because they estimate
+# different things and only the first is the reward's job:
 #
-# This fit is therefore run and REPORTED, not wired into a reward. No
-# goal_directed config names its pickle.
-python scripts/tpddb-activity-labels.py \
-    --target all --endpoint pdc50 \
-    --output data/surrogates/pooled_pdc50.tsv
+#   warhead_scaffold  the error on novel molecules for a target the model HAS
+#                     seen. This is what the reward does, and it is the number
+#                     that governs whether the reward is usable.
+#   poi               the error on a target the model has NEVER seen. This is
+#                     what <program>_conditional_esm2 needs to interpret its
+#                     held-out target. It is not the reward's job and a poor
+#                     value here does not disqualify the reward.
+#
+# Confusing the two is easy and was done here: the POI-grouped -0.150 was read
+# as "the pooled surrogate does not work", when it says only that it cannot
+# score a protein absent from its training data.
+#
+# CELL LINE AUGMENTATION. A generated molecule has no assay context, so
+# inference must fill the indicator block with something. Without augmentation
+# the only available filler is the modal training value, so every generated
+# molecule would be scored as though assayed in LNCaP. --augment-unspecified
+# duplicates every row that names a cell line with a copy reading
+# `unspecified`, so that reading is one the model has actually been trained on
+# and scoring without a cell line is a prediction rather than an extrapolation.
+# The copy is the same measurement read a second way, so it is excluded from
+# the label-noise floor.
+for ENDPOINT in pdc50 dmax; do
+  python scripts/tpddb-activity-labels.py \
+      --target all --endpoint "$ENDPOINT" \
+      --output "data/surrogates/pooled_${ENDPOINT}.tsv"
 
-python scripts/train-surrogate.py \
-    --input data/surrogates/pooled_pdc50.tsv \
-    --smiles-column smiles --label-column pdc50 \
-    --split random --test-fraction 0.2 --seed 1 \
-    --count-fingerprint \
-    --categorical cell_line --categorical ligase --categorical poi \
-    --cv grouped --group-by poi --folds 5 --no-store-folds \
-    --output "$HERE/pooled/pdc50.pickle" \
-    | tee "$HERE/pooled/pdc50.log"
+  python scripts/train-surrogate.py \
+      --input "data/surrogates/pooled_${ENDPOINT}.tsv" \
+      --smiles-column smiles --label-column "$ENDPOINT" \
+      --split warhead_scaffold --test-fraction 0.2 --seed 1 \
+      --count-fingerprint \
+      --categorical cell_line --categorical ligase --categorical poi \
+      --augment-unspecified cell_line \
+      --cv grouped --group-by warhead_scaffold --folds 5 \
+      --output "$HERE/pooled/${ENDPOINT}.pickle" \
+      | tee "$HERE/pooled/${ENDPOINT}.log"
+
+  # The unseen-target estimate, from the same table and the same settings.
+  # Reported only; nothing is wired to this pickle, and --no-store-folds keeps
+  # it small because no oracle loads it.
+  python scripts/train-surrogate.py \
+      --input "data/surrogates/pooled_${ENDPOINT}.tsv" \
+      --smiles-column smiles --label-column "$ENDPOINT" \
+      --split warhead_scaffold --test-fraction 0.2 --seed 1 \
+      --count-fingerprint \
+      --categorical cell_line --categorical ligase --categorical poi \
+      --augment-unspecified cell_line \
+      --cv grouped --group-by poi --folds 5 --no-store-folds \
+      --output "$HERE/pooled/${ENDPOINT}_poi_grouped.pickle" \
+      | tee "$HERE/pooled/${ENDPOINT}_poi_grouped.log"
+done

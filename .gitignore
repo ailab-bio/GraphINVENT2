@@ -22,9 +22,20 @@ data/raw/
 # data/datasets/zinc1k/ is the deliberate exception.
 data/processed/
 
-# Ignore all .h5 files in the entire project
+# Ignore all .h5 files in the entire project. `*.h5.chunked` was here until
+# 2026-12-12 and named an intermediate that no longer exists: the HDF datasets
+# are created compressed and resizable and written in one pass.
 *.h5
-*.h5.chunked
+# The in-progress file `DataProcessor.preprocess` moves into place when done.
+*.h5.partial
+
+# The MCD-derived cage prior corpus is ~40 MB of connection tables that
+# scripts/cage-create-dataset.py rebuilds in about two minutes from the dated
+# data/raw/mcd snapshot, so it is derived rather than source. Its metadata
+# sidecar (cage_mcd.tsv) and SOURCES.md are committed, because those are the
+# provenance. The dev_cage and dev_metal fixtures are small and ARE committed:
+# dev_metal is the only corpus in the repository that exercises dative bonds.
+data/datasets/cage_mcd/*.sdf
 _previous_run*/
 train.csv
 
@@ -40,6 +51,33 @@ experiments/*/jobs/*/logs/
 # ships a laptop's paths to the cluster, where `cd` and the venv both fail.
 experiments/*/jobs/*/run.sbatch
 slurm*.out
+
+# Diagnostic surrogate fits: regenerable by their fit.sh in seconds, never
+# loaded by any oracle, and their numbers live in the .log beside them, which
+# IS committed. A tracked pickle costs its full size in git history on every
+# refit -- these three were 17 MB of the 50 MB the GSPT1 classifier added --
+# so the artifact of record for a diagnostic is its log, and for a reward it
+# is the pickle.
+experiments/surrogate_*/*_scaffold_grouped.pickle
+experiments/surrogate_*/*_series_grouped.pickle
+experiments/surrogate_*/*_poi_grouped.pickle
+experiments/surrogate_*/*_descriptors_only.pickle
+experiments/surrogate_*/*/*_poi_grouped.pickle
+
+# The two pooled PROTAC rewards, excluded 2026-12-13 for a harder reason: they
+# are 208 MB and 146 MB, and GitHub rejects any blob over 100 MB at the remote,
+# so a push carrying them fails outright rather than merely bloating the clone.
+# They are this size because --store-folds keeps the five CV fold models beside
+# the main forest -- six 200-tree forests over 2,106 features -- and the folds
+# are the reward-hacking detector CLAUDE.md requires, so they cannot be dropped
+# to shrink the file.
+#
+# Unlike the diagnostics above, the log is NOT the artifact of record here:
+# protac_goal_directed/experiment.yaml loads pooled/pdc50.pickle as the reward.
+# Refit both with `bash experiments/surrogate_protac_optimization/fit.sh`, whose
+# .log files beside them ARE committed and record what the fit measured.
+experiments/surrogate_protac_optimization/pooled/pdc50.pickle
+experiments/surrogate_protac_optimization/pooled/dmax.pickle
 
 # Ignore Python cache files and directories
 **/__pycache__/

@@ -25,7 +25,9 @@ n_samples: 2000
 # sigma 20 for an activity objective, per CLAUDE.md's fixed RL settings.
 sigma: 20
 alpha: 0.5
-score_components: ["smarca2_pdc50_activity"]
+# The pooled oracle; the target it scores against is set by
+# `assay_context.poi` in experiment.yaml, not by the component name.
+score_components: ["pdc50_activity"]
 score_type: continuous
 # The oracle block is inherited from experiment.yaml and is not restated here.
 # It used to be, with `path` overridden to

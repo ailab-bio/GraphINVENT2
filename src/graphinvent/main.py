@@ -18,6 +18,21 @@ def run(constants) -> None:
     from Workflow import Workflow
 
     util.suppress_warnings()
+    # Installed only for the job types whose loops test `stop_requested()`.
+    #
+    # It used to be installed for every job type, with the comment that
+    # elsewhere it "costs one flag nobody reads". That was wrong: installing a
+    # handler REPLACES the default, which is to die. A `generate` job -- the
+    # 60,000-molecule battery sample, or any bifunctional sample whose
+    # components decompose for minutes -- would take the `--signal=USR1@600`
+    # SIGUSR1 ten minutes before walltime, set a flag nothing reads, keep
+    # sampling and be killed at the hard limit with nothing written, which is
+    # the exact failure the mechanism was added to prevent. `scancel` on a
+    # `preprocess` job likewise stopped terminating on the first SIGTERM and
+    # ran on until SLURM's KillWait sent SIGKILL, which for `preprocess` lands
+    # mid-HDF5-write.
+    if constants.job_type in ("unconditional", "conditional", "goal_directed"):
+        util.install_stop_on_signal()
 
     print(
         f"* Job started at: {datetime.datetime.now():%Y-%m-%d %H:%M:%S}",
@@ -42,7 +57,9 @@ def run(constants) -> None:
         # later run then loaded in preference to re-detecting, failing far away
         # with "Input C not in allowable set []".
         util.write_preprocessing_parameters(
-            params=constants, n_oversized=workflow.n_oversized
+            params=constants,
+            n_oversized=workflow.n_oversized,
+            split_counts=workflow.split_counts,
         )
     else:
         {

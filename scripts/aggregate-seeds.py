@@ -33,6 +33,11 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
+REPO = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(REPO / "src")]
+
+from metrics import _json as metrics_json  # noqa: E402
+
 SEED_SUFFIX = re.compile(r"_(?:seed|s)(\d+)$")
 
 
@@ -56,7 +61,10 @@ def main() -> int:
 
     groups: dict = defaultdict(list)
     for path in runs:
-        payload = json.loads(path.read_text())
+        # Through the one reader, which CLAUDE.md names as shared by the HTML
+        # report, this aggregator and any plotting. `metrics._json.read` had no
+        # callers at all and this parsed the envelope itself.
+        payload = metrics_json.read(str(path.parent))
         job = path.parts[-3]
         match = SEED_SUFFIX.search(job)
         base = job[: match.start()] if match else job
@@ -95,6 +103,28 @@ def main() -> int:
                 "n_with_value": len(numeric),
                 "n_null": len(pairs) - len(numeric),
             }
+            # WHY each null is null, not just how many there are. The envelope
+            # exists so that a null carries its reason, and the distinction
+            # between "undefined for this run" and "the computation returned
+            # nothing" is exactly what a reader of aggregate.json needs; it was
+            # dropped here, leaving a bare count. The paper's intervals come
+            # from this file.
+            reasons = {
+                str(s): p["unavailable"].get(key)
+                for s, _, p in entries
+                if p.get("unavailable", {}).get(key) is not None
+            }
+            if reasons:
+                block["unavailable"] = reasons
+                categories = sorted(
+                    {
+                        r.get("category")
+                        for r in reasons.values()
+                        if isinstance(r, dict) and r.get("category")
+                    }
+                )
+                if categories:
+                    block["unavailable_categories"] = categories
             if numeric:
                 values = [v for _, v in numeric]
                 block["mean"] = statistics.fmean(values)

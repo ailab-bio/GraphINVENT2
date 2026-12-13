@@ -9,16 +9,18 @@ device and git commit.
 
 ## Code style
 
-Formatting is black at line length 88, and linting is ruff with pyflakes, pycodestyle, and
-isort rules enabled. Both read their configuration from `pyproject.toml`, so running them
-without arguments produces the same result as CI. mypy is configured but not enforced, since
+Formatting is `ruff format` at line length 88, and linting is `ruff check` with pyflakes,
+pycodestyle, and isort rules enabled. Both read their configuration from `pyproject.toml`, so
+running them without arguments produces the same result as CI. One formatter, deliberately:
+black and `ruff format` disagree on enough constructs that running both leaves every file
+dirty under whichever ran second. mypy is configured but not enforced, since
 tensor-heavy code produces more noise than signal under strict settings.
 
 All importable code lives under `src/`; `submit.py`, `visualize.py`, and `cleanup.py` are at
 the repository root and are not part of any package.
 
 ```bash
-python -m black src/ tests/ submit.py visualize.py cleanup.py
+python -m ruff format src/ tests/ submit.py visualize.py cleanup.py
 python -m ruff check src/ tests/ submit.py visualize.py cleanup.py
 python -m mypy src/graphinvent --ignore-missing-imports
 ```
@@ -30,8 +32,9 @@ pip install pre-commit
 pre-commit install
 ```
 
-black, ruff with `--fix`, and the standard whitespace, YAML, JSON, and debug-statement hooks
-then run on every commit. To run them across the whole tree:
+ruff with `--fix`, and the standard whitespace, YAML, JSON, and debug-statement hooks then run
+on every commit. **No formatter runs there**, so a commit is never aborted by a reformat;
+run `ruff format` yourself before committing. To run them across the whole tree:
 
 ```bash
 pre-commit run --all-files
@@ -99,13 +102,13 @@ suite without a docking installation or any downloaded model.
 Install PyTorch first, from pytorch.org for your platform and CUDA version, then:
 
 ```bash
-pip install -e ".[dev]"     # black, ruff, mypy, pytest, pre-commit
+pip install -e ".[dev]"     # ruff, mypy, pytest, pre-commit
 pre-commit install
 ```
 
-Note that the editable install does not reliably put `src/` on the import path when the
+The editable install does not reliably put `src/` on the import path when the
 repository lives under a path containing spaces, such as an iCloud Drive directory; setuptools
-writes a `.pth` file that is then not honoured. The symptoms are `ModuleNotFoundError: No
+writes a `.pth` file that is then not honored. The symptoms are `ModuleNotFoundError: No
 module named 'metrics'` and a `graphinvent-submit` console script that fails on import. Run
 scripts from the repository root and add `sys.path.insert(0, "src")` where you need the
 `metrics` or `oracles` packages, and invoke jobs as `python submit.py` rather than through the

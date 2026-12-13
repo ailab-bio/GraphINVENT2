@@ -18,13 +18,9 @@ compute_internal_diversity
 compute_test_set_similarity
     Nearest-neighbor Tanimoto similarity between generated molecules and a
     held-out set, with optional condition filtering.
-
-SuccessCriterion
-    Dataclass describing a single property-based success criterion.
 """
 
 from ._core import compute_core_metrics
-from ._criteria import SuccessCriterion
 from ._internal_diversity import compute_internal_diversity
 from ._likelihood import nll_summary, uc_jsd
 from ._similarity import compute_test_set_similarity
@@ -35,5 +31,4 @@ __all__ = [
     "nll_summary",
     "uc_jsd",
     "compute_test_set_similarity",
-    "SuccessCriterion",
 ]

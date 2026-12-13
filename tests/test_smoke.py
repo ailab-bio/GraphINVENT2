@@ -41,6 +41,19 @@ TRAINING = {
     "seed": 1,
 }
 
+# What a goal_directed job must declare on top of TRAINING. CLAUDE.md names
+# `success_threshold` and `success_definition` among the three values set per
+# experiment and never inherited, and `config/defaults.yaml` supplies no
+# default for the threshold, so a job that omits it raises rather than
+# reporting a success rate against a number nobody chose. These smoke jobs
+# score on QED alone, so 0.5 is that score's conventional drug-likeness cut.
+SUCCESS = {
+    "success_threshold": 0.5,
+    "success_definition": (
+        "Smoke test: the fraction of unique valid molecules with QED at or above 0.5."
+    ),
+}
+
 
 def run_job(job_dir: Path, config: dict) -> None:
     job_dir.mkdir(parents=True, exist_ok=True)
@@ -228,6 +241,7 @@ def test_goal_directed_optimizes_against_an_oracle(dataset, checkpoint):
             **{
                 k: v for k, v in TRAINING.items() if k not in ("epochs", "sample_every")
             },
+            **SUCCESS,
             "rl_steps": TRAINING["epochs"],
             "rl_eval_every": TRAINING["sample_every"],
             "batch_size": 20,
@@ -242,6 +256,71 @@ def test_goal_directed_optimizes_against_an_oracle(dataset, checkpoint):
         line for line in score_log.read_text().splitlines() if line.startswith("Step ")
     ]
     assert len(steps) > 1, f"score.log recorded no learning step: {steps}"
+
+    # CLAUDE.md names the best agent twice -- as what the experiment's final
+    # sampling job draws from, and as the model the generation-quality metrics
+    # are computed over. It used to exist only as a deepcopy in an attribute:
+    # there was no torch.save of it anywhere, so a finished campaign left
+    # nothing on disk for a generate job to point at.
+    assert (
+        job_dir / "checkpoints" / "final_agent.pth"
+    ).exists(), "the campaign saved no final agent"
+    best = job_dir / "checkpoints" / "best_agent.pth"
+    if best.exists():
+        import torch
+
+        payload = torch.load(best, map_location="cpu", weights_only=False)
+        assert "step" in payload and "score" in payload, (
+            "the best agent is on disk without the step and score that say "
+            "which model it is"
+        )
+
+
+def test_the_budget_capped_branch_runs_and_writes_its_metrics(dataset, checkpoint):
+    """
+    The branch every real optimization job takes, which had no smoke test.
+
+    `oracle_budget` selects `constrained_rl_training_phase`; 13 of the 19
+    goal_directed configs in `experiments/` set it, and the test above sets
+    `rl_steps` and so exercised its sibling. Everything that was wrong in the
+    budget-capped loop -- a discarded resume point, a truncated optimization
+    log, and a post-budget checkpoint evaluation that crashed on
+    `round(None, 5)` for a collapsed agent and took `metrics.json` down with
+    it -- was invisible to the suite for that reason.
+    """
+    job_dir = dataset.parent / "exp" / "jobs" / "rl_budget"
+    run_job(
+        job_dir,
+        {
+            "job_type": "goal_directed",
+            "dataset_dir": str(dataset),
+            "pretrained_model_path": str(checkpoint),
+            "score_components": ["QED"],
+            "score_thresholds": [0.0],
+            "score_type": "continuous",
+            **{
+                k: v for k, v in TRAINING.items() if k not in ("epochs", "sample_every")
+            },
+            **SUCCESS,
+            "rl_eval_every": 2,
+            "batch_size": 20,
+            # Small enough to exhaust in a few steps on CPU.
+            "oracle_budget": 60,
+            "checkpoint_oracle_counts": [20],
+            "eval_sample_size": 20,
+        },
+    )
+
+    # The specified output exists. It is written after the loop, and the
+    # deleted post-budget evaluation used to run first and could raise.
+    assert (
+        job_dir / "results" / "metrics.json"
+    ).exists(), "the budget-capped branch spent its whole budget and wrote no metrics"
+    assert (job_dir / "results" / "optimization_log.jsonl").exists()
+    assert (job_dir / "checkpoints" / "final_agent.pth").exists()
+
+    # And the file nothing read is gone rather than renamed.
+    assert not (job_dir / "results" / "oracle_eval.csv").exists()
 
 
 def test_generate_writes_molecules(dataset, checkpoint):

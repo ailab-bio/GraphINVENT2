@@ -32,6 +32,32 @@ class SummationMPNN(torch.nn.Module):
         self.message_passes = constants.message_passes
         self.constants = constants
 
+        # Both of the vectors below are copied into the leading columns of a
+        # node's hidden state in `forward`, so either one wider than the hidden
+        # state would have its tail dropped. That used to happen silently, under
+        # a `min()`: the model trained, reported plausible numbers, and part of
+        # its input never reached it. The condition case is the one that bites,
+        # because `condition_embedding_dim` is a free parameter while
+        # `hidden_node_features` is rarely touched.
+        if constants.n_node_features > self.hidden_node_features:
+            raise ValueError(
+                f"n_node_features is {constants.n_node_features}, which exceeds "
+                f"hidden_node_features ({self.hidden_node_features}), so the "
+                "node features would not fit in the hidden state. Raise "
+                "hidden_node_features to at least the node feature count, or "
+                "shrink the atom vocabulary."
+            )
+        if getattr(constants, "condition_dim", 0) > 0:
+            if constants.condition_embedding_dim > self.hidden_node_features:
+                raise ValueError(
+                    "condition_embedding_dim is "
+                    f"{constants.condition_embedding_dim}, which exceeds "
+                    f"hidden_node_features ({self.hidden_node_features}), so the "
+                    "condition embedding would not fit in the seed node's hidden "
+                    "state. Set condition_embedding_dim to at most "
+                    f"{self.hidden_node_features}, or raise hidden_node_features."
+                )
+
     def message_terms(
         self, nodes: torch.Tensor, node_neighbours: torch.Tensor, edges: torch.Tensor
     ) -> torch.Tensor:
@@ -213,13 +239,11 @@ class SummationMPNN(torch.nn.Module):
             self.hidden_node_features,
             device=self.constants.device,
         )
-        n_copy = min(nodes_in.shape[2], self.hidden_node_features)
-        hidden_nodes[:, :, :n_copy] = nodes_in[:, :, :n_copy].clone()
+        hidden_nodes[:, :, : nodes_in.shape[2]] = nodes_in
 
         if condition_embedding is not None:
             # Initialize the virtual seed node (index 0) from condition_embedding.
-            cond_h = min(condition_embedding.shape[1], self.hidden_node_features)
-            hidden_nodes[:, 0, :cond_h] = condition_embedding[:, :cond_h]
+            hidden_nodes[:, 0, : condition_embedding.shape[1]] = condition_embedding
 
         node_batch_nodes = hidden_nodes[node_batch_batch_idc, node_batch_node_idc, :]
 
@@ -234,8 +258,6 @@ class SummationMPNN(torch.nn.Module):
             message_terms = self.message_terms(
                 edge_batch_nodes, edge_batch_nghbs, edge_batch_edges
             )
-            if len(message_terms.size()) == 1:
-                message_terms = message_terms.unsqueeze(0)
 
             messages = torch.zeros(
                 node_batch_nodes.shape[0],
@@ -253,7 +275,6 @@ class SummationMPNN(torch.nn.Module):
             # Strip virtual seed node before readout.
             hidden_nodes = hidden_nodes[:, 1:, :]
             nodes_in = nodes
-            adjacency = adjacency[:, 1:, 1:]
 
         # A node exists if it has any non-zero input feature.  Deriving the mask
         # from the adjacency instead would mark a bond-less atom as padding, so

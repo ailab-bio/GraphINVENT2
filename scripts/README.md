@@ -27,7 +27,7 @@ Scans one or more SMILES files and reports the molecular feature vocabulary
 > two datasets share a compatible feature space before transfer learning.
 
 ```bash
-python scripts/scan_features.py --smi path/to/train.smi path/to/valid.smi path/to/test.smi
+python scripts/scan_features.py --corpus path/to/train.smi path/to/valid.smi path/to/test.smi
 ```
 
 Optional flags match the corresponding preprocessing parameters:

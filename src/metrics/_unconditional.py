@@ -33,7 +33,7 @@ def _compute_fcd(
     `n_generated`, `n_reference`, and `biased` (True when the sample is above
     the floor but below the size published numbers use).
 
-    **Both sides must be canonicalized the same way before they get here.** The
+    Both sides must be canonicalized the same way before they get here. The
     caller passes canonical SMILES produced with one `isomeric` flag for the
     generated set and the reference set alike. They used not to be: the
     generated side was canonicalized and flattened to match `use_chirality`

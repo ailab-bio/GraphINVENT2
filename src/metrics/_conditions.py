@@ -1,7 +1,7 @@
 """
 Conditional generation metrics, continuous and categorical.
 
-Every function here takes the conditional sample **and** the unconditional
+Every function here takes the conditional sample and the unconditional
 baseline sample, because CLAUDE.md requires each conditional number to be
 reported next to the baseline: the same model trained without conditioning and
 sampled the same way. A conditional number with no baseline cannot be read,
@@ -13,15 +13,11 @@ from __future__ import annotations
 
 import numpy as np
 
-from ._core import ecfp4
+from ._core import MissingInput, ecfp4
 
 # CLAUDE.md: condition_coverage_<property> is a per-decile success rate across
 # the training property distribution, reported as ten numbers.
 N_DECILES = 10
-
-
-class MissingInput(Exception):
-    """A metric's input is absent. The message says which and where from."""
 
 
 # ---------------------------------------------------------------------------
@@ -161,7 +157,9 @@ def compute_continuous_condition_metrics(
         )
     except MissingInput as error:
         results[f"condition_coverage_{property_name}"] = None
-        coverage_error = " ".join(str(error).split())
+        # Prefixed here: this string becomes an `unavailable` reason in
+        # `_run.py` and `_json._categorize` raises on one without a category.
+        coverage_error = "not_configured: " + " ".join(str(error).split())
 
     if baseline_requested is not None and baseline_achieved is not None:
         results[f"baseline_condition_success_rate_{property_name}"] = (
@@ -199,7 +197,7 @@ def class_match_metrics(
     Parameters
     ----------
     training_by_label
-        {label: [training SMILES carrying that label]}. **The training split**,
+        {label: [training SMILES carrying that label]}. The training split,
         not the test split: these metrics ask how close the generated molecule
         is to the chemistry the model was taught for that class. Using held-out
         molecules instead would measure something else entirely while still
@@ -276,7 +274,7 @@ def knn_purity(
     Parameters
     ----------
     reference_pool
-        (smiles, label) pairs from **the test split**, which is what CLAUDE.md
+        (smiles, label) pairs from the test split, which is what CLAUDE.md
         means by the held-out reference pool. Its size is returned as
         `knn_reference_pool_size`, because a purity at k = 20 computed against
         a pool of 25 molecules is not measuring what the name suggests and a
@@ -286,7 +284,7 @@ def knn_purity(
 
     if not reference_pool:
         raise MissingInput(
-            "knn_purity needs a labelled reference pool of (smiles, label) "
+            "knn_purity needs a labeled reference pool of (smiles, label) "
             "pairs from the test split, and got none."
         )
 
@@ -333,7 +331,7 @@ def delta_nll(
     classes q of NLL(x|q) - NLL(x|p). Positive means the molecule is more
     likely under its own condition.
 
-    This is a **scoring** path, not a sampling one: it needs the model's NLL for
+    This is a scoring path, not a sampling one: it needs the model's NLL for
     a molecule it did not generate, evaluated once per candidate class. The
     caller supplies those numbers; this function only aggregates them.
 
@@ -444,6 +442,21 @@ def categorical_block(
     metrics: dict = {}
     unavailable: dict = {}
 
+    # Canonicalized HERE, not by each caller, so all three arms are compared on
+    # the same footing by construction -- which is the guarantee this one
+    # function exists to provide. Only the conditional caller canonicalized:
+    # the lookup baseline's strings come straight out of the training TSV and
+    # the post-hoc baseline's straight out of a `.smi` file, so both were
+    # matched as raw spellings against the canonicalized `reference` below.
+    # With `use_chirality: false` the reference set is flattened while those
+    # strings are not, and on TPD-DB 64% of PROTACs carry stereochemistry, so
+    # `baseline_lookup_novelty` read near 1.0 -- the retrieval ceiling
+    # reporting itself as novel, where CLAUDE.md's value for it is 0.0, and it
+    # is the one number that arm exists to supply.
+    canonical = canonical_smiles(generated_smiles, isomeric=isomeric)
+    generated_smiles = [smi for smi in canonical if smi]
+    requested_labels = [label for smi, label in zip(canonical, requested_labels) if smi]
+
     by_label: dict = {name: [] for name in class_names}
     for smi, label in zip(generated_smiles, requested_labels):
         if label in by_label and smi:
@@ -485,7 +498,7 @@ def categorical_block(
     k_keys = sorted(
         {k for row in per_class.values() for k in row if k.startswith("knn_purity_")}
     )
-    # THE MACRO-AVERAGE NEEDS THE WHOLE PANEL, and a job that sampled one class
+    # The macro-average needs the whole panel, and a job that sampled one class
     # cannot produce one. `_macro` averages over the classes that returned a
     # number, so a single-class job emitted that one class's value under the
     # panel's bare name -- `class_selectivity_margin` reading as the panel

@@ -73,15 +73,26 @@ def _categorize(reason: str) -> dict:
 
     The category is carried as a `"<category>: "` prefix at the point the
     reason is written, so the metric code states it where the knowledge is.
-    A reason with no prefix is `undefined_for_this_run`: the computation was
-    attempted and came out empty. It used to be `not_implemented`, which
-    mislabeled every implemented metric that returned nothing.
+
+    An unprefixed reason RAISES. It used to fall back to
+    `undefined_for_this_run`, whose documented meaning is "the computation ran
+    and returned nothing" -- so about eight sites that had simply omitted the
+    prefix reported a missing split, an inapplicable job type and an empty
+    sample under one category that described none of them, and the committed
+    `metrics.json` files show `nll_*`, `uc_jsd`, `filter_pass_rate` and
+    `retrotac_*` all sitting in that bucket. A silent fallback made every
+    future omission do the same, so the category a reader sorts by is only as
+    good as a prefix nobody checked. A missing prefix is this repository's own
+    bug rather than a condition of the data, which is what makes raising right.
     """
     text = " ".join(str(reason).split())
     for category in CATEGORIES:
         if text.startswith(category + ":"):
             return {"category": category, "reason": text[len(category) + 1 :].strip()}
-    return {"category": "undefined_for_this_run", "reason": text}
+    raise ValueError(
+        f"the unavailable reason {text!r} carries no category prefix. Write it "
+        f"as '<category>: <reason>' with one of: {', '.join(CATEGORIES)}."
+    )
 
 
 def _versions() -> dict:
@@ -158,7 +169,9 @@ def collect(
     # tell "undefined for this run" from "the computation returned nothing".
     for key, value in cleaned.items():
         if value is None and key not in unavailable:
-            unavailable[key] = "computed as undefined for this run"
+            unavailable[key] = (
+                "undefined_for_this_run: computed as undefined for this run"
+            )
 
     return {
         "schema_version": SCHEMA_VERSION,

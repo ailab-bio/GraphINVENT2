@@ -16,3 +16,21 @@ slurm:
 
 # Names the split directory every job here reads; see Data splits.
 split_type: scaffold
+
+# property_window_rate for the ZINC prior. Derived from this experiment's OWN
+# training corpus rather than from the task corpus: the prior is trained on
+# data/datasets/zinc250k/zinc250k.smi and the metric here asks whether the
+# prior still generates drug-like molecules, not whether it generates glues.
+#
+# The 1st to 99th percentile over a seeded 20,000-molecule subsample of that
+# corpus; 92.7% of the subsample clears all six jointly. Lower bounds are
+# included on purpose: the inherited default has upper bounds only, which
+# scores a model collapsing toward single-atom fragments as perfect.
+# Derived 2026-11-15.
+property_window:
+  mol_weight: [186.3, 482.4]
+  logp: [-1.5, 5.1]
+  tpsa: [16.6, 122.0]
+  rotatable_bonds: [1.0, 7.0]
+  hba: [1.0, 8.0]
+  hbd: [0.0, 3.0]

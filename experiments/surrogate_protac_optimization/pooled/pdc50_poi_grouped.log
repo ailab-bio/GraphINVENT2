@@ -1,0 +1,59 @@
+* Read 1584 rows from data/surrogates/pooled_pdc50.tsv
+  augmented 'cell_line': 1581 rows duplicated with cell_line=unspecified, 3165 rows total
+  one-hot columns: ['cell_line', 'ligase', 'poi']
+  feature width 2106: 2048 fingerprint (count) + 9 descriptors + 49 indicators
+* Decomposing for a warhead_scaffold split (cached under tools/)
+* warhead_scaffold split: 2534 train / 631 test
+* Held-out performance
+  RMSE    : 0.550   (mean-prediction baseline 0.708)
+  Spearman: 0.628
+  margin over baseline: 0.159 [95% bootstrap 0.100, 0.220] over 246 held-out compounds in 631 rows (clustered on compound)
+  beats the mean-prediction baseline: YES
+  R^2     : 0.398 against the mean-prediction baseline (the stated kill criterion); 0.381 against the test mean (sklearn r2_score)
+  MAE     : 0.429
+* Label noise floor: within-(compound, target) SD 0.384 against a total label SD of 0.776, over 315 (compound, target) group(s) measured more than once
+  so R^2 for this label is capped at 0.755, not 1.0; read the held-out R^2 against that ceiling
+* 5-fold CV grouped by poi: 18 groups over 3165 rows, largest 688, median 42
+  this estimates the error for a target the model has NEVER seen; for an unseen POI the one-hot column is all zeros, so this estimate is honest and pessimistic
+  fold 1: n=  688  RMSE 0.657 (baseline 0.622)  R^2 -0.117  rho +0.330  (1 groups held out)
+  fold 2: n=  620  RMSE 0.716 (baseline 0.611)  R^2 -0.373  rho -0.061  (2 groups held out)
+  fold 3: n=  616  RMSE 1.089 (baseline 0.892)  R^2 -0.490  rho +0.549  (5 groups held out)
+  fold 4: n=  615  RMSE 0.724 (baseline 0.815)  R^2 +0.212  rho +0.371  (4 groups held out)
+  fold 5: n=  626  RMSE 1.028 (baseline 0.980)  R^2 -0.101  rho +0.084  (6 groups held out)
+  across folds: RMSE 0.843 (0.200)   margin -0.059 (0.105)   R^2 -0.174 (0.272)
+  folds beating the mean-prediction baseline: 1 of 5   <- a fold that does not beat its baseline is a FAILED FIT on that fold and is reported as one, not averaged away
+  the 0.755 label-noise ceiling is not the binding constraint here: a mean R^2 of -0.174 is below zero, so the fit does not beat predicting the training mean and explains none of the achievable variance
+  per poi, pooled over the folds that held it out:
+    AR                     n=  688  RMSE 0.657  label SD 0.612  R^2_within -0.152  <- no better than this target's own mean
+    EGFR                   n=  600  RMSE 0.685  label SD 0.574  R^2_within -0.425  <- no better than this target's own mean
+    SMARCA2                n=  482  RMSE 1.151  label SD 0.850  R^2_within -0.832  <- no better than this target's own mean
+    BTK                    n=  377  RMSE 0.822  label SD 0.628  R^2_within -0.711  <- no better than this target's own mean
+    SMARCA4                n=  246  RMSE 1.297  label SD 0.689  R^2_within -2.548  <- no better than this target's own mean
+    KRAS                   n=  178  RMSE 0.505  label SD 0.433  R^2_within -0.356  <- no better than this target's own mean
+    IRAK4                  n=  172  RMSE 0.569  label SD 0.523  R^2_within -0.185  <- no better than this target's own mean
+    BCL2L1                 n=  106  RMSE 0.647  label SD 0.429  R^2_within -1.271  <- no better than this target's own mean
+    MAP4K1                 n=   68  RMSE 0.363  label SD 0.375  R^2_within +0.062
+    PTPN2                  n=   42  RMSE 0.442  label SD 0.594  R^2_within +0.447
+    PTPN1                  n=   42  RMSE 0.977  label SD 0.645  R^2_within -1.299  <- no better than this target's own mean
+    LCK                    n=   38  RMSE 0.542  label SD 0.505  R^2_within -0.154  <- no better than this target's own mean
+    BRD4                   n=   36  RMSE 1.519  label SD 1.000  R^2_within -1.307  <- no better than this target's own mean
+    KAT2A                  n=   26  RMSE 1.657  label SD 0.728  R^2_within -4.185  <- no better than this target's own mean
+    PARP1                  n=   24  RMSE 0.381  label SD 0.263  R^2_within -1.092  <- no better than this target's own mean
+    CDK4                   n=   20  RMSE 1.352  label SD 0.855  R^2_within -1.502  <- no better than this target's own mean
+    CDK6                   n=   18  RMSE 1.394  label SD 0.498  R^2_within -6.846  <- no better than this target's own mean
+    IRAK3                  n=    2  RMSE 0.412  label SD 0.213  R^2_within -2.749  <- no better than this target's own mean
+  R^2 within target: median -0.962 over 18 targets, 16 of them no better than their own mean. A pooled R^2 can look healthy while a target sits at zero, so this line is the one to read before using the fit as a single-target reward.
+* Refitting on all 3165 rows for the shipped model; the error estimate above comes from the grouped folds, not from the single split
+* Wrote experiments/surrogate_protac_optimization/pooled/pdc50_poi_grouped.pickle
+
+Use it by adding this to the 'oracles' block of a goal_directed config:
+  "pdc50_poi_grouped": {
+      "type": "sklearn",
+      "path": "experiments/surrogate_protac_optimization/pooled/pdc50_poi_grouped.pickle",
+      "output": "predict",
+      "transform": {"type": "clipped_linear", "low": 4.6, "high": 10.2},
+      "direction": "maximize"
+  }
+and naming it in 'score_components'. The featurization is stored in the pickle and the oracle reads it, so there is nothing to keep in sync by hand.
+
+THE TRANSFORM IS REQUIRED for a regression output and the oracle raises without one: the raw value is not a desirability, and the identity transform clamps to [0, 1] while this fit's labels span 4.57 to 10.24. Choose low and high on the label scale as a modeling decision and state them in the write-up; the bounds below are this fit's label range, not advice. Then re-derive success_threshold on the transformed [0, 1] scale, because success_rate compares the transformed composite.

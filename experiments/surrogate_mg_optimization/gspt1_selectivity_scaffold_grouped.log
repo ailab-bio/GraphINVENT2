@@ -1,0 +1,38 @@
+* Read 5981 rows from data/surrogates/glue_gspt1_selectivity.tsv
+  feature width 2057: 2048 fingerprint (count) + 9 descriptors + 0 indicators
+  1342 active / 4639 inactive at threshold 0.5
+* scaffold split: 4785 train / 1196 test
+* Held-out performance
+  ROC-AUC : 0.999
+  accuracy: 0.986
+* 5-fold CV grouped by scaffold: 2829 groups over 5981 rows, largest 59, median 1
+  this estimates the error on a novel whole-molecule scaffold
+  fold 1: n= 1197  ROC-AUC 0.998  (566 groups held out)
+  fold 2: n= 1196  ROC-AUC 1.000  (565 groups held out)
+  fold 3: n= 1196  ROC-AUC 1.000  (566 groups held out)
+  fold 4: n= 1196  ROC-AUC 1.000  (566 groups held out)
+  fold 5: n= 1196  ROC-AUC 0.995  (566 groups held out)
+  across folds: ROC-AUC 0.999 (0.002 SD) against 0.500 for the majority class; worst fold 0.995
+* Out-of-fold threshold table over 5981 molecules (1342 positive) in 2829 groups. Read success_threshold off this, not off the shipped model, which was refitted on all rows.
+    thresh  called  groups  per-mol  per-group  95% CI on per-group    groups all wrong
+     0.30    1394     802   0.955     0.963     [0.949, 0.975]         29 of 802   <- lowest reaching 0.90 per group
+     0.40    1353     788   0.976     0.979     [0.968, 0.988]         16 of 788
+     0.50    1312     766   0.991     0.993     [0.987, 0.998]          5 of 766
+     0.60    1274     745   0.997     0.997     [0.993, 1.000]          2 of 745
+     0.70    1216     720   0.998     0.999     [0.996, 1.000]          1 of 720
+     0.80    1085     680   0.999     1.000     [1.000, 1.000]          0 of 680
+     0.90     847     552   1.000     1.000     [1.000, 1.000]          0 of 552
+  PER-GROUP IS THE ESTIMATE. A group is what a fold holds out, so it is the independent unit; per-molecule precision counts one group's molecules as that many observations.
+* Refitting on all 5981 rows for the shipped model; the error estimate above comes from the grouped folds, not from the single split
+* Wrote /tmp/sca.pickle
+
+Use it by adding this to the 'oracles' block of a goal_directed config:
+  "sca": {
+      "type": "sklearn",
+      "path": "/tmp/sca.pickle",
+      "output": "proba",
+      "direction": "maximize"
+  }
+and naming it in 'score_components'. The featurization is stored in the pickle and the oracle reads it, so there is nothing to keep in sync by hand.
+
+A classifier's probability is already a desirability in [0, 1], so no transform is needed.

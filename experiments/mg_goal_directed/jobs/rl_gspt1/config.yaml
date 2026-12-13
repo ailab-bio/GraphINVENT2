@@ -9,14 +9,73 @@ n_samples: 2000
 # sigma 20 for an activity-like objective, per CLAUDE.md.
 sigma: 20
 alpha: 0.5
-score_components: ["gspt1_selectivity_activity"]
+score_components: ["gspt1_chemotype"]
 score_type: continuous
+# THE REWARD IS A CHEMOTYPE CLASSIFIER, NOT AN ACTIVITY SURROGATE, and the
+# difference is not a caveat to mention once. Written by
+# experiments/surrogate_mg_optimization/fit.sh; read that directory's
+# PERFORMANCE.md before reading any number this campaign produces.
+#
+# The label is TPDdb's `Target Symbol` ANNOTATION: 1 when the only protein a
+# molecule is reported against is GSPT1, 0 when it names any other
+# neo-substrate, including the 1,084 molecules that degrade GSPT1
+# non-selectively. Nobody measured selectivity; a sole annotation records what
+# was tested. pDC50 is not available at all -- the pooled glue potency
+# ensemble fails every arm of its cross-validation -- which is why this
+# campaign optimizes the weaker thing.
+#
+# The component is `gspt1_chemotype` and not `gspt1_selectivity_activity`,
+# which is what it was called. That name claimed two things the fit does not
+# do: it is not an activity model, and it does not measure selectivity. It
+# also sat one `qsar_models` entry away from the legacy `<name>_activity`
+# dispatch branch in ScoringFunction.
+#
+# `output: proba` is required and was previously absent. The default is
+# `proba` only for a classifier the oracle recognizes as one; naming it makes
+# the [0, 1] scale of success_threshold below explicit, and a classifier
+# probability is already a desirability, so there is no transform.
+#
+# WHAT WILL HACK THIS, measured rather than imagined. Nine physicochemical
+# descriptors with no fingerprint reach series-grouped ROC-AUC 0.909 against
+# the real model's 0.946: the GSPT1-selective chemotypes are systematically
+# larger and more polar (TPSA 129 vs 93, MW 558 vs 460), and TPSA is the
+# strongest single feature. A policy can collect most of this reward by
+# drifting to big polar molecules without any pharmacophore. property_window
+# in experiment.yaml exists to measure exactly that drift.
 oracles:
-  gspt1_selectivity_activity:
+  gspt1_chemotype:
     type: sklearn
-    path: data/surrogates/mg_gspt1_classifier_oracle.pickle
+    path: experiments/surrogate_mg_optimization/gspt1_selectivity.pickle
+    output: proba
+    direction: maximize
+# 0.7 IS A STATED CHOICE, NOT A DERIVATION, and an earlier version of this
+# comment claimed otherwise. It said 0.7 was "the lowest threshold reaching
+# 90% precision", on an out-of-fold precision of 0.926. That 0.926 was
+# computed per MOLECULE, and the independent unit of this label is the source
+# publication: all 225 publications in the table are single-class, the 499
+# molecules called at 0.70 come from just 17 of them, and one patent
+# (WO-2022073469-A1) is 48% of them. The 0.926 was one patent's correctness
+# repeated 240 times.
+#
+# ON THE RIGHT UNIT, measured and printed by
+# experiments/surrogate_mg_optimization/gspt1_selectivity.log:
+#
+#   per-group precision at 0.70   0.706, 95% CI [0.471, 0.882]
+#   publications entirely wrong    5 of 17
+#
+# No threshold reaches 90% per-group precision at all -- 0.80 is the best at
+# 0.800, over only 10 publications -- so nothing here is derived. 0.7 is kept
+# because it holds 17 publications' worth of support rather than 10, and
+# because per-group precision rises from 0.471 at 0.30 to 0.706 here and
+# gains little above it.
+#
+# So `success_rate` reads as "of the programmes this campaign's successes
+# resemble, roughly seven in ten would carry a GSPT1-only annotation, with an
+# interval from under a half to nearly nine in ten". It is NOT "nine in ten".
+# Recall is deliberately not what this is chosen on: a campaign generating
+# fresh molecules does not care how many good ones it missed.
 success_threshold: 0.7
-success_definition: "one-versus-rest classifier probability >= 0.7 for degrades-GSPT1-rather-than-another-neosubstrate, over unique valid molecules. This is a chemotype-selectivity criterion and NOT a potency criterion."
+success_definition: "chemotype-classifier probability >= 0.7 that the only protein this molecule would be annotated against is GSPT1, over unique valid molecules. 0.7 is a stated choice, not a derived one: on publication-grouped out-of-fold predictions its per-publication precision is 0.706 with 95% CI [0.471, 0.882] and 5 of 17 held-out publications entirely misclassified, and no threshold reaches 90% on that unit. The per-molecule figure of 0.926 is not the estimate -- 499 called molecules come from 17 publications and one patent is 48% of them. The label is an ANNOTATION and not a measurement, so this is a chemotype criterion, neither a potency nor a measured-selectivity one."
 # The per-step trajectory -- validity, uniqueness, novelty and internal
 # diversity at every evaluation step -- is written to TensorBoard and nowhere
 # else now that logs/generation.log is gone. The diversity-collapse figure is

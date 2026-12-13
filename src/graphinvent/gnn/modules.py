@@ -181,7 +181,6 @@ class ActionProbReadout(torch.nn.Module):
         graph_emb_size:   Dimension of the graph-level embedding.
         max_n_nodes:      Maximum number of nodes in any graph.
         node_emb_size:    Dimension of each node's hidden state.
-        device:           'cuda' or 'cpu'.
     """
 
     def __init__(
@@ -198,11 +197,8 @@ class ActionProbReadout(torch.nn.Module):
         graph_emb_size: int,
         max_n_nodes: int,
         node_emb_size: int,
-        device: str,
     ) -> None:
         super().__init__()
-
-        self.device = device
 
         # Tier 1 — per-node preliminary distributions
         self.fAddNet1 = MLP(
@@ -261,15 +257,9 @@ class ActionProbReadout(torch.nn.Module):
         f_conn_1 = f_conn_1.view(f_conn_1.size(0), f_conn_1.size(1) * f_conn_1.size(2))
 
         # Tier-2: condition on graph embedding to produce final action probabilities components
-        f_add_2 = self.fAddNet2(
-            torch.cat((f_add_1, graph_embedding_batch), dim=1).unsqueeze(dim=1)
-        )
-        f_conn_2 = self.fConnNet2(
-            torch.cat((f_conn_1, graph_embedding_batch), dim=1).unsqueeze(dim=1)
-        )
+        f_add_2 = self.fAddNet2(torch.cat((f_add_1, graph_embedding_batch), dim=1))
+        f_conn_2 = self.fConnNet2(torch.cat((f_conn_1, graph_embedding_batch), dim=1))
         f_term_2 = self.fTermNet2(graph_embedding_batch)
 
-        # Flatten and concatenate: [f_add | f_conn | f_term]
-        return torch.cat(
-            (f_add_2.squeeze(dim=1), f_conn_2.squeeze(dim=1), f_term_2), dim=1
-        )
+        # Concatenate: [f_add | f_conn | f_term]
+        return torch.cat((f_add_2, f_conn_2, f_term_2), dim=1)

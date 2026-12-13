@@ -1,0 +1,48 @@
+* Read 188 rows from data/surrogates/glue_pooled_dmax.tsv
+  augmented 'cell_line': 126 rows duplicated with cell_line=unspecified, 314 rows total
+  one-hot columns: ['cell_line', 'ligase', 'poi']
+  feature width 2077: 2048 fingerprint (count) + 9 descriptors + 20 indicators
+* scaffold split: 251 train / 63 test
+* Held-out performance
+  RMSE    : 0.243   (mean-prediction baseline 0.236)
+  Spearman: 0.385
+  margin over baseline: -0.007 [95% bootstrap -0.032, 0.018] over 40 held-out compounds in 63 rows (clustered on compound)
+  beats the mean-prediction baseline: NO -- worse than predicting the training mean
+  R^2     : -0.059 against the mean-prediction baseline (the stated kill criterion); -0.068 against the test mean (sklearn r2_score)
+  MAE     : 0.161
+* Label noise floor: within-(compound, target) SD 0.268 against a total label SD of 0.226, over 10 (compound, target) group(s) measured more than once
+  THE REPLICATE DISAGREEMENT (0.268) EQUALS OR EXCEEDS THE TOTAL LABEL SPREAD (0.226), so this label has no reproducible signal: repeat measurements of one compound against one target differ by as much as two measurements drawn at random. No model of it can explain anything, and a held-out R^2 above zero here is fitting noise. This is a data problem, not a modeling one.
+* 5-fold CV grouped by scaffold: 93 groups over 314 rows, largest 22, median 2
+  this estimates the error on a novel whole-molecule scaffold
+  fold 1: n=   63  RMSE 0.192 (baseline 0.243)  R^2 +0.372  rho +0.558  (18 groups held out)
+  fold 2: n=   63  RMSE 0.195 (baseline 0.215)  R^2 +0.177  rho +0.622  (19 groups held out)
+  fold 3: n=   63  RMSE 0.205 (baseline 0.218)  R^2 +0.114  rho +0.523  (18 groups held out)
+  fold 4: n=   63  RMSE 0.206 (baseline 0.249)  R^2 +0.313  rho +0.527  (19 groups held out)
+  fold 5: n=   62  RMSE 0.211 (baseline 0.201)  R^2 -0.098  rho +0.554  (19 groups held out)
+  across folds: RMSE 0.202 (0.008)   margin 0.023 (0.024)   R^2 +0.176 (0.185)
+  folds beating the mean-prediction baseline: 4 of 5   <- a fold that does not beat its baseline is a FAILED FIT on that fold and is reported as one, not averaged away
+  the label-noise ceiling is zero or below, so this label carries no explainable variance and no fraction of it is defined
+  per poi, pooled over the folds that held it out:
+    GSPT1                  n=   80  RMSE 0.260  label SD 0.280  R^2_within +0.142
+    IKZF2                  n=   74  RMSE 0.081  label SD 0.079  R^2_within -0.062  <- no better than this target's own mean
+    VAV1                   n=   49  RMSE 0.258  label SD 0.241  R^2_within -0.147  <- no better than this target's own mean
+    CSNK1A1                n=   49  RMSE 0.170  label SD 0.169  R^2_within -0.015  <- no better than this target's own mean
+    WIZ                    n=   28  RMSE 0.020  label SD 0.033  R^2_within +0.617
+    MYC                    n=   18  RMSE 0.144  label SD 0.145  R^2_within +0.017
+    SIRT6                  n=   10  RMSE 0.420  label SD 0.328  R^2_within -0.647  <- no better than this target's own mean
+    IKZF1                  n=    6  RMSE 0.120  label SD 0.116  R^2_within -0.057  <- no better than this target's own mean
+  R^2 within target: median -0.036 over 8 targets, 5 of them no better than their own mean. A pooled R^2 can look healthy while a target sits at zero, so this line is the one to read before using the fit as a single-target reward.
+* Refitting on all 314 rows for the shipped model; the error estimate above comes from the grouped folds, not from the single split
+* Wrote experiments/surrogate_mg_optimization/pooled/dmax.pickle
+
+Use it by adding this to the 'oracles' block of a goal_directed config:
+  "dmax": {
+      "type": "sklearn",
+      "path": "experiments/surrogate_mg_optimization/pooled/dmax.pickle",
+      "output": "predict",
+      "transform": {"type": "clipped_linear", "low": 0.1, "high": 1.0},
+      "direction": "maximize"
+  }
+and naming it in 'score_components'. The featurization is stored in the pickle and the oracle reads it, so there is nothing to keep in sync by hand.
+
+THE TRANSFORM IS REQUIRED for a regression output and the oracle raises without one: the raw value is not a desirability, and the identity transform clamps to [0, 1] while this fit's labels span 0.08 to 1.00. Choose low and high on the label scale as a modeling decision and state them in the write-up; the bounds below are this fit's label range, not advice. Then re-derive success_threshold on the transformed [0, 1] scale, because success_rate compares the transformed composite.

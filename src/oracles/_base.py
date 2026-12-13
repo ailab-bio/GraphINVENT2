@@ -32,8 +32,10 @@ class BaseOracle(ABC):
         Label used in logs, as a cache key, and to reference this oracle from
         ``score_components``.
     transform
-        Transform spec (see :mod:`._transform`).  ``None`` means the oracle
-        already returns a value in [0, 1].
+        Transform spec (see :mod:`._transform`).  ``None`` asserts that the
+        oracle already returns a value in [0, 1], and that assertion is
+        checked on every value: a regression oracle left without a transform
+        raises rather than being clamped flat at 1.0.
     direction
         ``"maximize"`` (default) or ``"minimize"``.  Minimizing expresses an
         anti-target: the score is inverted after the transform.
@@ -57,7 +59,7 @@ class BaseOracle(ABC):
         direction: str = "maximize",
     ) -> None:
         self._name = name
-        self._transform = build_transform(transform)
+        self._transform = build_transform(transform, name=name)
         self._direction = direction
         # Fail now rather than mid-run on the first scored batch.
         apply_direction(0.0, direction)

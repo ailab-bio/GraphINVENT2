@@ -1,0 +1,41 @@
+smiles	dmax	cell_line	ligase	poi	poi_raw	n_replicates
+CC(C)(C)OC(=O)N[C@H](C(=O)NCc1ccc2c(c1)CN(C1CCC(=O)NC1=O)C2=O)C1CCCCC1	0.1880	jeko-1(100 nm)	crbn	GSPT1	GSPT1	1
+CC(C)(C)OC(=O)N[C@H](C(=O)NCc1ccc2c(c1)CN(C1CCC(=O)NC1=O)C2=O)C1CCCCC1	0.8410	jeko-1(10μm)	crbn	GSPT1	GSPT1	1
+CC(C)(C)OC(=O)N[C@H](C(=O)NCc1ccc2c(c1)CN(C1CCC(=O)NC1=O)C2=O)c1ccc(F)cc1	0.8200	jeko-1(100 nm)	crbn	GSPT1	GSPT1	1
+CC(C)(C)OC(=O)N[C@H](C(=O)NCc1ccc2c(c1)CN(C1CCC(=O)NC1=O)C2=O)c1ccc(F)cc1	0.9700	jeko-1(10μm)	crbn	GSPT1	GSPT1	1
+CC(C)(C)OC(=O)N[C@H](C(=O)NCc1ccc2c(c1)CN(C1CCC(=O)NC1=O)C2=O)c1ccccc1	0.8900	jeko-1(100 nm)	crbn	GSPT1	GSPT1	1
+CC(C)(C)OC(=O)N[C@H](C(=O)NCc1ccc2c(c1)CN(C1CCC(=O)NC1=O)C2=O)c1ccccc1	0.9300	jeko-1(10μm)	crbn	GSPT1	GSPT1	1
+CC(C)(C)OC(=O)O[C@H](C(=O)NCc1ccc2c(c1)CN(C1CCC(=O)NC1=O)C2=O)c1ccccc1	0.2980	jeko-1(100 nm)	crbn	GSPT1	GSPT1	1
+CC(C)(C)OC(=O)O[C@H](C(=O)NCc1ccc2c(c1)CN(C1CCC(=O)NC1=O)C2=O)c1ccccc1	0.7480	jeko-1(10μm)	crbn	GSPT1	GSPT1	1
+CC(C)C[C@@H](NC(=O)OC(C)(C)C)C(=O)NCc1ccc2c(c1)CN(C1CCC(=O)NC1=O)C2=O	0.7990	jeko-1(100 nm)	crbn	GSPT1	GSPT1	1
+CC(C)C[C@@H](NC(=O)OC(C)(C)C)C(=O)NCc1ccc2c(c1)CN(C1CCC(=O)NC1=O)C2=O	0.9270	jeko-1(10μm)	crbn	GSPT1	GSPT1	1
+CC(C)[C@H]1CC[C@H](C)C[C@@H]1OC(=O)N[C@H](C(=O)NCc1ccc2c(c1)CN(C1CCC(=O)NC1=O)C2=O)c1ccccc1	0.9300	jeko-1(100 nm)	crbn	GSPT1	GSPT1	1
+CC(C)[C@H]1CC[C@H](C)C[C@@H]1OC(=O)N[C@H](C(=O)NCc1ccc2c(c1)CN(C1CCC(=O)NC1=O)C2=O)c1ccccc1	0.9000	jeko-1(10μm)	crbn	GSPT1	GSPT1	1
+CC(NCc1ccc2c(c1)CN(C1CCC(=O)NC1=O)C2=O)C1CCN(c2ncc(-c3cccc(Cl)c3)cc2F)CC1	0.9700	hl60	crbn	GSPT1	GSPT1	1
+CC(c1ccc2c(c1)CN(C1CCC(=O)NC1=O)C2=O)n1cc(Cc2ccccc2)nn1	0.3600	nb-4	crbn	GSPT1	GSPT1	1
+CCN(C(=O)OC(C)(C)C)[C@H](C(=O)NCc1ccc2c(c1)CN(C1CCC(=O)NC1=O)C2=O)C1CCCCC1	0.9780	jeko-1(100 nm)	crbn	GSPT1	GSPT1	1
+CCN(C(=O)OC(C)(C)C)[C@H](C(=O)NCc1ccc2c(c1)CN(C1CCC(=O)NC1=O)C2=O)C1CCCCC1	0.9870	jeko-1(10μm)	crbn	GSPT1	GSPT1	1
+CCOC(=O)N[C@H](C(=O)NCc1ccc2c(c1)CN(C1CCC(=O)NC1=O)C2=O)c1ccccc1	0.3100	jeko-1(100 nm)	crbn	GSPT1	GSPT1	1
+CCOC(=O)N[C@H](C(=O)NCc1ccc2c(c1)CN(C1CCC(=O)NC1=O)C2=O)c1ccccc1	0.8800	jeko-1(10μm)	crbn	GSPT1	GSPT1	1
+COc1ccc(Cc2cn(Cc3ccc4c(c3)CN(C3CCC(=O)NC3=O)C4=O)nn2)cc1	0.4200	nb-4	crbn	GSPT1	GSPT1	1
+Cc1ccc(S(=O)(=O)N[C@H](C(=O)NCc2ccc3c(c2)CN(C2CCC(=O)NC2=O)C3=O)c2ccccc2)cc1	0.3500	jeko-1(100 nm)	crbn	GSPT1	GSPT1	1
+Cc1ccc(S(=O)(=O)N[C@H](C(=O)NCc2ccc3c(c2)CN(C2CCC(=O)NC2=O)C3=O)c2ccccc2)cc1	0.5300	jeko-1(10μm)	crbn	GSPT1	GSPT1	1
+N#Cc1cccc(Cc2cn(Cc3ccc4c(c3)CN(C3CCC(=O)NC3=O)C4=O)nn2)c1	0.2800	nb-4	crbn	GSPT1	GSPT1	1
+O=C1CCC(N2Cc3cc(CNC(=O)[C@@H](NC(=O)NCc4ccccc4)c4ccccc4)ccc3C2=O)C(=O)N1	0.2100	jeko-1(100 nm)	crbn	GSPT1	GSPT1	1
+O=C1CCC(N2Cc3cc(CNC(=O)[C@@H](NC(=O)NCc4ccccc4)c4ccccc4)ccc3C2=O)C(=O)N1	0.8500	jeko-1(10μm)	crbn	GSPT1	GSPT1	1
+O=C1CCC(N2Cc3cc(Cc4cn(Cc5ccc(Cl)cc5)nn4)ccc3C2=O)C(=O)N1	0.4900	nb-4	crbn	GSPT1	GSPT1	1
+O=C1CCC(N2Cc3cc(Cc4nc(Cc5ccc(Cl)cc5)no4)ccc3C2=O)C(=O)N1	0.1600	nb-4	crbn	GSPT1	GSPT1	1
+O=C1CCC(N2Cc3cc(Cc4noc(C(F)(F)c5ccc(Cl)cc5)n4)ccc3C2=O)C(=O)N1	0.2300	nb-4	crbn	GSPT1	GSPT1	1
+O=C1CCC(N2Cc3cc(Cn4cc(C(F)(F)c5ccc(Cl)cc5)nn4)ccc3C2=O)C(=O)N1	0.9600	nb-4	crbn	GSPT1	GSPT1	1
+O=C1CCC(N2Cc3cc(Cn4cc(C(F)(F)c5cccc(C6CC6)n5)nn4)ccc3C2=O)C(=O)N1	0.7000	nb-4	crbn	GSPT1	GSPT1	1
+O=C1CCC(N2Cc3cc(Cn4cc(C5(c6ccccc6)CC5)nn4)ccc3C2=O)C(=O)N1	0.7100	nb-4	crbn	GSPT1	GSPT1	1
+O=C1CCC(N2Cc3cc(Cn4cc(CC5CCC(F)(F)CC5)nn4)ccc3C2=O)C(=O)N1	0.3100	nb-4	crbn	GSPT1	GSPT1	1
+O=C1CCC(N2Cc3cc(Cn4cc(CC5CCCCC5)nn4)ccc3C2=O)C(=O)N1	0.9300	nb-4	crbn	GSPT1	GSPT1	1
+O=C1CCC(N2Cc3cc(Cn4cc(Cc5cc(OC(F)(F)F)ccc5F)nn4)ccc3C2=O)C(=O)N1	1.0000	nb-4	crbn	GSPT1	GSPT1	1
+O=C1CCC(N2Cc3cc(Cn4cc(Cc5ccc(Cl)cc5)cn4)ccc3C2=O)C(=O)N1	0.7400	nb-4	crbn	GSPT1	GSPT1	1
+O=C1CCC(N2Cc3cc(Cn4cc(Cc5ccc(Cl)cc5)nn4)ccc3C2=O)C(=O)N1	0.8200	nb-4	crbn	GSPT1	GSPT1	1
+O=C1CCC(N2Cc3cc(Cn4cc(Cc5ccc(F)cc5)nn4)ccc3C2=O)C(=O)N1	0.9200	nb-4	crbn	GSPT1	GSPT1	1
+O=C1CCC(N2Cc3cc(Cn4cc(Cc5ccccc5)cn4)ccc3C2=O)C(=O)N1	0.5600	nb-4	crbn	GSPT1	GSPT1	1
+O=C1CCC(N2Cc3cc(Cn4cc(Cc5ccccc5)nn4)ccc3C2=O)C(=O)N1	0.9400	nb-4	crbn	GSPT1	GSPT1	1
+O=C1CCC(N2Cc3cc(Cn4cc(Oc5ccc(F)cc5)nn4)ccc3C2=O)C(=O)N1	0.9500	nb-4	crbn	GSPT1	GSPT1	1
+O=C1CCN(c2cnc3ccc(C4CCN(Cc5ccccc5)CC4)cn23)C(=O)N1	0.8000	griptite 293 msr	crbn	GSPT1	GSPT1	1

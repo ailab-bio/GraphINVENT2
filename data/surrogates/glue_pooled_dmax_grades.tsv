@@ -1,0 +1,145 @@
+smiles	grade	grade_rank	cell_line	ligase	poi	poi_raw
+C#Cc1ccc2c(c1)C=C(C(=O)NCc1ccc3c(c1)CN(C1CCC(=O)NC1=O)C3=O)CO2	B	1	aml(kg-1)	crbn	GSPT1	GSPT1
+C=Cc1ccc2c(c1)C=C(C(=O)NCc1ccc3c(c1)CN(C1CCC(=O)NC1=O)C3=O)CO2	B	1	aml(kg-1)	crbn	GSPT1	GSPT1
+CC(C)(C)OC(=O)NCc1ccc2c(c1Cl)CN(C1CCC(=O)NC1=O)C2=O	D	3	nb-4	crbn	GSPT1	GSPT1
+CC(C)(C)Oc1ccc(C(=O)NCc2ccc3c(c2F)CN(C2CCC(=O)NC2=O)C3=O)cc1	A	0	nb-4	crbn	GSPT1	GSPT1
+CC(C)(C)c1ccc(C(=O)C(=O)NCc2ccc3c(c2)CN(C2CCC(=O)NC2=O)C3=O)cc1	B	1	mv-4-11	crbn	CSNK1A1	CK1α
+CC(C)(C)c1ccc(C(=O)C(=O)NCc2ccc3c(c2)CN(C2CCC(=O)NC2=O)C3=O)cc1	A	0	mv-4-11	crbn	IKZF1	IKZF1
+CC(C)(C)c1ccc(C(=O)C(=O)NCc2scc3c2CN(C2CCC(=O)NC2=O)C3=O)cc1	B	1	mv-4-11	crbn	CSNK1A1	CK1α
+CC(C)(C)c1ccc(C(=O)C(=O)NCc2scc3c2CN(C2CCC(=O)NC2=O)C3=O)cc1	A	0	mv-4-11	crbn	IKZF1	IKZF1
+CC1(C)CCC(CN2CCN(Cc3ccc4c(c3)C(=O)N(N3CCC(=O)NC3=O)C4=O)CC2)=C(c2ccc(Cl)cc2)C1	B	1	human pbmcs	crbn	IKZF1	IKZF1
+CC1(C)CCC(CN2CCN(Cc3ccc4c(c3)C(=O)N(N3CCC(=O)NC3=O)C4=O)CC2)=C(c2ccc(Cl)cc2)C1	A	0	human pbmcs	crbn	WEE1	WEE1
+CC1(C)CCC(CN2CCN(Cc3ccc4c(c3)CN(N3CCC(=O)NC3=O)C4=O)CC2)=C(c2ccc(Cl)cc2)C1	B	1	human pbmcs	crbn	WEE1	WEE1
+CN(C)c1ccc2c(c1)C=C(C(=O)NCc1ccc3c(c1)CN(C1CCC(=O)NC1=O)C3=O)CO2	B	1	aml(kg-1)	crbn	GSPT1	GSPT1
+CO/N=C(/C(=O)NCc1ccc2c(c1)CN(C1CCC(=O)NC1=O)C2=O)c1ccc(Cl)cc1	C	2	aml(kg-1)	crbn	GSPT1	GSPT1
+CO/N=C(/C(=O)NCc1ccc2c(c1)CN(C1CCC(=O)NC1=O)C2=O)c1csc(N)n1	C	2	aml(kg-1)	crbn	GSPT1	GSPT1
+CO/N=C(\Cc1ccc(C)cc1)C(=O)NCc1ccc2c(c1)CN(C1CCC(=O)NC1=O)C2=O	B	1	aml(kg-1)	crbn	GSPT1	GSPT1
+CO/N=C(\Cc1ccccc1)C(=O)NCc1ccc2c(c1)CN(C1CCC(=O)NC1=O)C2=O	C	2	aml(kg-1)	crbn	GSPT1	GSPT1
+COc1cc(C)ccc1C(=O)NCc1ccc2c(c1F)CN(C1CCC(=O)NC1=O)C2=O	D	3	nb-4	crbn	GSPT1	GSPT1
+COc1ccc(C(=O)NCc2ccc3c(c2F)CN(C2CCC(=O)NC2=O)C3=O)cc1OC	D	3	nb-4	crbn	GSPT1	GSPT1
+CS(=O)(=O)c1ccc(C(=O)NCc2ccc3c(c2F)CN(C2CCC(=O)NC2=O)C3=O)c(N)c1	D	3	nb-4	crbn	GSPT1	GSPT1
+CS(=O)(=O)c1ccc(C(=O)NCc2ccc3c(c2F)CN(C2CCC(=O)NC2=O)C3=O)cc1	D	3	nb-4	crbn	GSPT1	GSPT1
+CSc1ccc(C(=O)NCc2ccc3c(c2F)CN(C2CCC(=O)NC2=O)C3=O)c(C)c1	A	0	nb-4	crbn	GSPT1	GSPT1
+Cc1cc(N2CCN(Cc3ccc4c(c3)CN(C3CCC(=O)NC3=O)C4=O)CC2)cc(C)n1	B	1	.	crbn	IKZF1	IKZF1
+Cc1cc(N2CCN(Cc3ccc4c(c3)CN(C3CCC(=O)NC3=O)C4=O)CC2)cc(C)n1	B	1	.	crbn	WEE1	WEE1
+Cc1cc(N2CCN(Cc3ccc4c(c3)CN(N3CCC(=O)NC3=O)C4=O)CC2)cs1	B	1	human pbmcs	crbn	IKZF1	IKZF1
+Cc1cc(N2CCN(Cc3ccc4c(c3)CN(N3CCC(=O)NC3=O)C4=O)CC2)cs1	B	1	human pbmcs	crbn	WEE1	WEE1
+Cc1ccc(C(=O)NCc2ccc3c(c2F)CN(C2CCC(=O)NC2=O)C3=O)c(N)c1	D	3	nb-4	crbn	GSPT1	GSPT1
+Cc1ccc(C(=O)NCc2ccc3c(c2F)CN(C2CCC(=O)NC2=O)C3=O)c(O)c1	A	0	nb-4	crbn	GSPT1	GSPT1
+Cc1ccc(C(=O)NCc2ccc3c(c2F)CN(C2CCC(=O)NC2=O)C3=O)cc1N	A	0	nb-4	crbn	GSPT1	GSPT1
+Cc1ccc(N2CCN(Cc3ccc4c(c3)CN(C3CCC(=O)NC3=O)C4=O)CC2)c(C)c1	A	0	.	crbn	IKZF1	IKZF1
+Cc1ccc(N2CCN(Cc3ccc4c(c3)CN(C3CCC(=O)NC3=O)C4=O)CC2)c(C)c1	A	0	.	crbn	WEE1	WEE1
+Cc1ccc(N2CCN(Cc3ccc4c(c3)CN(N3CCC(=O)NC3=O)C4=O)CC2)s1	B	1	human pbmcs	crbn	IKZF1	IKZF1
+Cc1ccc(N2CCN(Cc3ccc4c(c3)CN(N3CCC(=O)NC3=O)C4=O)CC2)s1	B	1	human pbmcs	crbn	WEE1	WEE1
+Cc1ccc(Sc2ccccc2N2CCN(Cc3ccc4c(c3)CN(N3CCC(=O)NC3=O)C4=O)CC2)c(C)c1	B	1	human pbmcs	crbn	WEE1	WEE1
+Cc1cccc(N2CCN(Cc3ccc4c(c3)CN(N3CCC(=O)NC3=O)C4=O)CC2)n1	A	0	human pbmcs	crbn	IKZF1	IKZF1
+Cc1cccc(N2CCN(Cc3ccc4c(c3)CN(N3CCC(=O)NC3=O)C4=O)CC2)n1	A	0	human pbmcs	crbn	WEE1	WEE1
+Cc1ccsc1N1CCN(Cc2ccc3c(c2)CN(N2CCC(=O)NC2=O)C3=O)CC1	B	1	human pbmcs	crbn	IKZF1	IKZF1
+Cc1ccsc1N1CCN(Cc2ccc3c(c2)CN(N2CCC(=O)NC2=O)C3=O)CC1	B	1	human pbmcs	crbn	WEE1	WEE1
+Cn1cc(C2=CCN(Cc3ccc4c(c3)CN(N3CCC(=O)NC3=O)C4=O)CC2)c2ccc(F)cc21	A	0	human pbmcs	crbn	WEE1	WEE1
+N#Cc1ccc2c(c1)C=C(C(=O)NCc1ccc3c(c1)CN(C1CCC(=O)NC1=O)C3=O)CO2	A	0	aml(kg-1)	crbn	GSPT1	GSPT1
+N#Cc1ccc2c(c1Cl)CN(C1CCC(=O)NC1=O)C2=O	D	3	nb-4	crbn	GSPT1	GSPT1
+N#Cc1ccc2c(c1F)CN(C1CCC(=O)NC1=O)C2=O	D	3	nb-4	crbn	GSPT1	GSPT1
+NS(=O)(=O)c1cc(C(=O)NCc2ccc3c(c2F)CN(C2CCC(=O)NC2=O)C3=O)ccc1Cl	D	3	nb-4	crbn	GSPT1	GSPT1
+Nc1cc(C(=O)NCc2ccc3c(c2F)CN(C2CCC(=O)NC2=O)C3=O)ccc1Cl	A	0	nb-4	crbn	GSPT1	GSPT1
+Nc1ccc2c(c1)C=C(C(=O)NCc1ccc3c(c1)CN(C1CCC(=O)NC1=O)C3=O)CO2	A	0	aml(kg-1)	crbn	GSPT1	GSPT1
+O=C1CCC(N2Cc3c(ccc(CNC(=O)c4ccc(CO)cc4)c3F)C2=O)C(=O)N1	D	3	nb-4	crbn	GSPT1	GSPT1
+O=C1CCC(N2Cc3c(ccc(CNC(=O)c4ccc(Cl)c(F)c4)c3Cl)C2=O)C(=O)N1	B	1	nb-4	crbn	GSPT1	GSPT1
+O=C1CCC(N2Cc3c(ccc(CNC(=O)c4ccc(Cl)c(F)c4)c3F)C2=O)C(=O)N1	A	0	nb-4	crbn	GSPT1	GSPT1
+O=C1CCC(N2Cc3c(ccc(CNC(=O)c4ccc(Cl)cc4F)c3Cl)C2=O)C(=O)N1	A	0	nb-4	crbn	GSPT1	GSPT1
+O=C1CCC(N2Cc3c(ccc(CNC(=O)c4ccc(Cl)cc4F)c3F)C2=O)C(=O)N1	A	0	nb-4	crbn	GSPT1	GSPT1
+O=C1CCC(N2Cc3c(ccc(CNC(=O)c4ccc(N5CCCC5)cc4)c3F)C2=O)C(=O)N1	A	0	nb-4	crbn	GSPT1	GSPT1
+O=C1CCC(N2Cc3c(ccc(CNC(=O)c4ccc(Oc5ccccc5)cc4)c3F)C2=O)C(=O)N1	A	0	nb-4	crbn	GSPT1	GSPT1
+O=C1CCC(N2Cc3c(ccc(CNC(=O)c4ccc5c(c4)C(=O)CC5)c3F)C2=O)C(=O)N1	A	0	nb-4	crbn	GSPT1	GSPT1
+O=C1CCC(N2Cc3c(csc3CNC(=O)C(=O)c3ccc(C4(C(F)(F)F)CC4)cc3)C2=O)C(=O)N1	A	0	mv-4-11	crbn	CSNK1A1	CK1α
+O=C1CCC(N2Cc3c(csc3CNC(=O)C(=O)c3ccc(C4(C(F)(F)F)CC4)cc3)C2=O)C(=O)N1	A	0	mv-4-11	crbn	IKZF1	IKZF1
+O=C1CCC(N2Cc3cc(CN4CCC(c5ccccc5C(F)(F)F)CC4)ccc3C2=O)C(=O)N1	B	1	.	crbn	IKZF1	IKZF1
+O=C1CCC(N2Cc3cc(CN4CCC(c5ccccc5C(F)(F)F)CC4)ccc3C2=O)C(=O)N1	B	1	.	crbn	WEE1	WEE1
+O=C1CCC(N2Cc3cc(CN4CCN(Cc5ccc(C67CC8CC(CC(C8)C6)C7)cc5)CC4)ccc3C2=O)C(=O)N1	A	0	.	crbn	IKZF1	IKZF1
+O=C1CCC(N2Cc3cc(CN4CCN(Cc5ccc(C67CC8CC(CC(C8)C6)C7)cc5)CC4)ccc3C2=O)C(=O)N1	B	1	.	crbn	WEE1	WEE1
+O=C1CCC(N2Cc3cc(CN4CCN(c5ccc(C(F)(F)F)cc5)CC4)ccc3C2=O)C(=O)N1	B	1	.	crbn	IKZF1	IKZF1
+O=C1CCC(N2Cc3cc(CN4CCN(c5ccc(C(F)(F)F)cc5)CC4)ccc3C2=O)C(=O)N1	B	1	.	crbn	WEE1	WEE1
+O=C1CCC(N2Cc3cc(CN4CCN(c5ccc(C(F)(F)F)cn5)CC4)ccc3C2=O)C(=O)N1	B	1	.	crbn	IKZF1	IKZF1
+O=C1CCC(N2Cc3cc(CN4CCN(c5ccc(C(F)(F)F)cn5)CC4)ccc3C2=O)C(=O)N1	B	1	.	crbn	WEE1	WEE1
+O=C1CCC(N2Cc3cc(CN4CCN(c5ccc(Cl)cc5Cl)CC4)ccc3C2=O)C(=O)N1	B	1	.	crbn	IKZF1	IKZF1
+O=C1CCC(N2Cc3cc(CN4CCN(c5ccc(Cl)cc5Cl)CC4)ccc3C2=O)C(=O)N1	B	1	.	crbn	WEE1	WEE1
+O=C1CCC(N2Cc3cc(CN4CCN(c5ccc(Cl)nn5)CC4)ccc3C2=O)C(=O)N1	B	1	.	crbn	IKZF1	IKZF1
+O=C1CCC(N2Cc3cc(CN4CCN(c5ccc(Cl)nn5)CC4)ccc3C2=O)C(=O)N1	A	0	.	crbn	WEE1	WEE1
+O=C1CCC(N2Cc3cc(CN4CCN(c5ccccn5)CC4)ccc3C2=O)C(=O)N1	A	0	.	crbn	IKZF1	IKZF1
+O=C1CCC(N2Cc3cc(CN4CCN(c5ccccn5)CC4)ccc3C2=O)C(=O)N1	A	0	.	crbn	WEE1	WEE1
+O=C1CCC(N2Cc3cc(CN4CCN(c5cccnn5)CC4)ccc3C2=O)C(=O)N1	A	0	.	crbn	IKZF1	IKZF1
+O=C1CCC(N2Cc3cc(CN4CCN(c5cccnn5)CC4)ccc3C2=O)C(=O)N1	A	0	.	crbn	WEE1	WEE1
+O=C1CCC(N2Cc3cc(CN4CCN(c5ccncc5)CC4)ccc3C2=O)C(=O)N1	B	1	.	crbn	IKZF1	IKZF1
+O=C1CCC(N2Cc3cc(CN4CCN(c5ccncc5)CC4)ccc3C2=O)C(=O)N1	B	1	.	crbn	WEE1	WEE1
+O=C1CCC(N2Cc3cc(CN4CCN(c5ccncc5Cl)CC4)ccc3C2=O)C(=O)N1	A	0	.	crbn	IKZF1	IKZF1
+O=C1CCC(N2Cc3cc(CN4CCN(c5ccncc5Cl)CC4)ccc3C2=O)C(=O)N1	A	0	.	crbn	WEE1	WEE1
+O=C1CCC(N2Cc3cc(CN4CCN(c5cnccn5)CC4)ccc3C2=O)C(=O)N1	B	1	.	crbn	IKZF1	IKZF1
+O=C1CCC(N2Cc3cc(CN4CCN(c5cnccn5)CC4)ccc3C2=O)C(=O)N1	A	0	.	crbn	WEE1	WEE1
+O=C1CCC(N2Cc3cc(CN4CCN(c5ncc(C(F)(F)F)cc5Cl)CC4)ccc3C2=O)C(=O)N1	A	0	.	crbn	IKZF1	IKZF1
+O=C1CCC(N2Cc3cc(CN4CCN(c5ncc(C(F)(F)F)cc5Cl)CC4)ccc3C2=O)C(=O)N1	A	0	.	crbn	WEE1	WEE1
+O=C1CCC(N2Cc3cc(CN4CCN(c5ncc(Cl)cc5Cl)CC4)ccc3C2=O)C(=O)N1	B	1	.	crbn	IKZF1	IKZF1
+O=C1CCC(N2Cc3cc(CN4CCN(c5ncc(Cl)cc5Cl)CC4)ccc3C2=O)C(=O)N1	B	1	.	crbn	WEE1	WEE1
+O=C1CCC(N2Cc3cc(CN4CCN(c5ncccc5C(F)(F)F)CC4)ccc3C2=O)C(=O)N1	B	1	.	crbn	IKZF1	IKZF1
+O=C1CCC(N2Cc3cc(CN4CCN(c5ncccc5C(F)(F)F)CC4)ccc3C2=O)C(=O)N1	B	1	.	crbn	WEE1	WEE1
+O=C1CCC(N2Cc3cc(CN4CCN(c5ncccc5Cl)CC4)ccc3C2=O)C(=O)N1	B	1	.	crbn	IKZF1	IKZF1
+O=C1CCC(N2Cc3cc(CN4CCN(c5ncccc5Cl)CC4)ccc3C2=O)C(=O)N1	B	1	.	crbn	WEE1	WEE1
+O=C1CCC(N2Cc3cc(CN4CCN(c5ncccn5)CC4)ccc3C2=O)C(=O)N1	B	1	.	crbn	IKZF1	IKZF1
+O=C1CCC(N2Cc3cc(CN4CCN(c5ncccn5)CC4)ccc3C2=O)C(=O)N1	A	0	.	crbn	WEE1	WEE1
+O=C1CCC(N2Cc3cc(CN4CCN(c5ncncn5)CC4)ccc3C2=O)C(=O)N1	A	0	.	crbn	IKZF1	IKZF1
+O=C1CCC(N2Cc3cc(CN4CCN(c5ncncn5)CC4)ccc3C2=O)C(=O)N1	A	0	.	crbn	WEE1	WEE1
+O=C1CCC(N2Cc3cc(CN4CCc5sccc5C4)ccc3C2=O)C(=O)N1	B	1	.	crbn	IKZF1	IKZF1
+O=C1CCC(N2Cc3cc(CN4CCc5sccc5C4)ccc3C2=O)C(=O)N1	A	0	.	crbn	WEE1	WEE1
+O=C1CCC(N2Cc3cc(CN4CCn5c(nnc5C(F)(F)F)C4)ccc3C2=O)C(=O)N1	B	1	.	crbn	IKZF1	IKZF1
+O=C1CCC(N2Cc3cc(CN4CCn5c(nnc5C(F)(F)F)C4)ccc3C2=O)C(=O)N1	A	0	.	crbn	WEE1	WEE1
+O=C1CCC(N2Cc3cc(CNC(=O)C4=Cc5cc(OC(F)(F)F)ccc5OC4)ccc3C2=O)C(=O)N1	A	0	aml(kg-1)	crbn	GSPT1	GSPT1
+O=C1CCC(N2Cc3cc(CNC(=O)C4=Cc5ccccc5OC4)ccc3C2=O)C(=O)N1	A	0	aml(kg-1)	crbn	GSPT1	GSPT1
+O=C1CCN(N2C(=O)c3ccc(CN4CC=C(c5c[nH]c6ncccc56)CC4)cc3C2=O)C(=O)N1	B	1	human pbmcs	crbn	IKZF1	IKZF1
+O=C1CCN(N2C(=O)c3ccc(CN4CC=C(c5c[nH]c6ncccc56)CC4)cc3C2=O)C(=O)N1	A	0	human pbmcs	crbn	WEE1	WEE1
+O=C1CCN(N2C(=O)c3ccc(CN4CC=C(c5cccc(Cl)c5Cl)CC4)cc3C2=O)C(=O)N1	A	0	human pbmcs	crbn	IKZF1	IKZF1
+O=C1CCN(N2C(=O)c3ccc(CN4CC=C(c5cccc(Cl)c5Cl)CC4)cc3C2=O)C(=O)N1	B	1	human pbmcs	crbn	WEE1	WEE1
+O=C1CCN(N2C(=O)c3ccc(CN4CCC(Nc5ccccc5-c5ccc(CI)cc5)CC4)cc3C2=O)C(=O)N1	B	1	human pbmcs	crbn	IKZF1	IKZF1
+O=C1CCN(N2C(=O)c3ccc(CN4CCC(Nc5ccccc5-c5ccc(CI)cc5)CC4)cc3C2=O)C(=O)N1	A	0	human pbmcs	crbn	WEE1	WEE1
+O=C1CCN(N2C(=O)c3ccc(CN4CCC(c5cccc(Cl)c5Cl)CC4)cc3C2=O)C(=O)N1	B	1	human pbmcs	crbn	IKZF1	IKZF1
+O=C1CCN(N2C(=O)c3ccc(CN4CCC(c5cccc(Cl)c5Cl)CC4)cc3C2=O)C(=O)N1	B	1	human pbmcs	crbn	WEE1	WEE1
+O=C1CCN(N2C(=O)c3ccc(CN4CCN(N(c5ccccc5)c5ccccc5)CC4)cc3C2=O)C(=O)N1	B	1	human pbmcs	crbn	IKZF1	IKZF1
+O=C1CCN(N2C(=O)c3ccc(CN4CCN(N(c5ccccc5)c5ccccc5)CC4)cc3C2=O)C(=O)N1	B	1	human pbmcs	crbn	WEE1	WEE1
+O=C1CCN(N2C(=O)c3ccc(CN4CCN(c5cccc(Cl)c5Cl)CC4)cc3C2=O)C(=O)N1	A	0	human pbmcs	crbn	IKZF1	IKZF1
+O=C1CCN(N2C(=O)c3ccc(CN4CCN(c5cccc(Cl)c5Cl)CC4)cc3C2=O)C(=O)N1	A	0	human pbmcs	crbn	WEE1	WEE1
+O=C1CCN(N2Cc3cc(CN4C5CC4CN(c4cccc(Cl)c4Cl)C5)ccc3C2=O)C(=O)N1	B	1	human pbmcs	crbn	IKZF1	IKZF1
+O=C1CCN(N2Cc3cc(CN4C5CC4CN(c4cccc(Cl)c4Cl)C5)ccc3C2=O)C(=O)N1	B	1	human pbmcs	crbn	WEE1	WEE1
+O=C1CCN(N2Cc3cc(CN4CC(=C5CCOc6cc(F)ccc65)C4)ccc3C2=O)C(=O)N1	B	1	human pbmcs	crbn	WEE1	WEE1
+O=C1CCN(N2Cc3cc(CN4CC(N5CCc6cc(F)ccc65)C4)ccc3C2=O)C(=O)N1	B	1	human pbmcs	crbn	WEE1	WEE1
+O=C1CCN(N2Cc3cc(CN4CC=C(c5ccnc6cc(F)ccc56)CC4)ccc3C2=O)C(=O)N1	A	0	human pbmcs	crbn	WEE1	WEE1
+O=C1CCN(N2Cc3cc(CN4CC=C(c5ccoc5)CC4)ccc3C2=O)C(=O)N1	A	0	human pbmcs	crbn	WEE1	WEE1
+O=C1CCN(N2Cc3cc(CN4CCC(N5CCc6cc(F)ccc65)CC4)ccc3C2=O)C(=O)N1	B	1	human pbmcs	crbn	WEE1	WEE1
+O=C1CCN(N2Cc3cc(CN4CCC(c5c[nH]c6cc(F)ccc56)CC4)ccc3C2=O)C(=O)N1	B	1	human pbmcs	crbn	WEE1	WEE1
+O=C1CCN(N2Cc3cc(CN4CCC(c5noc6cc(F)ccc56)CC4)ccc3C2=O)C(=O)N1	A	0	human pbmcs	crbn	IKZF1	IKZF1
+O=C1CCN(N2Cc3cc(CN4CCC(c5noc6cc(F)ccc56)CC4)ccc3C2=O)C(=O)N1	B	1	human pbmcs	crbn	WEE1	WEE1
+O=C1CCN(N2Cc3cc(CN4CCN(C(c5ccc(Cl)cc5)c5ccc(Cl)cc5)CC4)ccc3C2=O)C(=O)N1	A	0	human pbmcs	crbn	IKZF1	IKZF1
+O=C1CCN(N2Cc3cc(CN4CCN(C(c5ccc(Cl)cc5)c5ccc(Cl)cc5)CC4)ccc3C2=O)C(=O)N1	B	1	human pbmcs	crbn	WEE1	WEE1
+O=C1CCN(N2Cc3cc(CN4CCN(C(c5ccc(F)cc5)c5ccc(F)cc5)CC4)ccc3C2=O)C(=O)N1	A	0	human pbmcs	crbn	WEE1	WEE1
+O=C1CCN(N2Cc3cc(CN4CCN(C(c5ccccc5)c5ccncc5)CC4)ccc3C2=O)C(=O)N1	A	0	human pbmcs	crbn	IKZF1	IKZF1
+O=C1CCN(N2Cc3cc(CN4CCN(C(c5ccccc5)c5ccncc5)CC4)ccc3C2=O)C(=O)N1	B	1	human pbmcs	crbn	WEE1	WEE1
+O=C1CCN(N2Cc3cc(CN4CCN(c5cc(Cl)ccn5)CC4)ccc3C2=O)C(=O)N1	A	0	human pbmcs	crbn	IKZF1	IKZF1
+O=C1CCN(N2Cc3cc(CN4CCN(c5cc(Cl)ccn5)CC4)ccc3C2=O)C(=O)N1	A	0	human pbmcs	crbn	WEE1	WEE1
+O=C1CCN(N2Cc3cc(CN4CCN(c5ccc(C(F)(F)F)cn5)CC4)ccc3C2=O)C(=O)N1	B	1	human pbmcs	crbn	IKZF1	IKZF1
+O=C1CCN(N2Cc3cc(CN4CCN(c5ccc(C(F)(F)F)cn5)CC4)ccc3C2=O)C(=O)N1	A	0	human pbmcs	crbn	WEE1	WEE1
+O=C1CCN(N2Cc3cc(CN4CCN(c5ccc(Cl)cn5)CC4)ccc3C2=O)C(=O)N1	A	0	human pbmcs	crbn	WEE1	WEE1
+O=C1CCN(N2Cc3cc(CN4CCN(c5ccc(F)cn5)CC4)ccc3C2=O)C(=O)N1	A	0	human pbmcs	crbn	IKZF1	IKZF1
+O=C1CCN(N2Cc3cc(CN4CCN(c5ccc(F)cn5)CC4)ccc3C2=O)C(=O)N1	A	0	human pbmcs	crbn	WEE1	WEE1
+O=C1CCN(N2Cc3cc(CN4CCN(c5cccc(C(F)(F)F)n5)CC4)ccc3C2=O)C(=O)N1	B	1	human pbmcs	crbn	IKZF1	IKZF1
+O=C1CCN(N2Cc3cc(CN4CCN(c5cccc(C(F)(F)F)n5)CC4)ccc3C2=O)C(=O)N1	A	0	human pbmcs	crbn	WEE1	WEE1
+O=C1CCN(N2Cc3cc(CN4CCN(c5cccc(Cl)n5)CC4)ccc3C2=O)C(=O)N1	A	0	human pbmcs	crbn	WEE1	WEE1
+O=C1CCN(N2Cc3cc(CN4CCN(c5cccc(F)n5)CC4)ccc3C2=O)C(=O)N1	A	0	human pbmcs	crbn	IKZF1	IKZF1
+O=C1CCN(N2Cc3cc(CN4CCN(c5cccc(F)n5)CC4)ccc3C2=O)C(=O)N1	A	0	human pbmcs	crbn	WEE1	WEE1
+O=C1CCN(N2Cc3cc(CN4CCN(c5cccs5)CC4)ccc3C2=O)C(=O)N1	B	1	human pbmcs	crbn	IKZF1	IKZF1
+O=C1CCN(N2Cc3cc(CN4CCN(c5cccs5)CC4)ccc3C2=O)C(=O)N1	B	1	human pbmcs	crbn	WEE1	WEE1
+O=C1CCN(N2Cc3cc(CN4CCN(c5ncccc5C(F)(F)F)CC4)ccc3C2=O)C(=O)N1	B	1	human pbmcs	crbn	IKZF1	IKZF1
+O=C1CCN(N2Cc3cc(CN4CCN(c5ncccc5C(F)(F)F)CC4)ccc3C2=O)C(=O)N1	B	1	human pbmcs	crbn	WEE1	WEE1
+O=C1CCN(N2Cc3cc(CN4CCN(c5ncccc5F)CC4)ccc3C2=O)C(=O)N1	A	0	human pbmcs	crbn	IKZF1	IKZF1
+O=C1CCN(N2Cc3cc(CN4CCN(c5ncccc5F)CC4)ccc3C2=O)C(=O)N1	A	0	human pbmcs	crbn	WEE1	WEE1
+O=C1CCN(N2Cc3cc(CN4CCN(c5nsc6ccccc56)CC4)ccc3C2=O)C(=O)N1	A	0	human pbmcs	crbn	IKZF1	IKZF1
+O=C1CCN(N2Cc3cc(CN4CCN(c5nsc6ccccc56)CC4)ccc3C2=O)C(=O)N1	B	1	human pbmcs	crbn	WEE1	WEE1
+O=C1CCN(N2Cc3cc(CN4C[C@@H]5C[C@H]4CN5C(c4ccccc4)c4ccccc4)ccc3C2=O)C(=O)N1	B	1	human pbmcs	crbn	IKZF1	IKZF1
+O=C1CCN(N2Cc3cc(CN4C[C@@H]5C[C@H]4CN5C(c4ccccc4)c4ccccc4)ccc3C2=O)C(=O)N1	A	0	human pbmcs	crbn	WEE1	WEE1
+O=C1CCN(N2Cc3cc(CN4C[C@@H]5C[C@H]4CN5c4cccc(Cl)c4Cl)ccc3C2=O)C(=O)N1	B	1	human pbmcs	crbn	WEE1	WEE1

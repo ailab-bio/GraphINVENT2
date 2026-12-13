@@ -64,7 +64,7 @@ class CachedOracle:
         # Chronological log of (cumulative_call_count, score) for newly evaluated molecules
         self._optimization_log: list[tuple[int, float]] = []
         # Whether a new molecule moves the budget counter. The budget counts
-        # molecules scored DURING OPTIMIZATION; the sample drawn from each
+        # molecules scored during optimization; the sample drawn from each
         # budget checkpoint afterward is scored for reporting and is not
         # charged. A 10,000-call run produces three such samples, so left
         # metered the counter would finish at four times the budget it was
@@ -152,10 +152,18 @@ class CachedOracle:
             )
 
         keys = [self._key(s) if s is not None else None for s in smiles]
+        # The hit test is against the UNCERTAINTY cache. The two caches are
+        # separate dicts, so a molecule scored earlier by a plain `__call__` sits
+        # in `_cache` with no uncertainty recorded; testing `_cache` here read it
+        # as a hit and the uncertainties below then defaulted to 0.0, which is
+        # MAXIMAL reliability under every mapping in `_uncertainty.py`. That gets
+        # trust backwards in the one place that governs how far an out-of-domain
+        # molecule is believed, and which molecules it hit depended only on the
+        # order the agent happened to propose them in.
         seen: set = set()
         unique_new: list = []
         for key in keys:
-            if key is None or key in self._cache or key in seen:
+            if key is None or key in self._uncertainty_cache or key in seen:
                 continue
             unique_new.append(key)
             seen.add(key)
@@ -167,17 +175,35 @@ class CachedOracle:
             for smi, value, uncertainty in zip(
                 unique_new, new_values, new_uncertainties
             ):
-                self._cache[smi] = float(self._oracle.score_from_raw(value))
                 self._uncertainty_cache[smi] = float(uncertainty)
+                if smi in self._cache:
+                    # Already scored, and already charged to the budget by the
+                    # call that scored it. Re-submitting it bought the spread,
+                    # not a new molecule, and the budget counts unique molecules.
+                    # The cached score also stays as it is, so a molecule's
+                    # reward cannot depend on which path reached it first.
+                    continue
+                self._cache[smi] = float(self._oracle.score_from_raw(value))
                 if not self.metering:
                     continue
                 self._call_count += 1
                 self._optimization_log.append((self._call_count, self._cache[smi]))
 
-        scores = [self._cache.get(k, 0.0) if k is not None else 0.0 for k in keys]
-        uncertainties = [
-            self._uncertainty_cache.get(k, 0.0) if k is not None else 0.0 for k in keys
-        ]
+        scores: list = []
+        uncertainties: list = []
+        for key in keys:
+            if key is None:
+                # An unparseable molecule is never submitted, so there is no
+                # spread to report. Zero is safe here and only here: its score
+                # is already the floor, so no reliability weight can flatter it.
+                scores.append(0.0)
+                uncertainties.append(0.0)
+                continue
+            # Indexed, not `.get`: after the loop above every key has both
+            # entries, and a missing one is a bug in this class rather than a
+            # molecule that deserves a default.
+            scores.append(self._cache[key])
+            uncertainties.append(self._uncertainty_cache[key])
         return scores, uncertainties
 
     @property

@@ -103,7 +103,7 @@ def ro5_violations(mol) -> int:
 
 def passes_ro5(mol) -> bool:
     """
-    True when the molecule violates **at most one** of Lipinski's criteria.
+    True when the molecule violates at most one of Lipinski's criteria.
 
     This is the rule as written: Lipinski et al., Adv. Drug Deliv. Rev. 46:3
     (2001) state that poor absorption is more likely when *two or more*
@@ -127,13 +127,22 @@ def compute_filter_metrics(unique_valid_smiles: list) -> tuple:
     metrics: dict = {}
     unavailable: dict = {}
 
-    parsed = [smi for smi in unique_valid_smiles if Chem.MolFromSmiles(smi) is not None]
-    mols = [Chem.MolFromSmiles(smi) for smi in parsed]
+    # Parsed once. Building `parsed` and then `mols` from it called
+    # MolFromSmiles twice on every molecule of the sample, in this function and
+    # in the one below, each of which runs twice per job -- four redundant
+    # passes over 10,000 molecules.
+    pairs = [(smi, Chem.MolFromSmiles(smi)) for smi in unique_valid_smiles]
+    parsed = [smi for smi, mol in pairs if mol is not None]
+    mols = [mol for _, mol in pairs if mol is not None]
     if not mols:
         metrics["filter_pass_rate"] = None
         metrics["Ro5_pass_rate"] = None
-        unavailable["filter_pass_rate"] = "no unique valid molecules to filter"
-        unavailable["Ro5_pass_rate"] = "no unique valid molecules to filter"
+        unavailable["filter_pass_rate"] = (
+            "insufficient_sample: no unique valid molecules to filter"
+        )
+        unavailable["Ro5_pass_rate"] = (
+            "insufficient_sample: no unique valid molecules to filter"
+        )
     else:
         metrics["filter_pass_rate"] = sum(
             1 for smi in parsed if passes_filters_smiles(smi)
@@ -183,8 +192,7 @@ def compute_property_window_rate(unique_valid_smiles: list, bounds: dict) -> tup
             f"functions. Known: {', '.join(sorted(PROPERTY_REGISTRY))}."
         )
 
-    parsed = [smi for smi in unique_valid_smiles if Chem.MolFromSmiles(smi) is not None]
-    mols = [Chem.MolFromSmiles(smi) for smi in parsed]
+    mols = [m for m in (Chem.MolFromSmiles(smi) for smi in unique_valid_smiles) if m]
     if not mols:
         metrics["property_window_rate"] = None
         unavailable["property_window_rate"] = (
@@ -192,13 +200,16 @@ def compute_property_window_rate(unique_valid_smiles: list, bounds: dict) -> tup
         )
         return metrics, unavailable
 
+    # Each property is evaluated once per molecule. Testing the two bounds as
+    # separate expressions computed it twice whenever both are set, which is
+    # the usual case and which logP and TPSA are the expensive members of.
     inside = 0
     for mol in mols:
-        if all(
-            (low is None or PROPERTY_REGISTRY[name](mol) >= low)
-            and (high is None or PROPERTY_REGISTRY[name](mol) <= high)
-            for name, (low, high) in bounds.items()
-        ):
+        for name, (low, high) in bounds.items():
+            value = PROPERTY_REGISTRY[name](mol)
+            if (low is not None and value < low) or (high is not None and value > high):
+                break
+        else:
             inside += 1
     metrics["property_window_rate"] = inside / len(mols)
     return metrics, unavailable
@@ -232,6 +243,18 @@ TRIAGE_STAGES = {
         "no_fluorine",
         "dielectric_constant",
         "chelation_propensity",
+    ),
+    # No structural-alert stage, for the reason the battery stack has none:
+    # MCF and PAINS encode liabilities for a compound entering an animal and a
+    # catalytic host is not one. No whole-molecule SA stage either, for the
+    # reason the bifunctional stack moves SA to the warhead and more so -- SA
+    # score reads size as difficulty and a cage is three to four times a
+    # PROTAC -- so the gate moves to the ligand, where the fragment is
+    # drug-sized and SA behaves.
+    "coordination_cage": (
+        "assembles",
+        "enclosed_cavity",
+        "ligand_synthesizability",
     ),
 }
 
@@ -268,8 +291,63 @@ _BATTERY_STAGE_BLOCKERS = {
 }
 
 
+# Metals a cage vertex may be, mirroring `DATIVE_ACCEPTORS` in
+# parameters/config.py and `CAGE_METALS` in scripts/cage-create-dataset.py.
+CAGE_METALS = frozenset({"Fe", "Co", "Ni", "Zn", "Cu", "Mn", "Ru", "Pd", "Pt", "Ga"})
+
+# Coordination numbers each metal may show, as the dataset builder enforces.
+CAGE_COORDINATION = {
+    "Fe": (4, 6),
+    "Co": (4, 6),
+    "Ni": (4, 6),
+    "Zn": (4, 6),
+    "Cu": (2, 6),
+    "Mn": (4, 6),
+    "Ru": (6, 6),
+    "Pd": (4, 4),
+    "Pt": (4, 4),
+    "Ga": (4, 6),
+}
+
+# A cage needs at least this many metal vertices to be an assembly rather than
+# a mononuclear complex. Two rather than four, because the program's corpus is
+# M4L6 but the gate should not assume the stoichiometry it is trying to measure.
+MIN_CAGE_METALS = 2
+
+# The two cage stages that cannot be computed, and why. Raised rather than
+# skipped, so a cage `_filtered` number is a categorized null instead of a
+# number some other stack produced.
+_CAGE_STAGE_BLOCKERS = {
+    "enclosed_cavity": (
+        "the >= 50 A^3 gate is a property of a 3D structure and a generated "
+        "cage is a 2D graph, so it needs an embedding first; ETKDG on a "
+        "400-atom metal-organic cage is unmeasured and may need stk or an xTB "
+        "optimization, which is TODO 92"
+    ),
+    "ligand_synthesizability": (
+        "the sa_score < 4.5 gate applies to each ligand after the metals are "
+        "stripped, and nothing here extracts ligands from a cage graph; it is "
+        "computable from the graph and sits behind enclosed_cavity, so it is "
+        "unreachable until that is resolved"
+    ),
+}
+
+
 class MissingStage(RuntimeError):
-    """A declared triage stage that this code cannot compute."""
+    """
+    A declared triage stage that this code cannot compute.
+
+    Carries `rates`, the pass rates of the stages that DID run before the gap.
+    The battery stack scans the whole sample for fluorine and then raises, so
+    without this the one battery stage that is implemented reported nothing and
+    the scan -- up to 60,000 molecules parsed, at `battery_goal_directed`'s
+    sample size -- was spent for nothing. It is also where CLAUDE.md's "the
+    battery triage stack's stage rates are not emitted" was true.
+    """
+
+    def __init__(self, message: str, rates: dict | None = None) -> None:
+        super().__init__(message)
+        self.rates = dict(rates or {})
 
 
 def triage(
@@ -356,6 +434,42 @@ def triage(
             if mol is not None and sa_score(mol) < QUALITY_SA_MAX:
                 survivors.append(smi)
         kept = record("warhead_synthesizability", survivors, reached)
+    elif stack == "coordination_cage":
+        # `assembles`: one connected component carrying at least
+        # MIN_CAGE_METALS metal vertices, each at a coordination number its
+        # element supports. This is the gate whose absence produced
+        # Ahmad (2024)'s result -- a cage that comes back as four fragments is
+        # not a cage -- and it is computable from the 2D graph alone.
+        reached = len(kept)
+        survivors = []
+        for smi in kept:
+            mol = Chem.MolFromSmiles(smi)
+            if mol is None:
+                continue
+            if len(Chem.GetMolFrags(mol)) != 1:
+                continue
+            metals = [a for a in mol.GetAtoms() if a.GetSymbol() in CAGE_METALS]
+            if len(metals) < MIN_CAGE_METALS:
+                continue
+            if all(
+                CAGE_COORDINATION[atom.GetSymbol()][0]
+                <= atom.GetDegree()
+                <= CAGE_COORDINATION[atom.GetSymbol()][1]
+                for atom in metals
+            ):
+                survivors.append(smi)
+        kept = record("assembles", survivors, reached)
+
+        blocked = "; ".join(
+            f"{stage}: {reason}" for stage, reason in _CAGE_STAGE_BLOCKERS.items()
+        )
+        raise MissingStage(
+            "the coordination_cage triage stack stops after assembles, because "
+            f"{len(_CAGE_STAGE_BLOCKERS)} of its stages are not implemented -- "
+            f"{blocked}. Every cage `_filtered` metric is null until they are, "
+            "rather than a number produced by another dataset's stack.",
+            rates,
+        )
     elif stack == "battery_solvent":
         # An element-exclusion check, which nothing in src/ implemented: the
         # campaign is defined as *non*-fluorinated and about 20% of the
@@ -379,7 +493,8 @@ def triage(
             f"{len(_BATTERY_STAGE_BLOCKERS)} of its stages are not "
             f"implemented -- {blocked}. Every battery `_filtered` metric is "
             "null until they are, rather than a number produced by another "
-            "dataset's stack."
+            "dataset's stack.",
+            rates,
         )
     else:
         reached = len(kept)

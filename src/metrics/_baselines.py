@@ -1,21 +1,21 @@
 """
-The comparisons a generative result has to survive to mean anything: the
-virtual screening baseline, the evaluation surrogate, and the applicability
-domain check.
+Two of the comparisons a generative result has to survive: the evaluation
+surrogate and the applicability-domain check.
 
-Each of these needs an input that does not exist in the repository yet, so each
-raises `MissingInput` naming exactly what it is waiting for. The interfaces are
-here so that whoever supplies the input does not also have to design them.
+Each needs an input that does not exist in the repository yet, so each raises
+`MissingInput` naming exactly what it is waiting for. The interfaces are here
+so that whoever supplies the input does not also have to design them.
+
+This docstring claimed the virtual screening baseline as well until
+2026-10-29, and it is not here: the screen is `scripts/screen-library.py`,
+whose at-budget statistics are computed by `_budget.screening_baseline_metrics`
+and read by `_run._screening_baseline`.
 """
 
 from __future__ import annotations
 
 from ._budget import _top_mean
-from ._core import ecfp4
-
-
-class MissingInput(Exception):
-    """A metric's input is absent. The message says which and where from."""
+from ._core import MissingInput, ecfp4
 
 
 def evaluation_surrogate_metrics(
@@ -26,12 +26,16 @@ def evaluation_surrogate_metrics(
     `eval_oracle_top10_mean`: the same top-10 molecules rescored by the
     evaluation oracle.
 
-    CLAUDE.md trains two surrogates. The *optimization* surrogate is fitted on
-    train and validation only and provides the RL reward; the *evaluation*
-    surrogate is the same featurization and model class refitted on all data
-    including test, and only scores the final molecules. A large gap on
-    optimized molecules, when the two agree on held-out real molecules, is
-    evidence of exploitation rather than success.
+    Superseded design, described here as it stood. This paragraph said
+    CLAUDE.md "trains two surrogates", an optimization surrogate on train and
+    validation and an evaluation surrogate refitted on everything, and read the
+    gap between them on optimized molecules as exploitation. CLAUDE.md now
+    specifies one pooled ensemble per property per program, so there is no gap
+    to read: the reward-hacking detector is fold-model disagreement for a
+    regression reward and `top100_outside_domain_rate` for a classifier
+    reward. This key therefore has no producer under the current design and
+    records a categorized null unless an experiment declares an
+    `evaluation_oracle` of its own, which only `protac_selectivity` does.
 
     Parameters
     ----------
@@ -71,7 +75,7 @@ def applicability_domain_metrics(
     Parameters
     ----------
     surrogate_training_smiles
-        The molecules the **optimization** surrogate was fitted on. Not the
+        The molecules the optimization surrogate was fitted on. Not the
         generative model's training split, which is a different set.
     similarity_floor
         The stated floor. Recorded in the output, since the rate is meaningless
@@ -109,5 +113,9 @@ def applicability_domain_metrics(
             outside += 1
     return {
         "top100_outside_domain_rate": outside / compared if compared else None,
-        "outside_domain_similarity_floor": similarity_floor,
+        # `<metric>_<field>`, which is the form CLAUDE.md requires of a
+        # supporting field. It used to be `outside_domain_similarity_floor`,
+        # which is neither that form nor in the closed list, so nothing tied it
+        # to the rate it parameterizes.
+        "top100_outside_domain_rate_floor": similarity_floor,
     }

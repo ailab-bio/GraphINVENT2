@@ -30,12 +30,60 @@ from a single patent. AR appears in the paper as the documented data-poor case.
 
 ## Jobs
 
-`rl_smarca2`, then `generate_best_agent`, then the two screening baselines and the REINVENT4 comparison, which
-are independent of each other.
+Five target campaigns, each three seeds, each followed by its own sampler.
+SMARCA2, AR and KRAS are the panel CLAUDE.md's design names; BCL2L1 and PARP1
+were added 2026-11-15. Ordered by within-target R², which is the column that
+governs a fixed-POI campaign:
+
+| Target | RL jobs | Sampler | Within-target R² (pDC50, scaffold-grouped) | Label rows | Distinct compounds |
+|---|---|---|---|---|---|
+| BCL2L1 | `rl_bcl2l1{,_seed2,_seed3}` | `generate_best_agent_bcl2l1{,…}` | **+0.486** (RMSE 0.308, SD 0.429) | 53 | 53 |
+| SMARCA2 | `rl_smarca2{,_seed2,_seed3}` | `generate_best_agent{,…}` | **+0.390** (RMSE 0.664, SD 0.850) | 241 | 186 |
+| PARP1 | `rl_parp1{,_seed2,_seed3}` | `generate_best_agent_parp1{,…}` | **+0.170** (RMSE 0.240, SD 0.263) | 12 | 12 |
+| KRAS | `rl_kras{,_seed2,_seed3}` | `generate_best_agent_kras{,…}` | **+0.160** (RMSE 0.397, SD 0.433) | 89 | 89 |
+| AR | `rl_ar{,_seed2,_seed3}` | `generate_best_agent_ar{,…}` | **+0.031** (RMSE 0.603, SD 0.612) | 344 | 187 |
+
+**Data volume and fit quality are inverted across this panel, and that is the
+most important thing on this page.** AR has the most labelled compounds of the
+five and the worst fit; BCL2L1 has a quarter as many and the best. The
+dedicated per-target AR fit scores +0.061 against the pooled +0.031, so
+pooling neither rescues AR nor is the reason it fails — `pooled/PERFORMANCE.md`
+attributes it to the featurization and the potency surface. Do not read a weak
+AR campaign as evidence about the generator.
+
+For orientation, the median within-target R² across all 18 targets in the
+pooled fit is +0.095 and eight of them are no better than their own mean, so
+four of these five are in the upper half of the panel and AR is near the line.
+
+The `n` in `pooled/pdc50.log` is twice the label-row count because `--augment-unspecified`
+copies every row naming a cell line with an `unspecified` reading. Those copies are not
+independent measurements; the compound counts above are.
+
+Then the screening baselines and the REINVENT4 comparison, which are independent of each other.
+
+**All three campaigns share one reward.** `pooled/pdc50.pickle` is fitted across all 18 targets
+and `assay_context.poi` selects one at scoring time, so adding a target is a one-line override
+and not a new fit. A POI the fit never saw is refused rather than defaulted.
+
+**BCL2L1 is BCL-xL.** `BCL-xL`, `BCL-XL` and `BCL2L1` are three spellings of one gene, folded by
+`data/surrogates/target_symbol_map.tsv`. There is no separate BCL-xL campaign to add.
+
+**Read PARP1's n before reading its result.** Twelve labelled compounds is the same regime as
+CK1α's ten, which CLAUDE.md says cannot support a per-target error estimate. Its within-target
+R² is positive (+0.170, RMSE 0.240 against a label SD of 0.263), so it is not a failed fit, but
+the margin is 0.023 log units. Treat it as exploratory and never quote it beside SMARCA2
+without the n.
 
 ## Submit
 
     python submit.py experiments/protac_goal_directed/jobs/rl_smarca2 --slurm
+    python submit.py experiments/protac_goal_directed/jobs/rl_bcl2l1  --slurm
+    python submit.py experiments/protac_goal_directed/jobs/rl_parp1   --slurm
+    python submit.py experiments/protac_goal_directed/jobs/rl_kras    --slurm
+    python submit.py experiments/protac_goal_directed/jobs/rl_ar      --slurm
+
+and the `_seed2` / `_seed3` variant of each. Fifteen RL jobs and fifteen
+samplers in total.
 
 ## What to check
 

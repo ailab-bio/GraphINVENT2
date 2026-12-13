@@ -42,4 +42,21 @@ property_window:
   hbd: [0.0, 8.0]
 
 # Names the split directory every job here reads; see Data splits.
-split_type: scaffold
+#
+# `warhead_scaffold`, not `scaffold`. This corpus is bifunctional
+# (`bifunctional: true` above), and CLAUDE.md is explicit that a whole-molecule
+# Bemis-Murcko scaffold of a PROTAC contains every ring system in it and so is
+# nearly unique per compound -- 95.4% singletons on a measured sample -- which
+# makes a scaffold split degenerate into a random one and leak analogues: 44.7%
+# of test molecules shared a warhead scaffold with training, against 0% under
+# `warhead_scaffold`. This corpus is the worst case for that, because it is
+# built by recombining the parts of 492 decomposed degraders, so each warhead
+# recurs in thousands of molecules. The other four PROTAC experiments all
+# declare `warhead_scaffold`.
+#
+# COST, before re-running preprocessing: this decomposes the whole corpus to
+# group it, and the corpus is the 1,298,401-molecule enumerated library, so at
+# the xgboost splitter's 0.143 s per molecule that is tens of hours even with
+# the interpreter pool. The library is not on disk yet, so nothing is blocked
+# on it today.
+split_type: warhead_scaffold

@@ -69,7 +69,7 @@
   },
   "target": "SMARCA2",
   "target_map": "data/surrogates/target_symbol_map.tsv",
-  "target_map_sha256": "d8ad4cd006f017bcc7002d865833d9bf434545a84e418ede692f1cb252f7a661",
+  "target_map_sha256": "09121ab068c72914d8485f73e72f2a91a2b5c4c83f7da2c0513ec78b316f020e",
   "targets_excluded": {
     "ambiguous: HPK2": 14,
     "unspecified: .": 5396

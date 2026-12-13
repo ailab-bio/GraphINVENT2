@@ -2,15 +2,15 @@
 RetroTAC: route-derived synthesizability for whole PROTACs.
 
 Whole-molecule SA score reads a PROTAC's size as difficulty. Measured on 500
-real TPD-DB degraders, median SA is 4.71 and **58.6% fail the `sa_score < 4.5`
-quality gate**, against 2.87 and 6.2% for drug-like ZINC molecules of median 23
+real TPD-DB degraders, median SA is 4.71 and 58.6% fail the `sa_score < 4.5`
+quality gate, against 2.87 and 6.2% for drug-like ZINC molecules of median 23
 heavy atoms. Those degraders were made and tested, so on bifunctional molecules
 that gate rejects the majority of chemistry that demonstrably exists, and
 `sa_score_mean` measures size more than synthesizability.
 
 RetroTAC predicts a route-derived score from the SMILES directly, without
 calling a retrosynthesis planner at inference, which is what makes it usable
-inside an evaluation loop. It replaces SA score at the **whole-PROTAC** level
+inside an evaluation loop. It replaces SA score at the whole-PROTAC level
 only; SA score remains the right measure for the decomposed warheads, where
 the molecules are drug-sized and it behaves, and for every non-bifunctional
 dataset.
@@ -22,19 +22,36 @@ same arrangement `_components.py` uses for PROTAC-Splitter.
 
 Two things about the score, both from the authors' own notes:
 
-- **It is not clipped to [0, 1].** A value outside that range is a signal that
+- It is not clipped to [0, 1]. A value outside that range is a signal that
   the molecule is far from the training distribution, not a bug, so nothing
   here clamps it.
-- **The 0.7 threshold is a reporting convention, not a calibrated decision
-  boundary.** The continuous score and its ranking are the primary output. Any
+- The 0.7 threshold is a reporting convention, not a calibrated decision
+  boundary. The continuous score and its ranking are the primary output. Any
   hard gate built on a threshold inherits that caveat; see
   `QUALITY_RETROTAC_MIN` in `_budget.py`.
 
-**The synthesizability model this work uses is the released RetroTAC GNN
-refit**, checkpoint `gnn_20260828_182305_final`, held-out R² 0.615 and RMSE
-0.140. That is the model, not a stand-in for one: every `retrotac_*` number and
-the bifunctional form of `quality_filtered_top10_mean` come from it, and the
-paper reports it by name with those two figures.
+The synthesizability model this work uses is the published RetroTAC
+ensemble, `ailab-bio/RetroTAC` on the Hugging Face Hub: a Caruana-weighted
+ensemble of 27 per-fold members (GNN 13, MLP 7, XGB 7) selected by greedy
+forward selection over 5x5-CV fold models, reported RMSE **0.1320**. That is
+the model, not a stand-in for one: every `retrotac_*` number and the
+bifunctional form of `quality_filtered_top10_mean` come from it.
+
+Changed from the single GNN refit on 2026-11-14, on the instruction to
+score against the lab's published models. The previous model was the local
+checkpoint `gnn_20260828_182305_final`, held-out R² 0.615 and RMSE 0.140, and
+is one of the 13 GNN members the ensemble now weights. Two consequences, both
+of which have to be settled before a number from this module is reported:
+
+- `QUALITY_RETROTAC_MIN` is no longer calibrated. Its value of 0.30 was
+  chosen in `_budget.py` because `retrotac >= 0.30` passed 94.0% of the 500
+  real TPD-DB degraders under the single GNN, matching the permissiveness of
+  `SA < 4.5` on drug-like ZINC. The ensemble is a different predictor with a
+  different spread, so that 94.0% is a measurement of a model this module no
+  longer runs. Re-measure on `manuscript/evidence/splitter_sample_500.smi`
+  and either confirm 0.30 or move it, recording which.
+- Every cached and committed `retrotac_*` number predates the change and
+  is not comparable with one computed after it.
 """
 
 from __future__ import annotations
@@ -46,20 +63,29 @@ from pathlib import Path
 
 import numpy as np
 
+from ._core import MissingInput
+
 TOOLS = Path(__file__).resolve().parents[2] / "tools"
 RETROTAC_ROOT = TOOLS / "RetroTAC"
 RETROTAC_PYTHON = RETROTAC_ROOT / ".venv" / "bin" / "python"
 
-# Base path without the extension: the loader appends ".ckpt" itself.
-RETROTAC_CHECKPOINT = (
-    RETROTAC_ROOT / "outputs/models/gnn_20260828_182305/gnn_20260828_182305_final"
-)
+# The published ensemble on the Hub, not a local checkpoint. `from_pretrained`
+# resolves and validates `ensemble.json` and `config.json` and downloads the 27
+# member files into RETROTAC_HF_HOME on first use, so there is nothing to unpack
+# from tools/RetroTAC/release/ any more.
+RETROTAC_HF_REPO = "ailab-bio/RetroTAC"
+# Pinned by revision, like every other downloaded model in tools/README.md.
+# `from_pretrained` resolves `main` when this is None, so an upstream re-push
+# would silently change every `retrotac_*` number in this repository with
+# nothing in a config or a log to show it had moved. This is the repo state of
+# 2026-09-02, read from the Hub API on 2026-11-15.
+RETROTAC_HF_REVISION = "d4bed92aa9a73ee41af49da9f9bce4d1e026a079"
 
 # Any model weight this tool downloads lands under tools/, never in a library's
 # default cache: a cluster home directory has a small quota.
 RETROTAC_HF_HOME = TOOLS / "hf-cache"
 
-# Everything goes over in ONE subprocess call. Loading the checkpoint costs
+# Everything goes over in one subprocess call. Loading the checkpoint costs
 # about 6 s against 0.05 s to score a molecule, so chunking here would pay that
 # load per chunk: at 10,000 molecules in chunks of 256 it would be forty model
 # loads, four minutes of pure startup. Chemprop batches internally (64 at a
@@ -71,21 +97,23 @@ RETROTAC_HF_HOME = TOOLS / "hf-cache"
 # returns one row per input. The length check below would catch it regardless.
 
 
-class MissingInput(Exception):
-    """A metric's input is absent. The message says which and where from."""
-
-
 _SCORE_SCRIPT = """
 import json, sys, os
 from rdkit import RDLogger
 RDLogger.DisableLog("rdApp.*")
-from retrotac.models.gnn.model import CheMeleonRegressor
+from retrotac.models.ensemble import RetroTAC
 
 payload = json.load(sys.stdin)
-model = CheMeleonRegressor.load(payload["checkpoint"], device="cpu")
+model = RetroTAC.from_pretrained(
+    payload["repo_id"], revision=payload["revision"], device="cpu"
+)
+# `return_details=False` returns a 1-D array of the Caruana-weighted mean,
+# one entry per input, per RetroTAC.predict's documented contract. The old
+# single-GNN path indexed [:, 0] because CheMeleonRegressor returns one
+# column per target; the ensemble reduces over members and does not.
 preds = model.predict(payload["smiles"])
-# Column 0 is the synthesizability target. Not clipped, deliberately.
-out = [None if v != v else float(v) for v in preds[:, 0]]
+# Not clipped, deliberately: see this module's docstring.
+out = [None if v != v else float(v) for v in preds]
 print(json.dumps(out))
 """
 
@@ -97,12 +125,11 @@ def _run_retrotac(smiles: list) -> list:
             f"RetroTAC is not installed: no interpreter at {RETROTAC_PYTHON}. "
             "Run `bash tools/install.sh`."
         )
-    if not RETROTAC_CHECKPOINT.with_suffix(".ckpt").exists():
-        raise MissingInput(
-            f"RetroTAC's GNN checkpoint is missing at "
-            f"{RETROTAC_CHECKPOINT.with_suffix('.ckpt')}. It ships gzipped under "
-            "tools/RetroTAC/release/; `bash tools/install.sh` unpacks it."
-        )
+    # No local checkpoint to check for: the members come from the Hub and
+    # `from_pretrained` raises if they cannot be resolved. A first call on a
+    # cold cache downloads about 1.5 GB into RETROTAC_HF_HOME, which on a
+    # compute node with no outbound network is the failure to expect here --
+    # warm the cache on the login node, then set HF_HUB_OFFLINE=1.
 
     # Extend the environment rather than replace it. Replacing it drops
     # LD_LIBRARY_PATH, which on Linux is how Lmod- and conda-provided shared
@@ -113,7 +140,13 @@ def _run_retrotac(smiles: list) -> list:
 
     result = subprocess.run(
         [str(RETROTAC_PYTHON), "-c", _SCORE_SCRIPT],
-        input=json.dumps({"checkpoint": str(RETROTAC_CHECKPOINT), "smiles": smiles}),
+        input=json.dumps(
+            {
+                "repo_id": RETROTAC_HF_REPO,
+                "revision": RETROTAC_HF_REVISION,
+                "smiles": smiles,
+            }
+        ),
         capture_output=True,
         text=True,
         # cwd matters: RetroTAC resolves its own relative paths from here.

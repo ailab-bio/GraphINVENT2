@@ -222,3 +222,132 @@ MERS-CoV N-NTD	MERS-CoV-N	non_human	N-terminal domain of the MERS coronavirus nu
 HIV-1 Integrase	HIV1-IN	non_human
 14-3-3-like protein E/PMA2	PLANT-14-3-3E;PLANT-PMA2	non_human	Plant 14-3-3 isoform E with the H+-ATPase PMA2; a Nicotiana/Arabidopsis system.
 HCMV	-	ambiguous	Names the human cytomegalovirus, not a protein. 3 rows, excluded.
+# --- Components of MG main-table composites, added 2026-10-27 ----------------
+# `MG_main_table.txt` carries a `Target Symbol` column of annotations, which is
+# a different column from the activity tables' `Target Symbols` and is the
+# source of the GSPT1 chemotype-selectivity label. 144 of its 179 distinct
+# strings are composites that no activity table contains, so rather than
+# curate 144 whole strings the builder DECOMPOSES an unmapped string on `;`
+# and resolves each component here (rule 3, applied automatically). An
+# unmapped COMPONENT still raises. Exact matches above are tried first, so
+# nothing already in this file moves and no committed activity table changes.
+# These 108 rows are the components that were not already mapped.
+# --- CDK12/CCNK glue series --------------------------------------------------
+KIAA1791	-	ambiguous	Co-degraded with CDK12/CCNK in the CR8 series. The current HGNC symbol for this legacy KIAA identifier could not be established with confidence, so it is excluded rather than guessed; the rows keep their CDK12 and CCNK symbols.
+# --- Velcrin / PDE3A-SLFN12 system -------------------------------------------
+SLFN12	SLFN12	poi	Schlafen 12, the effector recruited to PDE3A by the velcrins (DNMDP).
+PDE3B	PDE3B	poi	Paralog of PDE3A; not merged with it.
+# --- Septins -----------------------------------------------------------------
+Septin 6	SEPTIN6	poi	HGNC renamed SEPT6 to SEPTIN6.
+Septin 7	SEPTIN7	poi	HGNC renamed SEPT7 to SEPTIN7.
+# --- RAF/MEK ------------------------------------------------------------------
+MEK1	MAP2K1	poi	MEK1 is the trivial name for MAP2K1.
+CRAF	RAF1	poi	CRAF is the trivial name for RAF1.
+ARAF	ARAF	poi
+# --- Zinc fingers and transcription factors ----------------------------------
+ZBTB11	ZBTB11	poi
+ZNF276	ZNF276	poi
+ZNF517	ZNF517	poi
+ZNF582	ZNF582	poi
+ZNF653	ZNF653	poi
+ZNF654	ZNF654	poi
+ZNF692	ZNF692	poi
+ZNF787	ZNF787	poi
+ZNF827	ZNF827	poi
+ZNF-90	ZNF90	poi	The hyphen is TPDdb's; HGNC writes ZNF90.
+ZKSC5	ZKSCAN5	poi	ZKSC5 is the UniProt mnemonic for ZKSCAN5.
+ZFP91	ZFP91	poi
+SALL4	SALL4	poi	The thalidomide teratogenicity neo-substrate.
+E4F1	E4F1	poi
+PLZF	ZBTB16	poi	PLZF is the trivial name for ZBTB16.
+PATZ1	PATZ1	poi
+IRF4	IRF4	poi
+FOXO1	FOXO1	poi
+Max	MAX	poi
+ChREBP	MLXIPL	poi	ChREBP is the trivial name for MLXIPL.
+RUNX3	RUNX3	poi
+CBFβ	CBFB	poi	The RUNX-binding beta subunit.
+SMAD3	SMAD3	poi
+SMAD4	SMAD4	poi
+Nrf2	NFE2L2	poi	Nrf2 is the trivial name for NFE2L2.
+Keap1	KEAP1	poi
+NFKB1	NFKB1	poi
+YAP	YAP1	poi
+Delta Np63	TP63	poi	An N-terminally truncated isoform; collapses to the gene by rule 1.
+Transactivation p63	TP63	poi	The TA isoform of the same gene; collapses by rule 1.
+Lin28	-	ambiguous	LIN28A and LIN28B are distinct genes and the string names neither. 4 rows, excluded.
+# --- Kinases and enzymes ------------------------------------------------------
+eEF2K	EEF2K	poi
+Akt1	AKT1	poi
+c-ABL	ABL1	poi	Trivial name for ABL1.
+LRRK2	LRRK2	poi
+PKMYT1	PKMYT1	poi
+RIOK2	RIOK2	poi
+PHGDH	PHGDH	poi
+CDO1	CDO1	poi	Cysteine dioxygenase 1.
+CYP19A1	CYP19A1	poi	Aromatase.
+IDO1	IDO1	poi
+PDE5	PDE5A	poi	PDE5 names the PDE5A gene product.
+Topo IIβ	TOP2B	poi	Topoisomerase II beta.
+mTOR1	MTOR	poi	The string names mTORC1, a complex; its catalytic subunit and the degraded protein is MTOR.
+PPP3CA	PPP3CA	poi	The catalytic A subunit of calcineurin.
+calcineurin	-	ambiguous	A heterodimer of a catalytic (PPP3CA/B/C) and a regulatory (PPP3R1/2) subunit; the string names neither. 1 row, excluded.
+GCK	-	ambiguous	GCK is both glucokinase and an alias for MAP4K2, and the degrader context does not disambiguate. 1 row, excluded.
+# --- Nuclear pore, RNA and protein homeostasis -------------------------------
+NUP35	NUP35	poi
+NUP155	NUP155	poi
+NUP214	NUP214	poi
+GLE1	GLE1	poi
+SMPD4	SMPD4	poi
+XPO1	XPO1	poi
+GEMIN3	DDX20	poi	GEMIN3 is the trivial name for DDX20.
+DDX5	DDX5	poi
+RPS23	RPS23	poi
+LONP1	LONP1	poi
+HSP47	SERPINH1	poi	HSP47 is the trivial name for SERPINH1.
+PRDX4	PRDX4	poi
+PPIL4	PPIL4	poi
+CypA	PPIA	poi	Cyclophilin A.
+# --- Ubiquitin and NEDD8 machinery -------------------------------------------
+UBA3	UBA3	poi	The NEDD8-activating enzyme catalytic subunit.
+NEDD8	NEDD8	poi
+SUMO1	SUMO1	poi
+UBC	UBC	poi	The polyubiquitin-C gene.
+CDC34A	CDC34	poi	TPDdb's spelling of the E2 CDC34.
+Parkin	PRKN	poi	Parkin is the trivial name for PRKN.
+Ubiquitin	-	ambiguous	Ubiquitin is encoded by UBB, UBC, UBA52 and RPS27A and the string names no one of them. 1 row, excluded.
+# --- Other human proteins -----------------------------------------------------
+BRD9	BRD9	poi
+ARID2	ARID2	poi
+ZMYM2	ZMYM2	poi
+FAM83F	FAM83F	poi
+RAB28	RAB28	poi
+DTWD1	DTWD1	poi
+FIZ1	FIZ1	poi
+CFTR	CFTR	poi
+ICAM-1	ICAM1	poi
+Gab2	GAB2	poi
+synaptopodin	SYNPO	poi
+ERRγ	ESRRG	poi	Estrogen-related receptor gamma.
+TASK-3	KCNK9	poi	The TASK-3 potassium channel is KCNK9.
+IKZF3Q147E	IKZF3	poi	Point mutant; collapses to the gene by rule 1.
+β tubulin	-	ambiguous	Beta tubulin is a family (TUBB, TUBB1, TUBB2A ...) and the string names no isotype. 1 row, excluded.
+Beta-tubulin	-	ambiguous	Same string as `β tubulin` in Latin characters. 1 row, excluded.
+α tubulin	-	ambiguous	Alpha tubulin is a family (TUBA1A, TUBA1B, TUBA4A ...) and the string names no isotype. 1 row, excluded.
+α-tubulin	-	ambiguous	Same string as `α tubulin` with a hyphen. 1 row, excluded.
+# --- Non-human ----------------------------------------------------------------
+14-3-3-like protein E	PLANT-14-3-3E	non_human	The plant 14-3-3 isoform of the fusicoccin system; already mapped above as half of the `14-3-3-like protein E/PMA2` composite.
+PMA2	PLANT-PMA2	non_human	Nicotiana plasma-membrane H+-ATPase 2, the other half of the fusicoccin system.
+Jaz1	PLANT-JAZ1	non_human	Arabidopsis jasmonate ZIM-domain protein 1, the coronatine glue system.
+IAA7	PLANT-IAA7	non_human	Arabidopsis Aux/IAA protein 7, the auxin-degron system.
+ChlG	CYANO-CHLG	non_human	Chlorophyll synthase, a cyanobacterial protein.
+HliD	CYANO-HLID	non_human	High-light-inducible protein D, a cyanobacterial protein.
+GFP	GFP	non_human	Green fluorescent protein, an engineered reporter rather than a disease target.
+RTA	-	ambiguous	RTA names both the ricin toxin A chain and the KSHV replication activator, and the string does not say which. 1 row, excluded.
+# --- Not a protein ------------------------------------------------------------
+135829-04-8	-	ambiguous	A CAS registry number in the target column; names a compound, not a protein. 1 row, excluded.
+etodolac	-	ambiguous	A drug name in the target column; names a compound, not a protein. 1 row, excluded.
+PMID31699609_V1	-	ambiguous	A compound identifier built from a PubMed ID; names no protein. 1 row, excluded.
+PMID34136078_13	-	ambiguous	A compound identifier built from a PubMed ID; names no protein. 1 row, excluded.
+PMID35364007_43	-	ambiguous	A compound identifier built from a PubMed ID; names no protein. 1 row, excluded.
+PMID38665826_10l	-	ambiguous	A compound identifier built from a PubMed ID; names no protein. 1 row, excluded.

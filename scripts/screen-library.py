@@ -19,6 +19,13 @@ canonical SMILES, and the same seed list.
 
 The output goes to `<job_dir>/results/screening_<library>.json` and is read by
 the optimization job through `screening_baseline_results`.
+
+It records the raw scores it drew, per seed, in draw order. Every at-budget
+statistic is computed from them by `src/metrics/_budget.py`, which is the same
+code that computes the generative arm's, because `vs_delta_top10_at_*` is a
+subtraction between the two and used to be a subtraction between two
+separately maintained implementations that disagreed on the standard
+deviation.
 """
 
 from __future__ import annotations
@@ -77,23 +84,49 @@ def build_oracle(params: dict):
         name: CachedOracle(OracleFactory.create(name, specs[name])) for name in named
     }
 
+    # `score_type` is a behavior-selecting key, so it is validated here against
+    # what this script implements rather than assumed. It was never read at
+    # all: every real rl_* job happens to set `continuous` with a single
+    # component, where product, AND and mean coincide, so the omission cost
+    # nothing -- and a second component, or a job inheriting the `binary`
+    # default from config/defaults.yaml, would have made the screen score a
+    # different objective from the one the policy trains on and the delta wrong
+    # in silence.
+    score_type = params.get("score_type")
+    if score_type not in ("continuous", "binary"):
+        raise SystemExit(
+            f"score_type: {score_type} is not a combination rule.\n"
+            "Valid values: continuous (components multiply), binary "
+            "(components are thresholded and ANDed).\n"
+            "The screen has to combine components exactly as "
+            "ScoringFunction does, or it is not a matched baseline."
+        )
+    thresholds = list(params.get("score_thresholds") or [])
+    if score_type == "binary" and len(thresholds) != len(named):
+        raise SystemExit(
+            f"score_type: binary needs one threshold per component: "
+            f"{len(named)} components ({named}) and {len(thresholds)} "
+            "thresholds.\nThe generative arm thresholds each component before "
+            "ANDing them, so the screen cannot do otherwise."
+        )
+
     def score(smiles: list) -> list:
-        # Components multiply, as `score_type: continuous` does in
-        # ScoringFunction. A geometric-mean objective is zeroed by one failed
-        # component, which is the behaviour the generative arm is scored under.
+        # Exactly ScoringFunction's two rules: `continuous` multiplies the
+        # components, so one failed component zeroes the product, and `binary`
+        # thresholds each and ANDs the masks.
+        per_component = [[float(v) for v in cached[name](smiles)] for name in named]
+        if score_type == "binary":
+            per_component = [
+                [1.0 if v > thresholds[i] else 0.0 for v in column]
+                for i, column in enumerate(per_component)
+            ]
         totals = [1.0] * len(smiles)
-        for oracle in cached.values():
-            for i, value in enumerate(oracle(smiles)):
-                totals[i] *= float(value)
+        for column in per_component:
+            for i, value in enumerate(column):
+                totals[i] *= value
         return totals
 
     return score, cached
-
-
-def top_mean(scores: list, k: int) -> float | None:
-    if not scores:
-        return None
-    return float(sum(sorted(scores, reverse=True)[:k]) / min(k, len(scores)))
 
 
 def main() -> int:
@@ -121,7 +154,7 @@ def main() -> int:
             flush=True,
         )
 
-    # HOW MUCH OF THIS LIBRARY THE SURROGATE WAS FITTED ON. At minimum the
+    # How much of this library the surrogate was fitted on. At minimum the
     # library is a random matched-size sample from the training and validation
     # splits, which is also where the surrogate's labels come from, so the
     # screen is scored in-sample while the generator is scored out-of-sample.
@@ -171,32 +204,28 @@ def main() -> int:
         print(f"* seed {seed}: scoring {len(drawn)} molecules", flush=True)
         scores = score(drawn)
         calls = max(o.call_count for o in cached.values())
-        row = {"n_screened": len(drawn), "oracle_calls": calls}
-        for label, budget in BUDGETS.items():
-            within = scores[: min(budget, len(scores))]
-            row[f"vs_baseline_top10_at_{label}"] = top_mean(within, 10)
-            row[f"vs_baseline_best_at_{label}"] = max(within) if within else None
-        per_seed[seed] = row
-        print(
-            f"  oracle calls {calls}, top-10 mean at 1k "
-            f"{row['vs_baseline_top10_at_1k']}",
-            flush=True,
-        )
-
-    keys = [k for k in per_seed[args.seeds[0]] if k.startswith("vs_baseline_")]
-    aggregate = {}
-    for key in keys:
-        values = [per_seed[s][key] for s in args.seeds if per_seed[s][key] is not None]
-        if not values:
-            aggregate[key] = None
-            continue
-        mean = sum(values) / len(values)
-        var = sum((v - mean) ** 2 for v in values) / len(values)
-        aggregate[key] = {
-            "mean": mean,
-            "std": var**0.5,
-            "per_seed": {str(s): per_seed[s][key] for s in args.seeds},
+        # The scores this screen drew, in draw order, and nothing derived from
+        # them. The at-budget statistics are computed by src/metrics/_budget.py,
+        # which is the one place that computes them for the generative arm too;
+        # this script had its own `top_mean` and its own population SD beside
+        # them, so the two sides of `vs_delta_top10_at_*` disagreed on both.
+        per_seed[seed] = {
+            "n_screened": len(drawn),
+            "oracle_calls": calls,
+            "scores": scores,
         }
+        print(f"  oracle calls {calls}, {len(scores)} scores recorded", flush=True)
+
+    from metrics import _budget
+
+    aggregate = _budget.screening_baseline_metrics(per_seed)
+    for label in BUDGETS:
+        entry = aggregate.get(f"vs_baseline_top10_at_{label}")
+        if isinstance(entry, dict):
+            print(
+                f"* top-10 mean at {label}: {entry['mean']:.4f} (SD {entry['std']})",
+                flush=True,
+            )
 
     out_dir = args.job_dir / "results"
     out_dir.mkdir(parents=True, exist_ok=True)

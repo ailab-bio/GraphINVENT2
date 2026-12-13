@@ -16,10 +16,7 @@ import json
 from pathlib import Path
 
 from . import _budget, _core, _efficiency, _html, _json
-
-# CLAUDE.md's goal-directed table combines multiple property thresholds with
-# AND; with one component the job's own threshold is the success threshold.
-DEFAULT_SUCCESS_THRESHOLD = 0.0
+from ._core import MissingInput
 
 # CLAUDE.md: class_match_rate is the fraction above a stated threshold of the
 # maximum ECFP4 Tanimoto to the requested class's training molecules. 0.4 is
@@ -38,6 +35,27 @@ def read_smiles(path: str) -> list:
     rest, so a blank line is not expected here, but the split files may carry a
     property header and tab-separated columns.
     """
+    # Refused rather than attempted. This reads a file line by line and keeps
+    # each line's first whitespace- or tab-separated token, which on a
+    # connection table returns one "SMILES" per LINE: a three-molecule SDF
+    # split came back as 211 entries -- molecule names, the literal `RDKit`,
+    # atom symbols and block counts -- and every metric computed against it was
+    # a number about nothing. Preprocessing and training read either format
+    # (see `parameters.load`), the metrics layer does not yet, and that gap is
+    # TODO 90; until it closes this has to be loud.
+    if str(path).lower().endswith((".sdf", ".mol")):
+        # `MissingInput` and not `ValueError`: the callers that read a split
+        # for novelty and FCD catch `MissingInput` and record a categorized
+        # null, so a cage job completes with explicit nulls instead of dying
+        # after the whole sample has been generated.
+        raise MissingInput(
+            f"{path} is a connection-table corpus and `read_smiles` reads only "
+            "SMILES.\n"
+            "The metrics layer is SMILES-based throughout -- FCD's ChemNet, "
+            "Murcko scaffolds, ECFP4 similarity -- and most of it needs "
+            "rethinking for a metal-organic molecule rather than a reader "
+            "change. See TODO 90."
+        )
     out: list = []
     try:
         with open(path) as handle:
@@ -144,6 +162,20 @@ def read_novelty_reference(constants) -> tuple:
     )
     molecules, found = [], []
     for path in paths:
+        # A DECLARED reference that is not on disk raises. `read_smiles`
+        # returns [] for a missing file, so a mistyped path or a split that was
+        # never built used to give an empty reference set, and an empty
+        # reference set made every molecule novel: `novelty` reported 1.0, the
+        # best number the funnel can produce, with nothing failing anywhere.
+        if not Path(path).exists():
+            raise MissingInput(
+                f"the novelty reference corpus {path} does not exist. "
+                "Novelty is measured against every training split in the "
+                "checkpoint's lineage, so a missing one would silently make "
+                "every generated molecule novel. Check "
+                "`novelty_reference_sets`, or the training split it defaults "
+                "to, and build the split if it has not been preprocessed."
+            )
         smiles = read_smiles(path)
         if smiles:
             molecules += smiles
@@ -237,14 +269,21 @@ def evaluate_generation(
         training_smiles=training_smiles,
         isomeric=_isomeric(constants),
         property_window=getattr(constants, "property_window", None),
+        seed=int(getattr(constants, "seed", 0) or 0),
     )
     unavailable.update(core.pop("_filter_unavailable", {}))
     metrics.update(core)
 
     # Which corpora novelty was measured against. A novelty of 0.9 against one
     # corpus and against three are different numbers.
+    # The CORPUS name, not the split directory's. Reference paths look like
+    # `data/datasets/<name>/split_<type>/train.smi`, so `parent.name` gave
+    # `split_warhead_scaffold` for every entry and a transfer lineage recorded
+    # `["split_warhead_scaffold", "split_warhead_scaffold"]` -- which cannot
+    # distinguish the base corpus from the task corpus, the one thing this
+    # field exists to say.
     metrics["novelty_reference_corpora"] = [
-        str(Path(p).parent.name) for p in reference_corpora
+        str(Path(p).parents[1].name) for p in reference_corpora
     ]
     metrics["novelty_n_reference_molecules"] = len(training_smiles)
 
@@ -284,19 +323,27 @@ def evaluate_generation(
         if result["value"] is None:
             unavailable["fcd"] = result["reason"]
         elif result["biased"]:
-            unavailable["fcd_comparability"] = (
-                f"insufficient_sample: computed from {result['n_generated']} "
-                f"generated against {result['n_reference']} reference molecules, "
-                "which is above the floor but below the 10,000 published values "
-                "use. Comparable between our own runs, not to a published number."
+            # A supporting field in `metrics`, not an entry in `unavailable`.
+            # `fcd` is not null here, and `unavailable` is keyed by metric, so
+            # an `fcd_comparability` entry with no `fcd_comparability` metric
+            # beside it broke any reader that loops the one and indexes the
+            # other -- which the HTML report and the cross-seed aggregator both
+            # do.
+            metrics["fcd_comparability"] = (
+                f"computed from {result['n_generated']} generated against "
+                f"{result['n_reference']} reference molecules, which is above "
+                "the floor but below the 10,000 published values use. "
+                "Comparable between our own runs, not to a published number."
             )
     else:
         metrics["fcd"] = None
         metrics["fcd_n_generated"] = 0
         metrics["fcd_n_reference"] = 0
-        unavailable["fcd"] = (
-            f"not_applicable_to_job_type: no test split at {constants.test_set}"
-        )
+        # `not_configured`, not `not_applicable_to_job_type`: FCD is applicable
+        # to a generate job -- it is CLAUDE.md's headline unconditional number
+        # -- and the reason it is missing is that nobody pointed the job at a
+        # test split.
+        unavailable["fcd"] = f"not_configured: no test split at {constants.test_set}"
 
     # Whole-sample component metrics, for bifunctional datasets only.
     _component_metrics(constants, generated_smiles, metrics, unavailable)
@@ -330,7 +377,9 @@ def evaluate_generation(
                 )
             )
 
-    _blocked(metrics, unavailable)
+    # `_blocked` is not called here. Its whole body is under
+    # `if goal_directed`, so this call did nothing, and a `generate` job is not
+    # a goal-directed one.
 
     _efficiency_metrics(
         metrics,
@@ -373,7 +422,20 @@ def evaluate_generation(
             constants.results_dir,
             written,
             unique_valid,
-            training_smiles,
+            # Canonicalized and sorted, which is the form `_core` keyed its
+            # max-similarity memo on. Passing the raw list meant the figure's
+            # reference digest differed from the metric's, so the whole
+            # training-similarity computation ran a second time instead of
+            # reading the values already in hand.
+            sorted(
+                {
+                    s
+                    for s in _core.canonical_smiles(
+                        training_smiles, isomeric=_isomeric(constants)
+                    )
+                    if s
+                }
+            ),
             test_smiles,
         )
         if getattr(constants, "condition_dim", 0) > 0:
@@ -402,7 +464,16 @@ def requested_per_molecule(constants, property_name: str, n_molecules: int) -> l
     request per batch and `.valid` records each written molecule's index in the
     generated set, so the two together recover it.
 
-    Falls back to the single configured value when the job did not stratify.
+    Returns [] when the job did not stratify, and the caller then uses the
+    single configured value. But a file that EXISTS and cannot be used raises:
+    returning [] for a corrupt `condition_requests.json`, or for a
+    `molecules.valid` that does not line up, sent the caller down the
+    single-scalar branch, so every molecule was scored against one value it was
+    never asked for. `condition_success_rate_<property>` and
+    `condition_mae_<property>` then came out as numbers, and
+    `condition_coverage_<property>` collapsed into whichever decile that value
+    falls in, with nothing in metrics.json recording it -- the failure was
+    invisible in exactly the case where a number comes out.
     """
     requests_path = Path(constants.results_dir) / "condition_requests.json"
     valid_path = Path(constants.results_dir) / "molecules.valid"
@@ -411,10 +482,26 @@ def requested_per_molecule(constants, property_name: str, n_molecules: int) -> l
     try:
         requests = json.loads(requests_path.read_text())
         indices = [int(line) for line in valid_path.read_text().split()]
-    except (json.JSONDecodeError, ValueError):
-        return []
-    if not requests or len(indices) != n_molecules:
-        return []
+    except (json.JSONDecodeError, ValueError) as error:
+        raise MissingInput(
+            f"{requests_path} or {valid_path} exists but could not be read "
+            f"({error}). They record which value was requested of each "
+            "generated molecule, so without them every conditional metric "
+            "would be scored against a value no molecule was asked for."
+        ) from error
+    if not requests:
+        raise MissingInput(
+            f"{requests_path} exists and records no request, so there is "
+            "nothing to say what was asked of each generated molecule."
+        )
+    if len(indices) != n_molecules:
+        raise MissingInput(
+            f"{valid_path} lists {len(indices)} valid molecules while the "
+            f"sample holds {n_molecules}. The two are parallel by construction "
+            "-- one line per written molecule -- so a mismatch means one of "
+            "them is from a different run, and pairing them would score each "
+            "molecule against another molecule's request."
+        )
 
     batch_size = max(1, int(constants.batch_size))
     out: list = []
@@ -432,7 +519,7 @@ def _condition_metrics(
     `condition_success_rate_<property>` and `condition_coverage_<property>`,
     with the unconditional baseline when one is declared.
     """
-    from ._conditions import MissingInput, compute_continuous_condition_metrics
+    from ._conditions import compute_continuous_condition_metrics
     from ._properties import PROPERTY_REGISTRY
 
     tolerances = getattr(constants, "condition_tolerance", None) or {}
@@ -440,6 +527,22 @@ def _condition_metrics(
     baseline_smiles = read_smiles(f"{baseline_dir}") if baseline_dir else []
     if baseline_smiles:
         _check_baseline_comparable(constants, baseline_dir)
+        # Canonicalized and deduplicated exactly as the conditional sample is
+        # below. It used to be the raw file contents, so the metric was over
+        # unique valid molecules while its baseline was over the raw sample --
+        # duplicates and unparseable lines included. A mode-collapsed
+        # unconditional baseline was then weighted by its own duplicates, and
+        # the conditional-minus-baseline gap, which CLAUDE.md calls the entire
+        # claim, carried a bias nothing recorded.
+        baseline_smiles = list(
+            dict.fromkeys(
+                s
+                for s in _core.canonical_smiles(
+                    baseline_smiles, isomeric=_isomeric(constants)
+                )
+                if s
+            )
+        )
 
     results: dict = {}
     # In generation order, not sorted, because each molecule's requested value
@@ -540,8 +643,8 @@ def _condition_metrics(
         _, training_values = read_smiles_with_property(constants.training_set, name)
         if not training_values:
             unavailable[f"condition_coverage_{name}"] = (
-                f"the training split at {constants.training_set} carries no "
-                f"{name} column, so its deciles are unknown"
+                f"not_configured: the training split at {constants.training_set} "
+                f"carries no {name} column, so its deciles are unknown"
             )
         try:
             results.update(
@@ -556,14 +659,15 @@ def _condition_metrics(
                         if baseline_smiles and isinstance(requested_value, (int, float))
                         else None
                     ),
+                    # Parsed once per molecule, not twice, and the whole list
+                    # is built once per property rather than rebuilt inside the
+                    # expression: `Chem.MolFromSmiles(s)` appeared in both the
+                    # test and the value, so two conditioned properties cost
+                    # four passes over the baseline sample.
                     baseline_achieved=(
                         [
-                            (
-                                fn(Chem.MolFromSmiles(s))
-                                if Chem.MolFromSmiles(s) is not None
-                                else None
-                            )
-                            for s in baseline_smiles
+                            (fn(mol) if mol is not None else None)
+                            for mol in (Chem.MolFromSmiles(s) for s in baseline_smiles)
                         ]
                         if baseline_smiles
                         else None
@@ -577,7 +681,7 @@ def _condition_metrics(
             unavailable[f"condition_coverage_{name}"] = reason
         if not baseline_smiles:
             baseline_reason = (
-                "no unconditional baseline sample is declared; set "
+                "not_configured: no unconditional baseline sample is declared; set "
                 "baseline_results_dir to the .smi of the same model trained "
                 "without conditioning and sampled the same way"
             )
@@ -644,13 +748,10 @@ def _categorical_condition_metrics(
     own input, not whether it generated that class's chemistry.
     """
     from ._components import (
-        COMPONENT_SAMPLE_SIZE,
         compute_class_warhead_metrics,
         warhead_records,
     )
-    from ._components import MissingInput as ComponentMissing
     from ._conditions import (
-        MissingInput,
         categorical_block,
         delta_nll,
         posthoc_filter_baseline,
@@ -659,6 +760,15 @@ def _categorical_condition_metrics(
     class_names = list(getattr(constants, "condition_classes", None) or [])
     isomeric = _isomeric(constants)
     results: dict = {}
+
+    # Read ONCE for the three `categorical_block` calls below. Each of them
+    # used to call `read_novelty_reference` itself, so the reference corpora
+    # were read off disk three times per job on top of the whole-sample read.
+    # On a PROTAC transfer lineage that is the 1,298,401-molecule synthetic
+    # library plus the 21,407 real degraders, four times -- a few hundred
+    # megabytes of `.smi` and, since `categorical_block` canonicalizes what it
+    # is given, several minutes of RDKit per extra pass.
+    novelty_reference = read_novelty_reference(constants)[0]
 
     ordered = [
         s for s in _core.canonical_smiles(generated_smiles, isomeric=isomeric) if s
@@ -776,7 +886,7 @@ def _categorical_condition_metrics(
     if not reference_pool:
         unavailable["knn_reference_pool_size"] = (
             "insufficient_sample: the test split at "
-            f"{constants.test_set} carries no labelled molecule, so there is "
+            f"{constants.test_set} carries no labeled molecule, so there is "
             "no held-out pool for knn_purity"
         )
 
@@ -790,7 +900,7 @@ def _categorical_condition_metrics(
         training_by_label,
         reference_pool,
         threshold=threshold,
-        training_smiles=read_novelty_reference(constants)[0],
+        training_smiles=novelty_reference,
         isomeric=isomeric,
     )
     results.update(metrics)
@@ -809,13 +919,28 @@ def _categorical_condition_metrics(
                 ):
                     if record["status"] == "ok":
                         warheads_by_label[name].append(record["warhead"])
+            # One seeded subsample over the whole sample, partitioned by class.
+            # `sample_smiles` is the unique valid canonical sample, so this is
+            # byte for byte the draw `_component_metrics` already decomposed
+            # and every molecule here is an on-disk cache hit: the per-class
+            # table costs no decomposition at all.
+            #
+            # Subsampling per class instead drew up to COMPONENT_SAMPLE_SIZE
+            # for every class -- three times the one documented budget on a
+            # three-class panel, the whole sample on a panel of five or more --
+            # and drew molecules the whole-sample pass had not drawn, so the
+            # cache could not absorb them either. At the measured 0.483 s per
+            # molecule pooled that was about 50 minutes of splitter time
+            # instead of none, for rates a 2,000-molecule draw already pins to
+            # well under a percentage point.
+            subsample = set(_subsample(sample_smiles, constants))
             for name in class_names:
                 molecules = [
                     smi
                     for smi, label in zip(sample_smiles, sample_labels)
                     if label == name
                 ]
-                records = warhead_records(_subsample(molecules, constants))
+                records = warhead_records([s for s in molecules if s in subsample])
                 row, row_unavailable = compute_class_warhead_metrics(
                     records,
                     warheads_by_label[name],
@@ -872,9 +997,15 @@ def _categorical_condition_metrics(
                         f"the panel {class_names}, and only {sampled} produced "
                         "a value. The per-class keys carry what was measured."
                     )
-            results["component_sample_size"] = COMPONENT_SAMPLE_SIZE
-            results["component_sample_seed"] = int(getattr(constants, "seed", 0) or 0)
-        except ComponentMissing as error:
+            # `component_sample_size` and `component_sample_seed` are not set
+            # here. `_component_metrics` runs first and writes the size it
+            # actually decomposed, `min(COMPONENT_SAMPLE_SIZE, len(sample))`;
+            # this block's dict is merged over that one, so setting the bare
+            # constant here overwrote a measured value with a wrong one and
+            # every bifunctional conditional job reported 2,000 whatever it had
+            # decomposed -- in a field whose only purpose is to let a reader
+            # denominate the rates beside it.
+        except MissingInput as error:
             reason = " ".join(str(error).split())
             for name in class_names:
                 for key in (
@@ -922,7 +1053,7 @@ def _categorical_condition_metrics(
             training_by_label,
             reference_pool,
             threshold=threshold,
-            training_smiles=read_novelty_reference(constants)[0],
+            training_smiles=novelty_reference,
             isomeric=isomeric,
         )
         for key, value in lookup.items():
@@ -955,7 +1086,7 @@ def _categorical_condition_metrics(
                 training_by_label,
                 reference_pool,
                 threshold=threshold,
-                training_smiles=read_novelty_reference(constants)[0],
+                training_smiles=novelty_reference,
                 isomeric=isomeric,
             )
             for key, value in posthoc.items():
@@ -1026,33 +1157,32 @@ def evaluate_goal_directed(
     optimization_log: list,
     model=None,
     train_wall_clock_s: float | None = None,
+    stalled_under_budget: bool = False,
 ) -> None:
-    """metrics.json and report.html for a `goal_directed` job."""
+    """
+    metrics.json and report.html for a `goal_directed` job.
+
+    No core metric table. `validity`, `uniqueness`, `novelty`, `vun`,
+    `internal_diversity`, `scaffold_diversity`, `sa_score_*` and the component
+    block are not emitted here, and that is deliberate. `generated_smiles` is
+    the optimization trajectory -- every learning step's batch, so at the shipped
+    settings roughly 51,200 molecules drawn from 200 different policies -- while
+    `CLAUDE.md` takes generation-quality metrics from "a fresh sample from the
+    best agent, because that is the model you would deploy", says training jobs
+    do not compute the core metric table, and says no experiment reports metrics
+    from a trajectory. Because the `metrics` block is flat and the key names are
+    fixed by their definitions, emitting them here put numbers that mean one
+    thing under names that mean another, and `scripts/aggregate-seeds.py`
+    aggregates every key it finds, so they landed in `aggregate.json` beside the
+    sample values with nothing marking the difference. Each experiment's
+    `instructions.md` names the `generate` job that produces the core table.
+
+    What belongs here is what spending oracle calls means: the budget-indexed
+    metrics, the top-100 metrics, `success_rate`, the baseline comparisons and
+    model efficiency.
+    """
     metrics: dict = {}
     unavailable: dict = {}
-
-    training_smiles, reference_corpora = read_novelty_reference(constants)
-    core = _core.compute_core_metrics(
-        generated_smiles,
-        n_sampled=n_generated,
-        training_smiles=training_smiles,
-        isomeric=_isomeric(constants),
-        property_window=getattr(constants, "property_window", None),
-    )
-    unavailable.update(core.pop("_filter_unavailable", {}))
-    metrics.update(core)
-
-    # Which corpora novelty was measured against. A novelty of 0.9 against one
-    # corpus and against three are different numbers.
-    metrics["novelty_reference_corpora"] = [
-        str(Path(p).parent.name) for p in reference_corpora
-    ]
-    metrics["novelty_n_reference_molecules"] = len(training_smiles)
-
-    # The same supporting field the generate path records. Without it the RL
-    # funnel's denominator cannot be reconstructed from metrics.json, and the
-    # trajectory over-produces for exactly the reason the generate path does.
-    metrics["validity_n_generated_raw"] = int(n_generated)
 
     # Unique valid molecules with their best score, which is the denominator
     # CLAUDE.md gives success_rate.
@@ -1091,13 +1221,6 @@ def evaluate_goal_directed(
             "counted"
         )
 
-    # The whole-sample component metrics. Computed over a fresh sample from the
-    # best agent, not over the optimization trajectory, because CLAUDE.md takes
-    # generation-quality metrics from the model you would deploy; the top-100
-    # keys below come from the trajectory, which is what spending oracle calls
-    # means.
-    _component_metrics(constants, generated_smiles, metrics, unavailable)
-
     # top100_warhead_scaffold_count, for a bifunctional dataset only. Emitted
     # nowhere else, as with the retrotac_* keys: off a bifunctional dataset
     # there is nothing to decompose, and a key reporting null for every
@@ -1105,7 +1228,6 @@ def evaluate_goal_directed(
     # top100_scaffold_count stays beside it and is expected to be
     # uninformative there, which is the reason this key exists.
     if getattr(constants, "bifunctional", False):
-        from ._components import MissingInput as ComponentMissing
         from ._components import compute_top100_warhead_scaffolds
 
         try:
@@ -1115,13 +1237,13 @@ def evaluate_goal_directed(
             metrics.update(warhead_scaffolds)
             if warhead_scaffolds["top100_warhead_scaffold_count"] is None:
                 unavailable["top100_warhead_scaffold_count"] = (
-                    "PROTAC-Splitter decomposed none of the "
-                    f"{min(len(scored), 100)} highest-scoring molecules, so "
-                    "there "
-                    "are no target-binding components to count scaffolds over"
+                    "insufficient_sample: PROTAC-Splitter decomposed none of "
+                    f"the {min(len(scored), 100)} highest-scoring molecules, "
+                    "so there are no target-binding components to count "
+                    "scaffolds over"
                 )
-        except ComponentMissing as error:
-            split_reason = " ".join(str(error).split())
+        except MissingInput as error:
+            split_reason = _forwarded(error, "optional_tool_missing")
             for key in (
                 "top100_warhead_scaffold_count",
                 "top100_split_success_rate",
@@ -1131,9 +1253,11 @@ def evaluate_goal_directed(
 
     try:
         metrics.update(_budget.compute_at_budget_metrics(optimization_log))
-        metrics["auc_top10"] = _budget.compute_auc_top10(optimization_log)
-    except _budget.MissingInput as error:
-        reason = " ".join(str(error).split())
+        metrics["auc_top10"] = _budget.compute_auc_top10(
+            optimization_log, finish=not stalled_under_budget
+        )
+    except MissingInput as error:
+        reason = _forwarded(error, "not_configured")
         for label in _budget.BUDGETS:
             for key in (
                 f"best_at_{label}",
@@ -1150,7 +1274,12 @@ def evaluate_goal_directed(
     # The surrogate pair and the applicability-domain check.
     _surrogate_pair_metrics(constants, scored, metrics, unavailable)
 
-    _blocked(metrics, unavailable, goal_directed=True)
+    _blocked(
+        metrics,
+        unavailable,
+        goal_directed=True,
+        bifunctional=bool(getattr(constants, "bifunctional", False)),
+    )
 
     _efficiency_metrics(
         metrics, unavailable, model=model, train_wall_clock_s=train_wall_clock_s
@@ -1191,8 +1320,8 @@ def evaluate_training(
     tables belong to the `generate` job that follows it. What belongs here is
     the model: its size, what it cost, and the likelihood numbers.
 
-    `nll_train`, `nll_validation` and `nll_test` are **per molecule, summed
-    over construction actions** -- the molecule's negative log-likelihood under
+    `nll_train`, `nll_validation` and `nll_test` are per molecule, summed
+    over construction actions -- the molecule's negative log-likelihood under
     the model, not a per-action or per-token average. They are comparable
     across the three splits of one dataset, which is what the three keys are
     for, and not across datasets whose molecules differ in size.
@@ -1209,13 +1338,14 @@ def evaluate_training(
         metrics[key] = value
         if value is None:
             unavailable[key] = (
-                "per-split NLL is computed by a generate job with "
-                "sample_mode: evaluate, not during training"
+                "not_applicable_to_job_type: per-split NLL is computed by a "
+                "generate job with sample_mode: evaluate, not during training"
             )
     metrics["uc_jsd"] = uc_jsd
     if uc_jsd is None:
         unavailable["uc_jsd"] = (
-            "uc_jsd is computed by a generate job with sample_mode: evaluate"
+            "not_applicable_to_job_type: uc_jsd is computed by a generate job "
+            "with sample_mode: evaluate"
         )
 
     # The fraction of training examples trained with the condition dropped.
@@ -1376,7 +1506,9 @@ def _efficiency_metrics(
     """
     metrics["n_parameters"] = None if model is None else _efficiency.n_parameters(model)
     if model is None:
-        unavailable["n_parameters"] = "no model in scope for this job"
+        unavailable["n_parameters"] = (
+            "not_applicable_to_job_type: no model in scope for this job"
+        )
 
     metrics["peak_memory_mb"] = _efficiency.peak_memory_mb()
 
@@ -1415,6 +1547,70 @@ COMPONENT_KEYS = (
     "warhead_sa_score_median",
 )
 
+# The core table's keys, for the `_filtered` twin of each. CLAUDE.md requires
+# every sample metric to be reported twice, before and after triage, and every
+# null to carry a reason -- so when triage cannot run, these have to be
+# categorized nulls. They used to be simply ABSENT: each of `_filtered_metrics`'
+# early returns wrote at most two keys and returned, so a battery job, where
+# the stack always raises `MissingStage`, emitted `triage_pass_rate` and
+# `triage_stages` and nothing else. A reader cannot tell an absent key from one
+# nobody implemented, which is the whole point of the envelope.
+CORE_FILTERED_KEYS = (
+    "validity",
+    "uniqueness",
+    "novelty",
+    "vun",
+    "near_duplicate_rate",
+    "internal_diversity",
+    "scaffold_diversity",
+    "sa_score_mean",
+    "sa_score_median",
+    "filter_pass_rate",
+    "Ro5_pass_rate",
+    "property_window_rate",
+)
+
+
+def _forwarded(error: Exception, category: str) -> str:
+    """
+    A `MissingInput` message turned into an `unavailable` reason, with its
+    category.
+
+    Every `unavailable` reason must start with `"<category>: "`, because
+    `_json._categorize` raises on one that does not -- deliberately, since a
+    missing prefix is this repository's bug rather than a condition of the data.
+    No `raise MissingInput(...)` in `src/metrics/` or `src/oracles/` carries a
+    prefix, though, so every site that forwarded one produced exactly the
+    reason that raises. And `_json.collect` runs after the whole sample has been
+    generated and scored, so the job wrote no metrics.json, no figures and no
+    report at all. Confirmed on the nine committed
+    `battery_conditional/jobs/generate_*` configs, none of which declares
+    `baseline_results_dir`, and reachable on every absent-PROTAC-Splitter and
+    absent-RetroTAC path -- the one CLAUDE.md's arrival checklist promises will
+    "record an explicit null with the reason and the job still completes".
+
+    The category is passed in because `MissingInput` covers both an absent
+    optional tool and an undeclared input, and only the call site knows which.
+    """
+    if category not in _json.CATEGORIES:
+        raise ValueError(
+            f"{category!r} is not an unavailable category. "
+            f"Use one of: {', '.join(_json.CATEGORIES)}."
+        )
+    return f"{category}: " + " ".join(str(error).split())
+
+
+def _null_group(metrics: dict, unavailable: dict, keys, reason: str) -> None:
+    """
+    Record every key in `keys` as a null carrying one reason.
+
+    `reason` must already carry its `"<category>: "` prefix; `_json._categorize`
+    raises on one that does not.
+    """
+    for key in keys:
+        metrics[key] = None
+        unavailable[key] = reason
+
 
 def _filtered_metrics(
     constants,
@@ -1445,7 +1641,7 @@ def _filtered_metrics(
     stack = getattr(constants, "triage_stack")
     bifunctional = stack == "bifunctional"
 
-    # THE SET THAT ENTERS TRIAGE. For a bifunctional dataset the warhead SA
+    # The set that enters triage. For a bifunctional dataset the warhead SA
     # gate needs a decomposition, decomposition costs seconds per molecule, and
     # the warheads are therefore served from the seeded component subsample.
     # Triage used to run over the full unique-valid list anyway, so on a
@@ -1466,17 +1662,20 @@ def _filtered_metrics(
     # the splitter cache, which the component metrics have already filled.
     warhead_by_smiles: dict = {}
     if bifunctional and triage_input:
-        from ._components import MissingInput as ComponentMissing
         from ._components import warhead_records
 
         try:
             for record in warhead_records(triage_input):
                 if record["status"] == "ok":
                     warhead_by_smiles[record["molecule"]] = record["warhead"]
-        except ComponentMissing as error:
+        except MissingInput as error:
             reason = " ".join(str(error).split())
-            metrics["triage_pass_rate"] = None
-            unavailable["triage_pass_rate"] = reason
+            _null_group(
+                metrics,
+                unavailable,
+                ("triage_pass_rate", *(f"{k}_filtered" for k in CORE_FILTERED_KEYS)),
+                reason,
+            )
             return
 
     try:
@@ -1490,20 +1689,33 @@ def _filtered_metrics(
         # A declared stage this code cannot compute. Every filtered key is a
         # categorized null naming what is missing; none of them is a number
         # from a stack this dataset did not declare.
-        metrics["triage_pass_rate"] = None
-        unavailable["triage_pass_rate"] = "not_implemented: " + " ".join(
-            str(error).split()
+        _null_group(
+            metrics,
+            unavailable,
+            ("triage_pass_rate", *(f"{k}_filtered" for k in CORE_FILTERED_KEYS)),
+            "not_implemented: " + " ".join(str(error).split()),
         )
+        # The stages that DID run keep their pass rates. They are real
+        # measurements over the whole sample, and discarding them meant the
+        # battery stack paid for a fluorine scan of up to 60,000 molecules and
+        # reported nothing from it.
+        metrics.update(error.rates)
         metrics["triage_stages"] = list(TRIAGE_STAGES[stack])
         return
     metrics.update(rates)
 
     if not kept:
-        metrics["validity_filtered"] = 0.0
-        unavailable["validity_filtered"] = (
+        # Null, not 0.0. A non-null value carrying an `insufficient_sample`
+        # reason left a reader unable to tell whether the 0.0 was a
+        # measurement, and the envelope's contract is that a null and a reason
+        # go together.
+        _null_group(
+            metrics,
+            unavailable,
+            (f"{k}_filtered" for k in CORE_FILTERED_KEYS),
             "insufficient_sample: no unique valid molecule survived triage "
             f"({' then '.join(rates['triage_stages'])}), which on a weak model "
-            "is a real outcome rather than a bug"
+            "is a real outcome rather than a bug",
         )
         return
 
@@ -1518,6 +1730,7 @@ def _filtered_metrics(
         training_smiles=training_smiles,
         isomeric=_isomeric(constants),
         property_window=getattr(constants, "property_window", None),
+        seed=int(getattr(constants, "seed", 0) or 0),
     )
     for key, reason in core.pop("_filter_unavailable", {}).items():
         unavailable[f"{key}_filtered"] = reason
@@ -1525,22 +1738,26 @@ def _filtered_metrics(
         metrics[f"{key}_filtered"] = value
 
     if bifunctional:
-        from ._components import MissingInput as ComponentMissing
         from ._components import compute_component_metrics
 
         try:
+            kept_sample = _subsample(kept, constants)
             component, _ = compute_component_metrics(
-                _subsample(kept, constants),
-                n_sampled=len(_subsample(kept, constants)),
+                kept_sample,
+                n_sampled=len(kept_sample),
                 training_warheads=_training_warheads(constants),
                 isomeric=_isomeric(constants),
             )
-        except ComponentMissing as error:
-            reason = " ".join(str(error).split())
-            for key in COMPONENT_KEYS:
-                metrics[f"{key}_filtered"] = None
-                unavailable[f"{key}_filtered"] = reason
+        except MissingInput as error:
+            _null_group(
+                metrics,
+                unavailable,
+                (f"{key}_filtered" for key in COMPONENT_KEYS),
+                " ".join(str(error).split()),
+            )
             return
+        for key, reason in component.pop("_warhead_unavailable", {}).items():
+            unavailable[f"{key}_filtered"] = reason
         for key, value in component.items():
             metrics[f"{key}_filtered"] = value
 
@@ -1549,18 +1766,26 @@ def _training_warheads(constants) -> list:
     """
     The reference warheads `warhead_novelty` is measured against.
 
-    Derived by decomposing a seeded subsample of the training split rather than
-    read from a file, so there is nothing to keep in sync and no way for the
-    reference set to be the one a previous dataset version produced. On a
-    bifunctional dataset the `warhead_scaffold` split has already decomposed
-    every training molecule, so the splitter cache serves this and it costs
-    nothing.
+    Derived by decomposing the training split rather than read from a file, so
+    there is nothing to keep in sync and no way for the reference set to be the
+    one a previous dataset version produced. On a bifunctional dataset the
+    `warhead_scaffold` split has already decomposed every training molecule, so
+    the splitter cache serves this and it costs nothing.
+
+    The WHOLE training split, not a subsample of it. `CLAUDE.md` subsamples the
+    generated sample, because decomposition costs seconds per molecule; it does
+    not subsample a novelty reference, and novelty is defined against the
+    training split itself. Capping this at `COMPONENT_SAMPLE_SIZE` left about
+    12% of the training warheads on a 17,000-molecule split, and since 51.5% of
+    warheads are shared across molecules, a generated warhead that does exist in
+    training was often absent from the reference and counted as novel. That
+    biased `warhead_novelty` and `warhead_near_duplicate_rate` upward -- toward
+    the conclusion the experiment is testing for -- and nothing in
+    `metrics.json` recorded the reference size, so it was not visible either.
     """
     from ._components import warhead_records
 
-    records = warhead_records(
-        _subsample(read_smiles(constants.training_set), constants)
-    )
+    records = warhead_records(read_smiles(constants.training_set))
     return [r["warhead"] for r in records if r["status"] == "ok"]
 
 
@@ -1583,7 +1808,6 @@ def _component_metrics(constants, generated_smiles, metrics, unavailable) -> Non
         return
 
     from ._components import COMPONENT_SAMPLE_SIZE, compute_component_metrics
-    from ._components import MissingInput as ComponentMissing
 
     sample = _subsample(
         _core.canonical_smiles(generated_smiles, isomeric=_isomeric(constants)),
@@ -1597,24 +1821,36 @@ def _component_metrics(constants, generated_smiles, metrics, unavailable) -> Non
             )
         return
 
-    training_warheads = _training_warheads(constants)
     try:
+        # Inside the try, not above it. `_training_warheads` decomposes the
+        # training set, so it raises `MissingInput` exactly as
+        # `compute_component_metrics` does. With the call one line higher, a
+        # bifunctional job on a machine where `tools/install.sh` has not run
+        # crashed here instead of recording the `optional_tool_missing` nulls
+        # this block exists to write, and lost the whole job's metrics rather
+        # than the component block. `_filtered_metrics` always had it inside.
+        training_warheads = _training_warheads(constants)
         component, records = compute_component_metrics(
             sample,
             n_sampled=len(sample),
             training_warheads=training_warheads,
             isomeric=_isomeric(constants),
         )
-    except ComponentMissing as error:
-        reason = " ".join(str(error).split())
+    except MissingInput as error:
+        reason = _forwarded(error, "optional_tool_missing")
         for key in COMPONENT_KEYS:
             metrics[key] = None
             unavailable[key] = reason
         return
 
+    unavailable.update(component.pop("_warhead_unavailable", {}))
     metrics.update(component)
     metrics["component_sample_size"] = min(COMPONENT_SAMPLE_SIZE, len(sample))
     metrics["component_sample_seed"] = int(getattr(constants, "seed", 0) or 0)
+    # Supporting field for `warhead_novelty`, the same way
+    # `novelty_n_reference_molecules` supports `novelty`: a novelty rate is not
+    # interpretable without the size of the set it was measured against.
+    metrics["warhead_novelty_n_reference_warheads"] = len(training_warheads)
     if not training_warheads:
         for key in ("warhead_novelty", "warhead_near_duplicate_rate"):
             metrics[key] = None
@@ -1660,16 +1896,15 @@ def _retrotac_metrics(constants, generated_smiles, metrics, unavailable) -> dict
     if not unique_valid:
         for key in ("retrotac_mean", "retrotac_median"):
             metrics[key] = None
-            unavailable[key] = "no unique valid molecule to score"
+            unavailable[key] = "insufficient_sample: no unique valid molecule to score"
         return {}
 
-    from ._retrotac import MissingInput as RetroTACMissing
     from ._retrotac import compute_retrotac_metrics
 
     try:
         aggregate, per_molecule = compute_retrotac_metrics(unique_valid)
-    except RetroTACMissing as error:
-        reason = " ".join(str(error).split())
+    except MissingInput as error:
+        reason = _forwarded(error, "optional_tool_missing")
         for key in ("retrotac_mean", "retrotac_median"):
             metrics[key] = None
             unavailable[key] = reason
@@ -1678,7 +1913,10 @@ def _retrotac_metrics(constants, generated_smiles, metrics, unavailable) -> dict
     metrics.update(aggregate)
     for key, value in aggregate.items():
         if value is None:
-            unavailable[key] = "RetroTAC scored none of the unique valid molecules"
+            unavailable[key] = (
+                "insufficient_sample: RetroTAC scored none of the unique "
+                "valid molecules"
+            )
     return per_molecule
 
 
@@ -1732,7 +1970,12 @@ def _screening_baseline(constants, metrics: dict, unavailable: dict) -> None:
             "report the comparison as unavailable rather than wrong."
         ) from error
 
-    baseline = payload.get("metrics", {})
+    # CLAUDE.md: "that job's `screening_baseline_results` key points at the file
+    # and the metrics layer computes the `vs_*` keys from it". This read them
+    # out of the file instead, so the two sides of the subtraction below came
+    # from different code. Computed here now, from the scores the screen
+    # recorded, by the same function that produced `top10_mean_at_*`.
+    baseline = _budget.screening_baseline_metrics(payload.get("per_seed", {}))
     run = payload.get("run", {})
     metrics["screening_library"] = run.get("library")
     metrics["screening_library_size"] = run.get("library_size")
@@ -1775,33 +2018,58 @@ def _success_threshold(constants) -> float:
     the key read here. It used to read `score_thresholds[0]`, which is the RL
     reward-shaping threshold and a different quantity that merely happens to
     share the default value of 0.5.
+
+    It is not inherited and has no default. `CLAUDE.md` sets
+    `success_threshold` per experiment "because a number nobody chose is worse
+    than no number", and every score component is a desirability in [0, 1], so
+    the 0.0 this used to fall back to made `success_rate` exactly 1.0 for every
+    molecule -- a perfect-looking number produced by an unset key.
     """
     configured = getattr(constants, "success_threshold", None)
-    if configured is not None:
-        return float(configured)
-    return DEFAULT_SUCCESS_THRESHOLD
+    if configured is None:
+        raise MissingInput(
+            "This goal-directed job does not set `success_threshold`, so there "
+            "is no score at which a molecule counts as a success. It is set per "
+            "experiment and never inherited, alongside the `success_definition` "
+            "string that states in words what is being counted. Add both to the "
+            "experiment's experiment.yaml."
+        )
+    return float(configured)
 
 
-def _blocked(metrics: dict, unavailable: dict, *, goal_directed: bool = False) -> None:
+def _blocked(
+    metrics: dict,
+    unavailable: dict,
+    *,
+    goal_directed: bool = False,
+    bifunctional: bool = False,
+) -> None:
     """
-    The three metrics whose definitions CLAUDE.md does not pin down, plus the
-    one that depends on them.
+    The one metric that records a reason rather than a number when nothing
+    survived the quality gates.
 
-    They record null and this reason rather than a number computed from a
-    threshold nobody approved: these go in a paper, and a plausible wrong
-    number is worse than an absent one.
+    `quality_filtered_top10_mean` is computed in
+    `_budget.compute_set_level_metrics`, which returns None when nothing
+    survives the filters -- a real outcome for a reward-hacked run, so it gets
+    a reason rather than being left bare.
     """
-    # filter_pass_rate and Ro5_pass_rate are implemented; bRo5_pass_rate is
-    # not, because its definition could not be verified at the source.
-    # quality_filtered_top10_mean is computed in _budget.compute_set_level_metrics,
-    # which returns None when nothing survives the filters -- a real outcome for a
-    # reward-hacked run, so it gets a reason rather than being left bare.
     if goal_directed and metrics.get("quality_filtered_top10_mean") is None:
+        # The gate named is the gate applied. `_budget` gates a bifunctional
+        # run on RetroTAC and never touches SA score, so quoting "an SA score
+        # below 4.5" sent the reader after the wrong number -- and with
+        # `QUALITY_RETROTAC_MIN` currently uncalibrated and RetroTAC untested
+        # on aarch64, an all-None RetroTAC dict is the likeliest way a
+        # bifunctional run reaches this null.
+        gate = (
+            f"a RetroTAC score of at least {_budget.QUALITY_RETROTAC_MIN}"
+            if bifunctional
+            else f"an SA score below {_budget.QUALITY_SA_MAX}"
+        )
         metrics["quality_filtered_top10_mean"] = None
         unavailable.setdefault(
             "quality_filtered_top10_mean",
-            "no unique valid molecule passed the structural filters with an SA "
-            "score below 4.5",
+            "insufficient_sample: no unique valid molecule passed the "
+            f"structural filters with {gate}",
         )
 
 
@@ -1821,7 +2089,6 @@ def _surrogate_pair_metrics(
     the experiment has not declared one. That is not the same as a metric that
     came out empty, and the envelope keeps them apart.
     """
-    from ._baselines import MissingInput as BaselineMissing
     from ._baselines import applicability_domain_metrics, evaluation_surrogate_metrics
 
     top100 = [smi for smi, _ in _budget.top100(scored)]
@@ -1842,7 +2109,7 @@ def _surrogate_pair_metrics(
 
             oracle = OracleFactory.create("evaluation", oracle_spec)
             metrics.update(evaluation_surrogate_metrics(top10, oracle))
-        except (BaselineMissing, FileNotFoundError, ImportError) as error:
+        except (MissingInput, FileNotFoundError, ImportError) as error:
             # A genuinely absent artifact or dependency. Everything else
             # propagates: this used to catch bare Exception, so an
             # `evaluation_oracle` block with no `output:` -- which defaults to
@@ -1878,7 +2145,7 @@ def _surrogate_pair_metrics(
                 ),
             )
         )
-    except BaselineMissing as error:
+    except MissingInput as error:
         metrics["top100_outside_domain_rate"] = None
         unavailable["top100_outside_domain_rate"] = "insufficient_sample: " + " ".join(
             str(error).split()

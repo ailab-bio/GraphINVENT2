@@ -20,7 +20,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 HERE=experiments/surrogate_protac_evaluation
 python scripts/download_data.py --source tpddb
 
-for TARGET in SMARCA2 AR KRAS; do
+for TARGET in SMARCA2 AR KRAS BCL2L1 PARP1; do
   LOWER=$(echo "$TARGET" | tr '[:upper:]' '[:lower:]')
   for ENDPOINT in pdc50 dmax; do
     python scripts/tpddb-activity-labels.py \

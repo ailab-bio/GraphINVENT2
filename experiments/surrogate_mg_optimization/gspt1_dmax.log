@@ -1,0 +1,26 @@
+* Read 40 rows from data/surrogates/glue_gspt1_dmax.tsv
+  one-hot columns: ['cell_line', 'ligase']
+  feature width 2063: 2048 fingerprint (count) + 9 descriptors + 6 indicators
+* scaffold split: 32 train / 8 test
+* Held-out performance
+  RMSE    : 0.359   (mean-prediction baseline 0.298)
+  Spearman: -0.357
+  margin over baseline: -0.061 [95% bootstrap -0.111, 0.006] over 8 held-out compounds in 8 rows (clustered on compound)
+  beats the mean-prediction baseline: NO -- worse than predicting the training mean
+  R^2     : -0.455 against the mean-prediction baseline (the stated kill criterion); -0.566 against the test mean (sklearn r2_score)
+  MAE     : 0.283
+* Label noise floor: within-(compound, target) SD 0.268 against a total label SD of 0.282, over 10 (compound, target) group(s) measured more than once
+  so R^2 for this label is capped at 0.098, not 1.0; read the held-out R^2 against that ceiling
+* Wrote experiments/surrogate_mg_optimization/gspt1_dmax.pickle
+
+Use it by adding this to the 'oracles' block of a goal_directed config:
+  "gspt1_dmax": {
+      "type": "sklearn",
+      "path": "experiments/surrogate_mg_optimization/gspt1_dmax.pickle",
+      "output": "predict",
+      "transform": {"type": "clipped_linear", "low": 0.2, "high": 1.0},
+      "direction": "maximize"
+  }
+and naming it in 'score_components'. The featurization is stored in the pickle and the oracle reads it, so there is nothing to keep in sync by hand.
+
+THE TRANSFORM IS REQUIRED for a regression output and the oracle raises without one: the raw value is not a desirability, and the identity transform clamps to [0, 1] while this fit's labels span 0.16 to 1.00. Choose low and high on the label scale as a modeling decision and state them in the write-up; the bounds below are this fit's label range, not advice. Then re-derive success_threshold on the transformed [0, 1] scale, because success_rate compares the transformed composite.

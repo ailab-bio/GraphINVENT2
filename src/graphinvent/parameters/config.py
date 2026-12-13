@@ -10,6 +10,7 @@ A key left unset is inherited. ``resolve`` does the merge and all validation;
 by ``main.run``, before the modules that read it are imported.
 """
 
+import difflib
 import math
 import os
 from collections import namedtuple
@@ -17,11 +18,11 @@ from pathlib import Path
 from typing import Tuple
 
 import numpy as np
+import parameters.load as load
 import torch
 import yaml
 from rdkit.Chem import AddHs
 from rdkit.Chem.rdchem import BondType
-from rdkit.Chem.rdmolfiles import SmilesMolSupplier
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULTS_PATH = REPO_ROOT / "config" / "defaults.yaml"
@@ -50,12 +51,17 @@ CONDITION_SOURCES = ("smiles_file",)
 # This was a boolean -- `bifunctional`, with no third value -- so a battery
 # experiment, which sets bifunctional: false, silently ran the drug-like stack:
 # MCF/PAINS alerts plus sa_score < 4.5. Measured on 2,000 Batt-SLM molecules
-# that stack rejects 26.3% of the real training corpus and four of the fifteen
+# that stack rejects 26.3% of the real training corpus and seven of the fifteen
 # reference solvents (DMF, DEF, methyl and ethyl formate, and the whole acyclic
 # formal/acetal family, which is the chemistry the campaign searches for),
 # while none of the campaign's own gates ran at all. A behavior-selecting value
 # must never fall through to a default, so the stack is named.
-TRIAGE_STACKS = ("drug_like", "bifunctional", "battery_solvent")
+TRIAGE_STACKS = (
+    "drug_like",
+    "bifunctional",
+    "battery_solvent",
+    "coordination_cage",
+)
 
 # Keys that describe the model's shape. When a checkpoint is loaded they come
 # from the job that produced it; a conflicting value in the config is an error.
@@ -99,6 +105,11 @@ FEATURE_KEYS = (
     "chirality",
     "max_n_nodes",
     "use_aromatic_bonds",
+    # In SHAPE_KEYS too: it changes `n_edge_features`. Missing from this tuple
+    # until 2026-12-12, so a job on a dative dataset took the flag from its own
+    # config instead of from the dataset and silently built a model of the
+    # wrong width.
+    "use_dative_bonds",
     "use_canon",
     "use_chirality",
     "use_explicit_H",
@@ -155,6 +166,77 @@ def _merge(base: dict, override: dict) -> dict:
     return merged
 
 
+# Blocks whose sub-keys the user names rather than this file enumerating them:
+# an oracle's name, a condition class, a property column. What is inside them
+# is validated by whatever reads them -- `property_window` against its
+# nine-descriptor registry, an oracle block against `type` -- so the key check
+# stops at the block rather than pretending to know its contents.
+OPAQUE_BLOCKS = (
+    "conditioning",
+    "evaluation_oracle",
+    "oracles",
+    "property_window",
+    "qsar_models",
+    "sample_conditions",
+    "uncertainty_modulation",
+)
+
+
+def _reject_unknown_keys(override: dict, path: Path) -> None:
+    """
+    Raise on a key in *override* that ``config/defaults.yaml`` does not declare.
+
+    Omitting a key is how inheritance works, so a misspelled one is not a
+    missing value: it is a key nobody reads sitting beside the default it meant
+    to replace, and the job runs to completion on the default. Nothing else in
+    the code can catch that, because `_merge` copies every override key
+    unchecked and the resolved config records the typo as though it were a
+    setting. `results/config.resolved.yaml` then documents a run that did not
+    happen the way it says.
+
+    Measured over the 189 config files in `experiments/` as of 2026-12-08: zero
+    rejections. This check buys nothing today and costs nothing; it exists for
+    the next hand-edited `rl_<target>` config, where a silent fall-back to
+    `success_threshold: null` or the default `sigma` is a wasted allocation.
+    """
+    defaults = _read_yaml(DEFAULTS_PATH)
+    unknown: list = []
+
+    def walk(over: dict, base: dict, prefix: str) -> None:
+        for key, value in over.items():
+            key_path = f"{prefix}{key}"
+            if key not in base:
+                unknown.append((key_path, sorted(base)))
+                continue
+            if (
+                key_path not in OPAQUE_BLOCKS
+                and isinstance(value, dict)
+                and isinstance(base[key], dict)
+            ):
+                walk(value, base[key], f"{key_path}.")
+
+    walk(override, defaults, "")
+
+    if unknown:
+        lines = []
+        for key_path, siblings in unknown:
+            close = difflib.get_close_matches(
+                key_path.rsplit(".", 1)[-1], siblings, n=3
+            )
+            suggestion = f"  -- did you mean {', '.join(close)}?" if close else ""
+            lines.append(f"    {key_path}{suggestion}")
+        raise ValueError(
+            f"{path} sets {len(unknown)} key(s) that "
+            f"{DEFAULTS_PATH.name} does not declare:\n"
+            + "\n".join(lines)
+            + "\nEvery parameter has a default, so a key that is not there is "
+            "read by nothing and the job would run on the default it was "
+            "meant to replace.\n"
+            "Either fix the spelling or add the parameter to "
+            f"{DEFAULTS_PATH} with its default and a one-line comment."
+        )
+
+
 def resolve(job_dir: Path) -> dict:
     """
     Merge the three configuration layers for *job_dir* and validate the result.
@@ -192,6 +274,10 @@ def resolve(job_dir: Path) -> dict:
 
     experiment_path = job_dir.parent.parent / "experiment.yaml"
     experiment_layer = _read_yaml(experiment_path) if experiment_path.exists() else {}
+
+    # Per layer rather than on the merge, so the message names the file to edit.
+    _reject_unknown_keys(experiment_layer, experiment_path)
+    _reject_unknown_keys(job_layer, config_path)
 
     params = _merge(_merge(_read_yaml(DEFAULTS_PATH), experiment_layer), job_layer)
     params["job_dir"] = str(job_dir)
@@ -428,8 +514,25 @@ def _validate(params: dict, config_path: Path) -> None:
                 f"train_frac ({params['train_frac']}) + valid_frac "
                 f"({params['valid_frac']}) leaves nothing for the test split."
             )
-        if params["smiles_file"] and not Path(params["smiles_file"]).exists():
-            raise ValueError(f"smiles_file {params['smiles_file']} does not exist.")
+        # Both corpus sources are checked, and the contradiction between them is
+    # caught HERE rather than in `derive()`. It used to be raised after
+    # `_detect_features` had already scanned the corpus, so a contradictory
+    # config paid a full RDKit pass over up to 1.3 million molecules before
+    # being told it was contradictory; and `sdf_file` had no existence check at
+    # all, so a typo'd path surfaced as "yielded no usable structures" from
+    # inside splitting.
+    if params.get("smiles_file") and params.get("sdf_file"):
+        raise ValueError(
+            "smiles_file and sdf_file are both set:\n"
+            f"  smiles_file: {params['smiles_file']}\n"
+            f"  sdf_file:    {params['sdf_file']}\n"
+            "A corpus is read in one format. Set exactly one, or neither when "
+            "the split directory is already built."
+        )
+    if params.get("sdf_file") and not Path(params["sdf_file"]).exists():
+        raise ValueError(f"sdf_file {params['sdf_file']} does not exist.")
+    if params["smiles_file"] and not Path(params["smiles_file"]).exists():
+        raise ValueError(f"smiles_file {params['smiles_file']} does not exist.")
 
     if job_type in ("unconditional", "conditional"):
         if params["resume_from"] and not Path(params["resume_from"]).exists():
@@ -518,7 +621,7 @@ def novelty_reference_sets(params: dict) -> list:
     def add(split_dir) -> None:
         if not split_dir:
             return
-        train = str(Path(split_dir) / "train.smi")
+        train = split_file(split_dir, "train")
         if train not in sets:
             sets.append(train)
 
@@ -529,7 +632,7 @@ def novelty_reference_sets(params: dict) -> list:
         try:
             produced_by = _read_yaml(checkpoint_config_path(checkpoint))
         except Exception as error:
-            # CLAUDE.md defines novelty as absent from EVERY training split in
+            # CLAUDE.md defines novelty as absent from every training split in
             # the checkpoint's lineage. Breaking here measured it against a
             # shorter lineage than the model actually saw, which can only move
             # novelty upward, and nothing recorded that it had happened.
@@ -577,7 +680,7 @@ def _apply_checkpoint_architecture(params: dict, explicit: dict) -> None:
 
     produced_by = _read_yaml(source)
 
-    # THE CONDITIONAL WARM START. A conditional dataset resumed from an
+    # The conditional warm start. A conditional dataset resumed from an
     # unconditional checkpoint used to raise here, which blocked all three
     # conditional experiments: every one of them resumes from its program's
     # unconditional prior, as CLAUDE.md's starting-convention table requires,
@@ -589,7 +692,7 @@ def _apply_checkpoint_architecture(params: dict, explicit: dict) -> None:
     # strict superset of the unconditional one. The virtual-edge message
     # network already exists in an unconditional checkpoint -- the message nets
     # are built as `range(n_edge_features + 1)` whether or not conditioning is
-    # on, and the extra one simply goes unused -- so the only genuinely new
+    # on, and the extra one goes unused -- so the only genuinely new
     # parameters are the condition encoder and the trailing condition columns
     # of the three readout layers the condition embedding is concatenated into.
     #
@@ -719,13 +822,56 @@ def _resolve_device(params: dict) -> None:
 # ---------------------------------------------------------------------------
 
 
-def scan_smiles_features(
-    smi_paths: list,
+# A split's molecule file is written in the format its corpus was read in, so
+# the suffix is discovered rather than assumed. SMILES first, because that is
+# what every corpus but the cages uses.
+SPLIT_SUFFIXES = (".smi", ".sdf")
+
+
+def split_file(split_dir: str, split: str) -> str:
+    """
+    The path of one split's molecule file, in whichever format it was written.
+
+    Falls back to the `.smi` name when neither exists, because these paths are
+    computed before a `preprocess` job has written anything and a SMILES corpus
+    is the common case; a `preprocess` job on an SDF corpus writes the `.sdf`
+    name itself and every later job then finds it here.
+    """
+    base = Path(split_dir) / split
+    present = [
+        base.with_suffix(suffix)
+        for suffix in SPLIT_SUFFIXES
+        if base.with_suffix(suffix).exists()
+    ]
+    if len(present) > 1:
+        # Preferring one silently is the dangerous branch: the two files are
+        # different corpora, `_guard_existing_split` compares only the split
+        # seed and fractions and so admits re-preprocessing the same directory
+        # from the other format, and every later job would then read a corpus
+        # nobody chose. Which one is stale is not knowable here.
+        raise ValueError(
+            f"{split_dir} holds the '{split}' split in more than one format: "
+            + ", ".join(path.name for path in present)
+            + ".\nThese are different corpora and nothing here can tell which "
+            "is current. Delete the stale one, or preprocess into a new "
+            "dataset_dir."
+        )
+    if present:
+        return str(present[0])
+    return str(base.with_suffix(".smi"))
+
+
+def scan_corpus_features(
+    corpus_paths: list,
     use_explicit_H: bool,
     ignore_H: bool,
 ) -> tuple:
     """
-    Scan SMILES files for the feature vocabulary preprocessing needs.
+    Scan corpus files for the feature vocabulary preprocessing needs.
+
+    Reads SMILES and SDF corpora alike, through `parameters.load.molecules`;
+    for a cage corpus this is where `Fe` enters `atom_types` and where
+    `max_n_nodes` is measured over structures that never became SMILES.
 
     Returns the sorted element symbols, formal charges and implicit hydrogen
     counts present, and the 99th-percentile heavy-atom count. ``imp_H`` is
@@ -742,23 +888,10 @@ def scan_smiles_features(
     imp_H_set = set()
     n_nodes: list = []
 
-    for path in smi_paths:
+    for path in corpus_paths:
         if not os.path.exists(path):
             continue
-        with open(path) as f:
-            first_line = f.readline()
-        has_header = "SMILES" in first_line
-        # Property columns are tab-separated, so RDKit must be told the
-        # delimiter; with the default it hands the whole "SMILES\tvalue"
-        # line to the parser and every molecule comes back None.
-        supplier = SmilesMolSupplier(
-            path,
-            sanitize=True,
-            nameColumn=-1,
-            titleLine=has_header,
-            delimiter="\t" if "\t" in first_line else " \t",
-        )
-        for mol in supplier:
+        for mol in load.molecules(path):
             if mol is None:
                 continue
             if use_explicit_H and not ignore_H:
@@ -789,6 +922,104 @@ def get_feature_dimensions(parameters: dict) -> Tuple[int, int, int, int]:
     )
     n_chirality = int(parameters["use_chirality"]) * len(parameters["chirality"])
     return n_atom_types, n_formal_charge, n_numh, n_chirality
+
+
+# Target size of one loader block in host RAM, and the largest row count worth
+# reading at once. `block_size` is derived from the first and capped by the
+# second whenever the config leaves it at 0.
+#
+# A block is read into host RAM by `BlockDataLoader.__iter__`; only the
+# mini-batch is cast to float32 and moved to the device, so this budget is RAM
+# and not VRAM. 1 GiB runs on a laptop beside the model, and 100,000 rows
+# already amortizes the HDF5 read overhead many times over -- a larger block
+# only delays the first batch.
+BLOCK_BYTE_BUDGET = 1 << 30
+BLOCK_MAX_ROWS = 100_000
+
+# `GraphGenerator` and `GraphGeneratorRL` count nodes in int16 buffers, which
+# they increment one atom at a time.
+MAX_N_NODES_LIMIT = 32_767
+
+
+def _sparse_row_bytes(params: dict, n_node_features: int) -> int:
+    """
+    Approximate host-RAM cost of one row of a preprocessed split.
+
+    `nodes` is stored dense and so costs `max_n_nodes x n_node_features` bytes
+    whatever the molecule; `edges` and the action probabilities are stored
+    sparsely, so their cost follows the real bond count. Three bonds per atom is
+    a generous allowance for a molecular graph -- the measured mean over the
+    corpora in this project is nearer 1.1 -- and the action-probability vector
+    is one-hot before deduplication, so a handful of entries covers it.
+    """
+    max_nodes = params["max_n_nodes"]
+    nodes = max_nodes * n_node_features  # int8, dense
+    edges = max_nodes * 3 * 6  # (i, j, bond_type) as three int16
+    action_probs = 8 * 6  # int32 index + int16 count per entry
+    offsets = 2 * 8  # one int64 offset per row, per ragged dataset
+    # Dense float32 and per subgraph, so a wide condition dominates the row: an
+    # ESM-2 embedding at 1,280 is 5 KB against the 4.5 KB of a 300-node `nodes`
+    # row. Omitting it under-budgeted every conditional dataset's block.
+    condition = params.get("condition_dim", 0) * 4
+    return max(1, nodes + edges + action_probs + offsets + condition)
+
+
+def _resolve_block_size(params: dict, n_node_features: int) -> None:
+    """
+    Derive `block_size` from the row size when the config leaves it at 0.
+
+    A flat row count is either wasteful or fatal depending on `max_n_nodes`,
+    because a row's cost grows with the declared maximum rather than with the
+    molecule. The default was 100,000 rows, which is a 14 GB block at the 108
+    nodes this project's largest program uses and would have been 60 GB at the
+    400 the coordination cage program declares -- an OOM kill partway through an
+    allocation, which produces nothing. Deriving it means the same job directory
+    runs at either size.
+
+    An explicit value is honored, because a machine with more RAM than this
+    budget assumes is a legitimate reason to raise it. The implied size is
+    printed either way, so the choice is in the job log rather than inferred
+    from a crash.
+    """
+    row_bytes = _sparse_row_bytes(params, n_node_features)
+
+    if params["block_size"] == 0:
+        derived = BLOCK_BYTE_BUDGET // row_bytes
+        params["block_size"] = max(params["batch_size"], min(derived, BLOCK_MAX_ROWS))
+
+    if params["block_size"] < params["batch_size"]:
+        raise ValueError(
+            f"block_size: {params['block_size']} is below batch_size: "
+            f"{params['batch_size']}. A block is sliced into mini-batches, so it "
+            "cannot be smaller than one.\n"
+            "Set block_size: 0 to derive it from the row size."
+        )
+
+    implied = params["block_size"] * row_bytes
+    print(
+        f"* block_size {params['block_size']} rows "
+        f"(~{implied / (1 << 30):.2f} GiB per block in host RAM, "
+        f"at ~{row_bytes} B per row for max_n_nodes {params['max_n_nodes']}).",
+        flush=True,
+    )
+
+
+# Elements a DATIVE bond points AT.
+#
+# The stored edge tensor is symmetric, so a dative bond's DIRECTION is not in
+# the graph, and `graph_to_mol` has to restore it. It does so by pointing the
+# bond at the metal, which in the coordination chemistry this supports is always
+# the acceptor: a ligand donor atom gives a lone pair to a metal center. When a
+# dative bond joins two atoms that are both or neither in this set the direction
+# genuinely is not recoverable, and reconstruction raises rather than guessing.
+#
+# The same ten elements as `CAGE_METALS` in `scripts/cage-create-dataset.py`,
+# which is where dative bonds are inferred from 3D coordinates in the first
+# place. The two lists have to agree: a metal the builder bonds and this set
+# omits produces a corpus that cannot be reconstructed.
+DATIVE_ACCEPTORS = frozenset(
+    {"Fe", "Co", "Ni", "Zn", "Cu", "Mn", "Ru", "Pd", "Pt", "Ga"}
+)
 
 
 def get_tensor_dimensions(
@@ -844,15 +1075,22 @@ def _load_dataset_features(params: dict) -> None:
 
 
 def _detect_features(params: dict) -> None:
-    """Scan the SMILES a preprocessing job is about to decompose."""
+    """
+    Scan the corpus a preprocessing job is about to decompose.
+
+    Either format; `sdf_file` is checked alongside `smiles_file` because a
+    corpus read only as a connection table would otherwise be scanned as though
+    it were not there, and every vocabulary came back empty -- no atom types, no
+    formal charges -- which preprocessing then fails on far from the cause.
+    """
     split_dir = Path(params["split_dir"])
-    smiles_file = params["smiles_file"]
+    source = params["smiles_file"] or params["sdf_file"]
 
     # In the splitting case the split files do not exist yet.
-    if smiles_file and Path(smiles_file).exists():
-        smi_paths = [str(smiles_file)]
+    if source and Path(source).exists():
+        smi_paths = [str(source)]
     else:
-        smi_paths = [str(split_dir / n) for n in ("train.smi", "valid.smi", "test.smi")]
+        smi_paths = [split_file(split_dir, name) for name in ("train", "valid", "test")]
 
     # Scanning a second dataset as well gives a transfer-learning pair one
     # shared vocabulary, so the checkpoint fits both.
@@ -863,9 +1101,11 @@ def _detect_features(params: dict) -> None:
             smi_paths.append(str(extra_path))
         elif extra_path.is_dir():
             smi_paths += [
-                str(extra_path / n)
-                for n in ("train.smi", "valid.smi", "test.smi")
-                if (extra_path / n).exists()
+                path
+                for path in (
+                    split_file(extra_path, name) for name in ("train", "valid", "test")
+                )
+                if os.path.exists(path)
             ]
         else:
             raise ValueError(f"extra_dataset {extra} does not exist.")
@@ -873,7 +1113,7 @@ def _detect_features(params: dict) -> None:
     detected = dict(
         zip(
             ("atom_types", "formal_charge", "imp_H", "max_n_nodes"),
-            scan_smiles_features(
+            scan_corpus_features(
                 smi_paths, params["use_explicit_H"], params["ignore_H"]
             ),
         )
@@ -914,6 +1154,7 @@ SHAPE_KEYS = (
     "chirality",
     "use_chirality",
     "use_aromatic_bonds",
+    "use_dative_bonds",
     "use_explicit_H",
     "ignore_H",
     "max_n_nodes",
@@ -985,9 +1226,9 @@ def _check_dataset_mapping_matches_checkpoint(params: dict) -> None:
     """
     The dataset's class-to-index mapping must be the checkpoint's.
 
-    `conditioning.properties` IS the mapping: the condition vector is built
+    `conditioning.properties` is the mapping: the condition vector is built
     positionally from those columns at preprocessing time and each slot is
-    labelled from the same list at generation time. A permuted list therefore
+    labeled from the same list at generation time. A permuted list therefore
     conditions on one class, reports it as another, and writes a byte-identical
     HDF5 -- there is no shape, no count and no checksum that differs.
 
@@ -1127,6 +1368,10 @@ def derive(params: dict) -> namedtuple:
     bondtype_to_int = {BondType.SINGLE: 0, BondType.DOUBLE: 1, BondType.TRIPLE: 2}
     if params["use_aromatic_bonds"]:
         bondtype_to_int[BondType.AROMATIC] = 3
+    if params["use_dative_bonds"]:
+        # Indexed by position so this stays stable whether or not aromatic bonds
+        # are on: DATIVE is 4 with them and 3 without.
+        bondtype_to_int[BondType.DATIVE] = len(bondtype_to_int)
     n_edge_features = len(bondtype_to_int)
 
     n_atom_types, n_formal_charge, n_imp_H, n_chirality = get_feature_dimensions(params)
@@ -1141,6 +1386,30 @@ def derive(params: dict) -> namedtuple:
         params,
     )
 
+    if params["use_dative_bonds"] and not params["use_aromatic_bonds"]:
+        raise ValueError(
+            "use_dative_bonds is true and use_aromatic_bonds is false.\n"
+            "Preprocessing kekulizes every molecule when aromatic bonds are "
+            "off, and kekulizing a metal complex fails on the aromatic rings "
+            "bound to its metals -- the ring is aromatic and the metal is not "
+            "part of it, so the failure is not chemically meaningful but it is "
+            "fatal. Set use_aromatic_bonds: true for a corpus with dative "
+            "bonds."
+        )
+
+    if params["max_n_nodes"] > MAX_N_NODES_LIMIT:
+        raise ValueError(
+            f"max_n_nodes: {params['max_n_nodes']} exceeds the "
+            f"{MAX_N_NODES_LIMIT} that the generators' int16 node-count buffers "
+            "can hold.\n"
+            "`GraphGenerator.apply_actions` increments that counter one atom at "
+            "a time; past the limit it wraps negative and every later add "
+            "action is discarded as invalid, with no error. Widen the dtype in "
+            "`allocate_graph_tensors` and `initialize_graph_batch` first."
+        )
+
+    _resolve_block_size(params, n_node_features)
+
     if params["condition_embedding_dim"] == 0:
         params["condition_embedding_dim"] = params["hidden_node_features"]
 
@@ -1149,6 +1418,7 @@ def derive(params: dict) -> namedtuple:
         "big_negative": -1e6,
         "big_positive": 1e6,
         "bondtype_to_int": bondtype_to_int,
+        "dative_acceptors": DATIVE_ACCEPTORS,
         "int_to_bondtype": {v: k for k, v in bondtype_to_int.items()},
         "n_edge_features": n_edge_features,
         "n_atom_types": n_atom_types,
@@ -1170,11 +1440,11 @@ def derive(params: dict) -> namedtuple:
         "checkpoints_dir": str(job_dir / "checkpoints") + "/",
         "logs_dir": str(job_dir / "logs") + "/",
         "tensorboard_dir": str(job_dir / "logs" / "tensorboard") + "/",
-        "training_set": str(Path(params["split_dir"]) / "train.smi"),
+        "training_set": split_file(params["split_dir"], "train"),
         # Every corpus the model has seen, for novelty and near_duplicate_rate.
         "novelty_reference_sets": novelty_reference_sets(params),
-        "validation_set": str(Path(params["split_dir"]) / "valid.smi"),
-        "test_set": str(Path(params["split_dir"]) / "test.smi"),
+        "validation_set": split_file(params["split_dir"], "valid"),
+        "test_set": split_file(params["split_dir"], "test"),
     }
     derived.update(params)
     derived["job_dir"] = str(job_dir) + "/"

@@ -39,6 +39,16 @@ appears once as a grade and once as a number, so the bin edges cannot be
 derived empirically from this release. They are therefore left as an ordering
 and the intended consumer is an interval-censored fit (`survival:aft`), which
 needs the order and not the edges.
+
+`--endpoint selectivity` builds a different kind of label from a different
+table, and the two must not be confused. pDC50 and Dmax are MEASUREMENTS read
+off the activity table. Selectivity is an ANNOTATION read off the main table's
+`Target Symbol` column: the label is 1 when the only protein a molecule is
+annotated against is the requested one, and 0 when it is annotated against
+some other neo-substrate. Nobody measured that. It is what the database says
+was looked at, which is why the output carries `source` and why the fit that
+consumes it has to be grouped by publication before its number means anything.
+See `experiments/surrogate_mg_optimization/PERFORMANCE.md`.
 """
 
 from __future__ import annotations
@@ -64,7 +74,7 @@ GRADE_ORDER = ["A", "B", "C", "D"]
 DC50_TYPE = re.compile(r"^DC50(?:$|[_(\s])", re.I)
 
 # Dmax and its replicate suffixes. A glue row can carry the assay concentration
-# in the type, as `Dmax(10nM)`, and those are NOT pooled with a plain `Dmax`:
+# in the type, as `Dmax(10nM)`, and those are not pooled with a plain `Dmax`:
 # maximum degradation at 10 nM and at 20 µM are different measurements of
 # different things, and averaging them produces a label that is neither.
 DMAX_TYPE = re.compile(r"^Dmax(?:$|[_\s])", re.I)
@@ -133,6 +143,205 @@ def load_target_map(path: Path) -> dict[str, tuple[frozenset[str], str]]:
     return table
 
 
+def resolve_target(raw: str, table) -> tuple[frozenset[str], str, list[str]]:
+    """
+    One raw target string to (canonical symbols, kind, components dropped).
+
+    An exact row wins, always and first, so every string the activity tables
+    carry resolves exactly as it did before this function existed and no
+    committed table moves.
+
+    Only when there is no exact row is the string DECOMPOSED on `;` and each
+    component resolved on its own, which is the map's rule 3 applied by the
+    code instead of by hand. The main table's `Target Symbol` column holds 144
+    composite strings that appear in no activity table -- `IKZF1;IKZF3;GSPT1`,
+    `CK1a;WEE1;IKZF1;IKZF2;IKZF3;GSPT1` -- and curating each whole string would
+    mean writing the same component judgment over and over, with the chance of
+    writing it differently in two places. An unmapped COMPONENT still raises.
+
+    Components that are not resolved human proteins contribute no symbols and
+    are returned so the caller can count them. A string resolves to kind `poi`
+    when at least one component did; `excluded` when none did, which is the
+    case the caller drops.
+    """
+    if raw in table:
+        symbols, kind = table[raw]
+        return symbols, kind, []
+    symbols: set[str] = set()
+    dropped: list[str] = []
+    for part in (p.strip() for p in raw.split(";")):
+        if not part:
+            continue
+        if part not in table:
+            raise SystemExit(
+                f"The target component {part!r}, from the composite string "
+                f"{raw!r}, is not in the target map.\n"
+                "An unmapped component means the map is out of date, and "
+                "grouping on the raw string would leak the target across "
+                "folds. Add a row for it: raw <TAB> semicolon-separated "
+                "canonical symbols <TAB> kind <TAB> note. The file's header "
+                "states the curation rules."
+            )
+        part_symbols, part_kind = table[part]
+        if part_kind == "poi" and part_symbols:
+            symbols |= part_symbols
+        else:
+            dropped.append(f"{part_kind}: {part}")
+    return frozenset(symbols), ("poi" if symbols else "excluded"), dropped
+
+
+def write_selectivity_table(args, target_map, main_rows) -> int:
+    """
+    The one-versus-rest chemotype label for `--endpoint selectivity`.
+
+    This is an annotation and not a measurement. The positive class
+    is "every protein this molecule is annotated against is the requested
+    one"; the negative class is "annotated against at least one other
+    neo-substrate". A molecule annotated against the requested target and
+    something else is a negative, because the objective is degrading this
+    target rather than another, and a promiscuous degrader does not do that.
+
+    The honest caveat, which belongs next to the label rather than in a
+    report nobody opens: a sole annotation records what was tested, not what
+    is selective. A molecule screened against one protein and never
+    counter-screened is indistinguishable here from one screened against
+    twenty and active on one. So the label is a chemotype label -- does this
+    molecule look like the molecules the literature reports as degraders of
+    this target -- and the fit is reported against both a
+    publication-grouped split and a descriptors-only ablation, because those
+    are the two ways it can be right for the wrong reason.
+    """
+    from rdkit import Chem
+
+    counts = defaultdict(int)
+    excluded_kinds = defaultdict(int)
+    symbols_of: dict[str, set[str]] = defaultdict(set)
+    sources_of: dict[str, set[str]] = defaultdict(set)
+    annotations_of: dict[str, int] = defaultdict(int)
+
+    for record in main_rows:
+        smiles = (record.get("SMILES") or "").strip()
+        raw = (record.get("Target Symbol") or "").strip()
+        if not smiles:
+            counts["dropped: no SMILES"] += 1
+            continue
+        if not raw or raw == ".":
+            counts["dropped: no recorded target"] += 1
+            continue
+        mol = Chem.MolFromSmiles(smiles)
+        if mol is None:
+            counts["dropped: unparseable SMILES"] += 1
+            continue
+        symbols, kind, dropped = resolve_target(raw, target_map)
+        for label in dropped:
+            excluded_kinds[label] += 1
+        if kind != "poi":
+            excluded_kinds[f"{kind}: {raw}"] += 1
+            counts["dropped: no resolved human protein"] += 1
+            continue
+        # Annotations are unioned per CANONICAL molecule. The same compound
+        # appears in the main table once per publication that reported it, and
+        # a compound reported against GSPT1 in one paper and against IKZF1 in
+        # another is a promiscuous degrader -- a negative -- however the rows
+        # are spread. Labeling per row would put it in both classes at once.
+        canonical = Chem.MolToSmiles(mol)
+        symbols_of[canonical] |= set(symbols)
+        annotations_of[canonical] += 1
+        source = (record.get("Source") or "").strip()
+        if source:
+            sources_of[canonical].add(source)
+
+    known = {
+        s for symbols, kind in target_map.values() if kind == "poi" for s in symbols
+    }
+    wanted = next((s for s in known if s.lower() == args.target.lower()), None)
+    if wanted is None:
+        raise SystemExit(
+            f"{args.target!r} is not a canonical symbol in {args.target_map}. "
+            "Selection resolves through the map, so the target must be a "
+            "canonical gene symbol rather than a raw TPDdb string. The "
+            f"symbols that exist are: {', '.join(sorted(known))}."
+        )
+
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with args.output.open("w") as handle:
+        handle.write("smiles\tselective\tpoi\tn_annotations\tsource\n")
+        for canonical in sorted(symbols_of):
+            symbols = symbols_of[canonical]
+            selective = 1 if symbols == {wanted} else 0
+            counts["positives" if selective else "negatives"] += 1
+            if wanted in symbols and len(symbols) > 1:
+                counts[f"  negatives that DO degrade {wanted}, non-selectively"] += 1
+            # One source per molecule, so a publication-grouped fold is well
+            # defined. A compound reported in several places takes the first
+            # alphabetically; the choice is arbitrary and recorded, and it
+            # only affects which of its own publications it is held out with.
+            source = (
+                sorted(sources_of[canonical])[0] if sources_of[canonical] else "unknown"
+            )
+            handle.write(
+                f"{canonical}\t{selective}\t{';'.join(sorted(symbols))}\t"
+                f"{annotations_of[canonical]}\t{source}\n"
+            )
+    counts["rows written"] = len(symbols_of)
+    counts["distinct sources"] = len({s for ss in sources_of.values() for s in ss})
+
+    print(
+        f"* {wanted} one-versus-rest chemotype label, from `Target Symbol`", flush=True
+    )
+    for key in (
+        "dropped: no SMILES",
+        "dropped: no recorded target",
+        "dropped: unparseable SMILES",
+        "dropped: no resolved human protein",
+        "rows written",
+        "positives",
+        "negatives",
+        f"  negatives that DO degrade {wanted}, non-selectively",
+        "distinct sources",
+    ):
+        if counts[key]:
+            print(f"    {key:48} {counts[key]}", flush=True)
+    print(f"  labels -> {args.output}", flush=True)
+
+    provenance = args.output.with_name(args.output.stem + "_PROVENANCE.json")
+    provenance.write_text(
+        json.dumps(
+            {
+                "target": wanted,
+                "endpoint": "selectivity",
+                "source_table": f"{args.modality} main table, `Target Symbol` column",
+                "label": (
+                    "1 when the union of a molecule's canonical target symbols "
+                    f"is exactly {{{wanted}}}; 0 when it names any other "
+                    "protein. A molecule annotated against "
+                    f"{wanted} AND another protein is 0, because the objective "
+                    "is degrading this target RATHER THAN another."
+                ),
+                "what_this_is_not": (
+                    "a measurement. A sole annotation records what was tested, "
+                    "not what was shown to be selective: a molecule never "
+                    "counter-screened is indistinguishable here from one "
+                    "counter-screened and found clean. Read the fit's "
+                    "publication-grouped number and its descriptors-only "
+                    "ablation, not its scaffold-grouped number."
+                ),
+                "aggregation": "annotations unioned per canonical SMILES across all rows",
+                "target_map": str(args.target_map),
+                "target_map_sha256": hashlib.sha256(
+                    args.target_map.read_bytes()
+                ).hexdigest(),
+                "counts": dict(counts),
+                "targets_excluded": dict(excluded_kinds),
+            },
+            indent=2,
+        )
+        + "\n"
+    )
+    print(f"  provenance -> {provenance}", flush=True)
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -157,14 +366,18 @@ def main() -> int:
     ap.add_argument("--output", type=Path, required=True)
     ap.add_argument(
         "--endpoint",
-        choices=("pdc50", "dmax"),
+        choices=("pdc50", "dmax", "selectivity"),
         default="pdc50",
         help=(
             "pdc50 is -log10(DC50 in molar), the potency. dmax is the maximum "
             "fraction of the protein degraded, in [0, 1]. They are different "
             "questions: a degrader can be potent and only ever remove half the "
             "protein, and an optimization that reads one as the other will "
-            "chase the wrong molecule."
+            "chase the wrong molecule. selectivity is neither: it is a binary "
+            "ANNOTATION label read off the main table rather than a "
+            "measurement read off the activity table, 1 when the only protein "
+            "a molecule is annotated against is --target. See the module "
+            "docstring for why that is a weaker thing than it sounds."
         ),
     )
     ap.add_argument(
@@ -194,12 +407,26 @@ def main() -> int:
     by_id = {(r.get("TPD ID") or "").strip(): r for r in main_rows}
 
     target_map = load_target_map(args.target_map)
+
+    if args.endpoint == "selectivity":
+        # A different table, a different column and a label nobody measured,
+        # so it does not share the unit parsing, the censoring rules or the
+        # replicate aggregation below -- none of which has a meaning for an
+        # annotation. It shares the target map, which is the part that has to
+        # agree between the two.
+        if args.target.lower() == "all":
+            raise SystemExit(
+                "--endpoint selectivity needs one --target to be selective "
+                "FOR; `all` names no positive class."
+            )
+        return write_selectivity_table(args, target_map, main_rows)
+
     pooled = args.target.lower() == "all"
 
     counts = defaultdict(int)
     rows = list(act_rows)
 
-    # Resolve every row's target to a canonical symbol set BEFORE selecting a
+    # Resolve every row's target to a canonical symbol set before selecting a
     # target, so selection and grouping agree about what a target is. Filtering
     # on the raw string first and canonicalizing afterward meant `--target AR`
     # kept the rows spelled exactly `AR` and dropped `AR L702H`, `AR T878A` and
@@ -212,7 +439,7 @@ def main() -> int:
     kept_rows = []
     for r in rows:
         raw_target = (r.get("Target Symbols") or "").strip()
-        if raw_target not in target_map:
+        if raw_target not in target_map and ";" not in raw_target:
             raise SystemExit(
                 f"The target string {raw_target!r} is not in {args.target_map}.\n"
                 "An unmapped string means the map is out of date, and grouping "
@@ -221,7 +448,9 @@ def main() -> int:
                 "<TAB> kind <TAB> note. The file's header states the curation "
                 "rules."
             )
-        symbols, kind = target_map[raw_target]
+        symbols, kind, dropped_components = resolve_target(raw_target, target_map)
+        for label in dropped_components:
+            excluded_kinds[label] += 1
         if kind != "poi" or not symbols:
             # `ambiguous` could not be resolved to a protein, `non_human`
             # shares no chemistry axis with the human panel, `unspecified` is

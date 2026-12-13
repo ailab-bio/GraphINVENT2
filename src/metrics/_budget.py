@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ._core import bemis_murcko
+from ._core import MissingInput, bemis_murcko
 from ._internal_diversity import compute_internal_diversity
 
 # CLAUDE.md tabulates these three budgets for the at-budget statistics.
@@ -33,7 +33,7 @@ QUALITY_SA_MAX = 4.5
 # The same gate for bifunctional molecules, where SA score reads size as
 # difficulty and so cannot be used at the whole-PROTAC level.
 #
-# Approved 2026-10-18. Deliberately NOT the paper's 0.7: RetroTAC's
+# Approved 2026-10-18. Deliberately not the paper's 0.7: RetroTAC's
 # authors state that 0.7 is "a reporting convention, not a calibrated decision
 # boundary", and measured on 500 real TPD-DB degraders -- compounds that were
 # made and tested -- only 18.8% reach 0.7, against 41.4% that pass SA < 4.5.
@@ -48,15 +48,68 @@ QUALITY_SA_MAX = 4.5
 QUALITY_RETROTAC_MIN = 0.30
 
 
-class MissingInput(Exception):
-    """A metric's input is absent. The message says which and where from."""
-
-
 def _top_mean(scores: list, k: int) -> float | None:
     """Mean of the k highest scores, or of all of them when fewer than k exist."""
     if not scores:
         return None
     return float(np.mean(sorted(scores, reverse=True)[:k]))
+
+
+def screening_baseline_metrics(per_seed: dict) -> dict:
+    """
+    The `vs_baseline_top10_at_*` keys, from the screen's raw per-seed scores.
+
+    The two sides of `vs_delta_top10_at_*` used to be computed by separately
+    maintained code. `scripts/screen-library.py` had its own `top_mean` beside
+    `_top_mean` here, and its own aggregation that divided by `n` -- a
+    POPULATION standard deviation -- while `scripts/aggregate-seeds.py`
+    deliberately uses the sample SD and records why: pstdev understates it by
+    22% at n = 3, which makes the non-overlap rule anti-conservative. The
+    reasoning was written down in one file and contradicted in the other, and
+    CLAUDE.md's "the metrics layer computes the `vs_*` keys from it" was not
+    true of the code -- `_run` read them out of the JSON and subtracted.
+
+    So the screen now reports the scores it drew and nothing derived, and the
+    top-k mean, the budget truncation and the SD convention each have one
+    implementation, here, shared with the generative side.
+
+    `per_seed` maps a seed to `{"scores": [...], ...}`, in draw order, because
+    an at-budget statistic is over the first `budget` molecules drawn.
+    """
+    import statistics
+
+    out: dict = {}
+    seeds = sorted(per_seed)
+    for label, budget in BUDGETS.items():
+        values = []
+        for seed in seeds:
+            scores = per_seed[seed].get("scores")
+            if scores is None:
+                raise MissingInput(
+                    f"The screening baseline's seed {seed} records no `scores` "
+                    "list.\nThis file was written by a version of "
+                    "scripts/screen-library.py that pre-computed the at-budget "
+                    "statistics itself, with a population SD. Re-run the "
+                    "screen; the comparison cannot be recomputed from the "
+                    "summary it used to write."
+                )
+            within = scores[: min(budget, len(scores))]
+            value = _top_mean(within, 10)
+            if value is not None:
+                values.append(value)
+        key = f"vs_baseline_top10_at_{label}"
+        if not values:
+            out[key] = None
+            continue
+        out[key] = {
+            "mean": float(np.mean(values)),
+            # Sample SD, as `aggregate-seeds.py` uses over seeds. One
+            # convention on both sides of the comparison.
+            "std": float(statistics.stdev(values)) if len(values) > 1 else None,
+            "std_kind": "sample (statistics.stdev)",
+            "per_seed": {str(seed): v for seed, v in zip(seeds, values)},
+        }
+    return out
 
 
 def top100(scored: list) -> list:
@@ -136,12 +189,23 @@ def top10_curve(optimization_log: list, *, n_points: int = 60) -> list:
     return points
 
 
-def compute_auc_top10(optimization_log: list, *, finish: bool = True) -> float:
+def compute_auc_top10(optimization_log: list, *, finish: bool) -> float:
     """
     `auc_top10`: area under the top-10 mean against oracle calls, to 10,000.
 
     Delegates to the PMO implementation in ``oracles``; this exists so the
     metric has one call site with CLAUDE.md's name and budget on it.
+
+    `finish` says whether the run actually spent its budget. It extends the
+    curve flat to the budget and normalizes by it, which credits the last
+    top-10 mean for every call the run did not make -- right for a completed
+    run and wrong for one that stopped short. It has no default on purpose:
+    with `finish=True` baked in, a run that mode-collapsed and exited through
+    the stall guard at 2,500 of 10,000 calls had its last value extended over
+    the 7,500 it never spent and reported an `auc_top10` indistinguishable
+    from a run that held that value for the whole budget -- while the stall
+    message told the reader to treat the budget as 2,500. A caller must now
+    say which it is.
     """
     if not optimization_log:
         raise MissingInput(
@@ -166,7 +230,7 @@ def compute_set_level_metrics(
     Parameters
     ----------
     scored
-        (canonical_smiles, score) for each **unique valid** molecule. The
+        (canonical_smiles, score) for each unique valid molecule. The
         denominator of `success_rate` is this list's length, per CLAUDE.md.
     success_threshold
         A molecule succeeds at or above this score.
@@ -216,15 +280,28 @@ def compute_set_level_metrics(
     # number mean "ten compounds someone could actually order".
     from rdkit import Chem
 
-    from ._filters import passes_filters
+    from ._filters import passes_filters_smiles
     from ._properties import sa_score
 
+    # Highest-scoring first, stopping at ten. The top-10 mean of the qualified
+    # set is the mean of the ten highest-scoring qualified molecules, so
+    # filtering the whole set first and then taking its top ten did the alert
+    # matching and the SA scoring over every unique molecule of the trajectory
+    # to find ten -- tens of thousands of molecules at roughly 2.5 ms each, and
+    # 60,000 for `battery_goal_directed`. Ties have equal scores, so order
+    # among them cannot change the mean.
+    #
+    # `passes_filters_smiles` rather than `passes_filters`: the first is
+    # memoized and the second is not, and the same molecules are filtered again
+    # by the core table and the triage stack.
     qualified: list = []
-    for smi, score in scored:
+    for smi, score in sorted(scored, key=lambda pair: (-pair[1], pair[0])):
+        if len(qualified) == 10:
+            break
         mol = Chem.MolFromSmiles(smi)
         if mol is None:
             continue
-        if not passes_filters(mol):
+        if not passes_filters_smiles(smi):
             continue
         if retrotac_by_smiles is None:
             if sa_score(mol) >= QUALITY_SA_MAX:

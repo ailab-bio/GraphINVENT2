@@ -17,7 +17,6 @@ import datetime
 import json
 import math
 import os
-import pickle
 import shutil
 import time
 from collections import namedtuple
@@ -27,6 +26,7 @@ from typing import Tuple, Union
 
 import gnn.mpnn
 import numpy as np
+import parameters.config as config
 import torch
 import torch.utils.tensorboard
 import util
@@ -35,7 +35,7 @@ import yaml
 # load GraphINVENT-specific functions
 from Analyzer import Analyzer
 from BlockDatasetLoader import BlockDataLoader, HDFDataset
-from DataProcessor import DataProcessor, split_smiles_file
+from DataProcessor import DataProcessor, split_sdf_file, split_smiles_file
 from GraphGenerator import GraphGenerator
 from GraphGeneratorRL import GraphGeneratorRL
 from rdkit import Chem
@@ -78,7 +78,6 @@ class Workflow:
     """
 
     def __init__(self, constants: namedtuple) -> None:
-
         self.start_time = time.time()
         self.constants = constants
 
@@ -86,13 +85,7 @@ class Workflow:
         self.accumulation_steps = self.constants.accumulation_steps
 
         # define path variables for various datasets
-        self.test_h5_path = self.constants.test_set[:-3] + "h5"
-        self.train_h5_path = self.constants.training_set[:-3] + "h5"
-        self.valid_h5_path = self.constants.validation_set[:-3] + "h5"
-
-        self.test_smi_path = self.constants.test_set
-        self.train_smi_path = self.constants.training_set
-        self.valid_smi_path = self.constants.validation_set
+        self._resolve_split_paths()
 
         # general paramters (placeholders)
         self.optimizer = None
@@ -113,7 +106,23 @@ class Workflow:
         self.agent_model = None
         self.prior_model = None
         self.best_agent_model = None  # tracks the highest-scoring model seen during RL
+        # The campaign's spend, on the instance rather than in a loop local so
+        # that a checkpoint written from `evaluate_model` can record it and a
+        # restart can resume from it. Zero on every path that spends nothing.
+        self.oracle_calls = 0
+        self._resumed_oracle_calls = None
+        self._resumed_step = None
+        self._preserved_log: list = []
         self.best_avg_score = 0.0
+        # Set by the budget-capped loop when it stops because the agent stopped
+        # producing molecules the oracle had not seen, so the run spent less
+        # than its nominal budget.
+        self.stalled_under_budget = False
+        # Set when a stop signal ended a training loop early. Kept separate
+        # from `stalled_under_budget`, which means the agent stopped producing
+        # molecules the oracle had not seen: the two have the same consequence
+        # for the budget axis and entirely different causes.
+        self.stopped_on_signal = False
         # Every molecule the agent generated, with its score, for the
         # goal-directed metrics at the end of the run.
         self.rl_smiles: list = []
@@ -129,7 +138,7 @@ class Workflow:
         Converts test dataset to HDF file format.
         """
         print("* Preprocessing test data.", flush=True)
-        test_set_preprocesser = DataProcessor(path=self.constants.test_set)
+        test_set_preprocesser = DataProcessor(path=self.test_smi_path)
         test_set_preprocesser.preprocess()
 
         self.print_time_elapsed()
@@ -140,7 +149,7 @@ class Workflow:
         """
         print("* Preprocessing training data.", flush=True)
         train_set_preprocesser = DataProcessor(
-            path=self.constants.training_set, is_training_set=True
+            path=self.train_smi_path, is_training_set=True
         )
         train_set_preprocesser.preprocess()
 
@@ -151,7 +160,7 @@ class Workflow:
         Converts validation dataset to HDF file format.
         """
         print("* Preprocessing validation data.", flush=True)
-        valid_set_preprocesser = DataProcessor(path=self.constants.validation_set)
+        valid_set_preprocesser = DataProcessor(path=self.valid_smi_path)
         valid_set_preprocesser.preprocess()
 
         self.print_time_elapsed()
@@ -196,7 +205,9 @@ class Workflow:
         Loads the training sets properties from CSV into a dictionary. The
         training set properties are used during model evaluation.
         """
-        filename = self.constants.training_set[:-3] + "csv"
+        # Must name the same file `util.save_training_set_properties` wrote;
+        # both now derive it with `with_suffix` rather than by slicing.
+        filename = str(Path(self.constants.training_set).with_suffix(".csv"))
         self.training_set_properties = util.load_training_set_properties(
             csv_path=filename
         )
@@ -239,6 +250,13 @@ class Workflow:
                     self.agent_model.load_state_dict(_ckpt["model"])
                     _opt_state = _ckpt.get("optimizer")
                     _sched_state = _ckpt.get("scheduler")
+                    # The budget-capped loop resumes its spend from here. Both
+                    # keys are absent from a checkpoint written before
+                    # 2026-10-29, and a budget-capped restart from one of those
+                    # would silently spend a second full budget, so refuse it
+                    # rather than defaulting to zero.
+                    self._resumed_oracle_calls = _ckpt.get("oracle_calls")
+                    self._resumed_step = _ckpt.get("step")
                 else:
                     # Legacy checkpoint: plain state_dict
                     self.agent_model.load_state_dict(_ckpt)
@@ -263,8 +281,29 @@ class Workflow:
                 params=self.agent_model.parameters(), lr=self.constants.init_lr
             )
 
+            # `rl_steps` (which arrives here as `epochs`) is the TOTAL for the
+            # run, not a count of additional steps, for the same reason the
+            # supervised branch below treats `epochs` that way: the one-cycle
+            # learning-rate schedule spans the whole run and the restored
+            # scheduler state carries the original `total_steps`. Computing
+            # `start_epoch + epochs` ran `rl_steps` EXTRA steps against that
+            # schedule, so a restart at step 150 of 200 ran to 350 and
+            # `scheduler.step()` raised "Tried to step N times" part-way
+            # through. The budget-capped loop was safe only because it ignores
+            # these two values.
             start_epoch = self.restart_epoch + 1
-            end_epoch = start_epoch + self.constants.epochs
+            end_epoch = self.constants.epochs + 1
+            if self.constants.oracle_budget is None and start_epoch >= end_epoch:
+                raise ValueError(
+                    f"restart: true, and the last checkpoint is at learning "
+                    f"step {self.restart_epoch} of the configured rl_steps: "
+                    f"{self.constants.epochs}, so there is nothing left to "
+                    "run.\n`rl_steps` is the total for the run rather than a "
+                    "number of additional steps, because the learning-rate "
+                    "schedule is one cycle over the whole run. To optimize "
+                    f"longer, raise `rl_steps` above {self.restart_epoch} or "
+                    "start a new job directory."
+                )
 
             print("-- Defining scheduler.", flush=True)
             # The number of RL steps depends on which loop will run:
@@ -590,13 +629,13 @@ class Workflow:
         generation_dir = results_dir + "generation"
         if os.path.isdir(generation_dir):
             stale.append(generation_dir)
-        # For constrained_rl / goal_directed with oracle_budget: also back up oracle checkpoint files and eval CSV.
+        # For goal_directed with oracle_budget: also back up the oracle
+        # checkpoints. There is no eval CSV to back up any more; see the
+        # deletion note on constrained_rl_training_phase.
         if job_type == "goal_directed":
             stale += [
                 str(p) for p in Path(checkpoints_dir).glob("checkpoint_oracle_*.pth")
             ]
-            if os.path.exists(results_dir + "oracle_eval.csv"):
-                stale.append(results_dir + "oracle_eval.csv")
 
         if not stale:
             return
@@ -616,7 +655,7 @@ class Workflow:
             shutil.move(path, backup_dir + name)
             print(f"  Moved: {name}", flush=True)
 
-    # Changing one of these changes WHICH MOLECULES are in each split, so
+    # Changing one of these changes which molecules are in each split, so
     # rebuilding in place would leave a model already trained here evaluated
     # against a different test set. Fatal.
     #
@@ -722,6 +761,25 @@ class Workflow:
 
         return True
 
+    def _resolve_split_paths(self) -> None:
+        """
+        Point the split path attributes at the files that are actually there.
+
+        Called again after `preprocess_phase` writes the splits, because the
+        format is not known until then: `constants.training_set` is resolved
+        when the config is, which is before any split file exists, so
+        `config.split_file` could only return its `.smi` fallback. On an SDF
+        corpus that left every `os.path.exists` check below False and
+        preprocessing split the corpus and then decomposed nothing, exiting 0.
+        """
+        split_dir = self.constants.split_dir
+        self.train_smi_path = config.split_file(split_dir, "train")
+        self.valid_smi_path = config.split_file(split_dir, "valid")
+        self.test_smi_path = config.split_file(split_dir, "test")
+        self.train_h5_path = str(Path(self.train_smi_path).with_suffix(".h5"))
+        self.valid_h5_path = str(Path(self.valid_smi_path).with_suffix(".h5"))
+        self.test_h5_path = str(Path(self.test_smi_path).with_suffix(".h5"))
+
     def preprocess_phase(self) -> None:
         """
         Preprocesses all the datasets (validation, training, and testing).
@@ -737,8 +795,10 @@ class Workflow:
         # Only Mode A splits, so only Mode A can drop anything for being too
         # large; the other routes take the .smi files as given.
         self.n_oversized = 0
+        self.split_counts = None
 
         smiles_file = getattr(self.constants, "smiles_file", None)
+        sdf_file = getattr(self.constants, "sdf_file", None)
 
         # Runs unconditionally, not only under restart: a mismatch against an
         # existing split set is fatal however the job was launched, because the
@@ -763,9 +823,22 @@ class Workflow:
             # identically. Copying it into `_previous_run_<timestamp>/` first
             # doubled the dataset's size on every re-run and preserved nothing.
             #
-            # --- Mode A: split a single SMILES file ---
-            if smiles_file:
-                self.n_oversized = split_smiles_file(
+            # --- Mode A: split a single corpus file ---
+            # Two formats, one of them mandatory for metal-organic molecules;
+            # `config.resolve` has already refused a config that sets both.
+            if sdf_file:
+                self.n_oversized, self.split_counts = split_sdf_file(
+                    sdf_file=sdf_file,
+                    split_dir=split_dir,
+                    split_type=self.constants.split_type,
+                    train_frac=self.constants.train_frac,
+                    valid_frac=self.constants.valid_frac,
+                    seed=self.constants.seed,
+                    max_n_nodes=self.constants.max_n_nodes,
+                    condition_dim=self.constants.condition_dim,
+                )
+            elif smiles_file:
+                self.n_oversized, self.split_counts = split_smiles_file(
                     smiles_file=smiles_file,
                     split_dir=split_dir,
                     split_type=self.constants.split_type,
@@ -781,8 +854,8 @@ class Workflow:
                 # --- Mode B: verify all three .smi files are present ---
                 missing = [
                     name
-                    for name in ("train.smi", "valid.smi", "test.smi")
-                    if not os.path.exists(split_dir + name)
+                    for name in ("train", "valid", "test")
+                    if not os.path.exists(config.split_file(split_dir, name))
                 ]
                 if missing:
                     raise FileNotFoundError(
@@ -792,6 +865,13 @@ class Workflow:
                         + "\nSet 'smiles_file' in your params.json for "
                         "automatic splitting, or provide the missing files."
                     )
+            # The splits exist now, so their format is known. `split_file`
+            # could only return its `.smi` fallback when the config was
+            # resolved, and on an SDF corpus that left all three checks below
+            # False: preprocessing split the corpus, decomposed nothing and
+            # exited 0.
+            self._resolve_split_paths()
+
             if os.path.exists(self.valid_smi_path):
                 self.preprocess_valid_data()
             if os.path.exists(self.test_smi_path):
@@ -800,47 +880,62 @@ class Workflow:
                 self.preprocess_train_data()
 
         else:  # resume an interrupted preprocessing job with matching params
-            # Determine where to resume based on which HDF files already exist.
-            if os.path.exists(self.train_h5_path):
+            self._resolve_split_paths()
+
+            # Which split to resume from, decided by the restart index file
+            # rather than by a `.h5.chunked` intermediate. That intermediate is
+            # gone: the HDF datasets are now created compressed and resizable
+            # and written in one pass, so there is no separate in-progress file
+            # to look for, and the three branches that looked for one were dead
+            # -- every resume fell through to the "no in-progress HDF files"
+            # error.
+            #
+            # `DataProcessor` writes `index.restart` while a split is in
+            # progress and removes it when that split finishes, and the splits
+            # are always processed valid, then test, then train. So the file's
+            # presence means the last .h5 on disk is the incomplete one, and its
+            # absence means everything on disk is complete.
+            order = (
+                ("valid", self.valid_smi_path, self.valid_h5_path),
+                ("test", self.test_smi_path, self.test_h5_path),
+                ("train", self.train_smi_path, self.train_h5_path),
+            )
+            # A `<split>.h5` exists only once its write completed, because
+            # `DataProcessor.preprocess` builds it as `<split>.h5.partial` and
+            # moves it into place at the end. So the `.partial` is the
+            # in-progress marker and is a stronger one than `index.restart`:
+            # it names WHICH split was interrupted, and it cannot be left
+            # behind by a split that finished.
+            partial = [name for name, _, h5 in order if os.path.exists(h5 + ".partial")]
+            written = [name for name, _, h5 in order if os.path.exists(h5)]
+            if partial:
+                resume_from = partial[0]
+            elif len(written) == 3:
                 print(
                     "-- All three HDF files appear complete. Nothing to resume.",
                     flush=True,
                 )
-            elif os.path.exists(self.train_h5_path + ".chunked") or os.path.exists(
-                self.test_h5_path
-            ):
-                print(
-                    "-- Resuming preprocessing from 'train.h5' "
-                    "(valid.h5 and test.h5 appear complete).",
-                    flush=True,
-                )
-                if os.path.exists(self.train_smi_path):
-                    self.preprocess_train_data()
-            elif os.path.exists(self.test_h5_path + ".chunked") or os.path.exists(
-                self.valid_h5_path
-            ):
-                print(
-                    "-- Resuming preprocessing from 'test.h5' "
-                    "(valid.h5 appears complete).",
-                    flush=True,
-                )
-                if os.path.exists(self.test_smi_path):
-                    self.preprocess_test_data()
-                if os.path.exists(self.train_smi_path):
-                    self.preprocess_train_data()
-            elif os.path.exists(self.valid_h5_path + ".chunked"):
-                print("-- Resuming preprocessing from 'valid.h5'.", flush=True)
-                if os.path.exists(self.valid_smi_path):
-                    self.preprocess_valid_data()
-                if os.path.exists(self.test_smi_path):
-                    self.preprocess_test_data()
-                if os.path.exists(self.train_smi_path):
-                    self.preprocess_train_data()
+                resume_from = None
+            elif written:
+                resume_from = [name for name, _, _ in order if name not in written][0]
             else:
                 raise ValueError(
-                    "restart=True but no in-progress HDF files were found in "
+                    "restart=True but no HDF files were found in "
                     f"{split_dir}. Set 'restart': false to start from scratch."
                 )
+
+            if resume_from is not None:
+                print(f"-- Resuming preprocessing from '{resume_from}'.", flush=True)
+                reached = False
+                for name, smi_path, _ in order:
+                    reached = reached or name == resume_from
+                    if not reached or not os.path.exists(smi_path):
+                        continue
+                    {
+                        "valid": self.preprocess_valid_data,
+                        "test": self.preprocess_test_data,
+                        "train": self.preprocess_train_data,
+                    }[name]()
 
         self._preprocess_figure()
 
@@ -857,16 +952,28 @@ class Workflow:
         A `preprocess` job writes no metrics.json, so this is the only output it
         produces beyond the HDF5 and the splits.
         """
-        from metrics import _figures
-        from metrics._run import read_smiles
+        import parameters.load as load
 
+        from metrics import _figures
+
+        # Through `load.molecules`, which dispatches on the split's format.
+        # `metrics._run.read_smiles` splits each line on whitespace and keeps
+        # the first token, so on an SDF split it returns one "molecule" per
+        # line of the connection table and the figure is drawn from nonsense.
         splits = {}
         for name, path in (
             ("train", self.train_smi_path),
             ("validation", self.valid_smi_path),
             ("test", self.test_smi_path),
         ):
-            splits[name] = read_smiles(path) if os.path.exists(path) else []
+            if not os.path.exists(path):
+                splits[name] = []
+                continue
+            splits[name] = [
+                mol.GetNumHeavyAtoms()
+                for mol in load.molecules(path)
+                if mol is not None
+            ]
 
         for figure in _figures.preprocess_figures(
             self.constants.results_dir,
@@ -918,6 +1025,20 @@ class Workflow:
 
             _ = self.evaluate_model(model_to_evaluate=self.model)
 
+            if util.stop_requested():
+                # Leaving the loop rather than raising: the final save below
+                # and `evaluate_training` are what make an interrupted run
+                # usable, and both sit after it. `current_epoch` is the step
+                # the restart resumes from, and the save below names the file
+                # after it, which is how `get_restart_epoch` finds it.
+                print(
+                    f"* Stopping on {util.stop_signal_name()} after epoch "
+                    f"{self.current_epoch} of {end_epoch - 1}. Writing the "
+                    "checkpoint and the training metrics, then exiting.",
+                    flush=True,
+                )
+                break
+
         # Checkpoints are otherwise written only by `evaluate_model`, on the
         # `sample_every` schedule, so a run with fewer epochs than
         # `sample_every` trained a model, reported success and saved nothing.
@@ -930,14 +1051,16 @@ class Workflow:
             print(
                 f"* Saving final model state at Epoch {self.current_epoch}.", flush=True
             )
-            torch.save(
-                obj={
+            util.save_checkpoint(
+                {
                     "model": self.model.state_dict(),
                     "optimizer": self.optimizer.state_dict(),
                     "scheduler": self.scheduler.state_dict(),
+                    # So a run stopped by a signal resumes from the epoch it
+                    # actually reached rather than from `epochs`.
+                    "step": self.current_epoch,
                 },
-                f=final_path,
-                pickle_protocol=pickle.HIGHEST_PROTOCOL,
+                final_path,
             )
 
         from metrics import _run as metrics_run
@@ -1077,30 +1200,45 @@ class Workflow:
         if self.constants.job_type == "goal_directed":
             model_to_evaluate.eval()
             with torch.no_grad():
-                _, score = self.sample_molecules_rl(
-                    model_a=model_to_evaluate,
-                    model_b=self.prior_model,
-                    tb_writer=self.analyzer.tb_writer,
-                    is_agent=True,
-                    model_a_label=label,
-                )
+                # Unmetered, because this batch is the agent measuring itself
+                # rather than optimization spend. `ScoringFunction.unmetered`
+                # was written for exactly this and had no caller, so every
+                # reporting sample was charged to the oracle budget: with
+                # `rl_eval_every: 5` and `rl_batch_size: 256` that is a 256
+                # molecule batch per 5 steps, and those molecules also entered
+                # `_composite_log`, which `compute_at_budget_metrics`
+                # integrates. So `best_at_1k` could be a molecule the reporting
+                # sample produced, `auc_top10` integrated an x-axis counting
+                # reporting spend, and `vs_delta_top10_at_*` compared against a
+                # screening baseline that spends its whole budget on candidates
+                # -- i.e. the matched-budget comparison was not matched.
+                with self.scoring_function.unmetered():
+                    _, score = self.sample_molecules_rl(
+                        model_a=model_to_evaluate,
+                        model_b=self.prior_model,
+                        tb_writer=self.analyzer.tb_writer,
+                        is_agent=True,
+                        model_a_label=label,
+                    )
 
                 print(
                     f"* Saving model state at Epoch {self.current_epoch}.", flush=True
                 )
-                # `pickle.HIGHEST_PROTOCOL` good for large objects
                 model_path = (
                     f"{self.constants.checkpoints_dir}"
                     f"model_restart_{self.current_epoch}.pth"
                 )
-                torch.save(
+                util.save_checkpoint(
                     obj={
                         "model": model_to_evaluate.state_dict(),
                         "optimizer": self.optimizer.state_dict(),
                         "scheduler": self.scheduler.state_dict(),
+                        # What the budget-capped loop needs to resume its spend
+                        # rather than start a second budget from zero.
+                        "oracle_calls": self.oracle_calls,
+                        "step": self.current_epoch,
                     },
-                    f=model_path,
-                    pickle_protocol=pickle.HIGHEST_PROTOCOL,
+                    path=model_path,
                 )
 
         elif self.current_epoch % self.constants.sample_every == 0:
@@ -1114,7 +1252,6 @@ class Workflow:
                 print(
                     f"* Saving model state at Epoch {self.current_epoch}.", flush=True
                 )
-                # `pickle.HIGHEST_PROTOCOL` good for large objects
                 model_path = (
                     f"{self.constants.checkpoints_dir}"
                     f"model_restart_{self.current_epoch}.pth"
@@ -1122,14 +1259,13 @@ class Workflow:
                 # Save optimizer/scheduler alongside the weights so a restart
                 # resumes Adam's moments and the LR cycle instead of silently
                 # resetting both (the RL branch above already does this).
-                torch.save(
+                util.save_checkpoint(
                     obj={
                         "model": model_to_evaluate.state_dict(),
                         "optimizer": self.optimizer.state_dict(),
                         "scheduler": self.scheduler.state_dict(),
                     },
-                    f=model_path,
-                    pickle_protocol=pickle.HIGHEST_PROTOCOL,
+                    path=model_path,
                 )
 
                 print("* Evaluating model.", flush=True)
@@ -1177,6 +1313,7 @@ class Workflow:
         score = self.evaluate_model(
             model_to_evaluate=self.agent_model, label="pre-fine-tuning"
         )
+        self._seed_best_avg_score(score)
 
         # for fresh starts, create the log; for restarts, append to it
         self.analyzer.save_metrics(
@@ -1225,6 +1362,25 @@ class Workflow:
                     self.analyzer.save_metrics(step=step, score=score)
                 self._maybe_update_best_agent(step, score)
 
+            if util.stop_requested():
+                self.stopped_on_signal = True
+                print(
+                    f"* Stopping on {util.stop_signal_name()} after learning "
+                    f"step {step} of {end_step - 1}. Writing the checkpoint, "
+                    "the optimization log and the metrics, then exiting.",
+                    flush=True,
+                )
+                util.save_checkpoint(
+                    {
+                        "model": self.agent_model.state_dict(),
+                        "optimizer": self.optimizer.state_dict(),
+                        "scheduler": self.scheduler.state_dict(),
+                        "step": step,
+                    },
+                    f"{self.constants.checkpoints_dir}model_restart_{step}.pth",
+                )
+                break
+
         # flush any remaining accumulated gradients at end of training
         if accum_counter > 0:
             self.optimizer.step()
@@ -1232,6 +1388,9 @@ class Workflow:
             self.optimizer.zero_grad()
 
         self._write_optimization_log()
+        # Unconditionally, so this job type always leaves the model it produced
+        # on disk even when no step ever beat the initial score.
+        self._save_agent("final_agent", self.agent_model, step=step)
         self._write_goal_directed_metrics()
 
         self.print_time_elapsed()
@@ -1256,6 +1415,11 @@ class Workflow:
             optimization_log=optimization_log,
             model=self.agent_model,
             train_wall_clock_s=time.time() - self.start_time,
+            # So `auc_top10` is normalized by what the run spent rather than
+            # by the budget it stopped short of. A signal stop leaves the same
+            # short curve as a stall, so it sets the same flag; the two are
+            # distinguished in the log line that reports the stop, not here.
+            stalled_under_budget=self.stalled_under_budget or self.stopped_on_signal,
         )
 
     def constrained_rl_training_phase(self) -> None:
@@ -1287,21 +1451,78 @@ class Workflow:
 
         self.scoring_function = ScoringFunction(constants=self.constants)
 
-        start_step, _ = self.define_model_and_optimizer()
+        self.define_model_and_optimizer()
 
-        # Oracle call counter
-        oracle_calls = 0
+        # The spend and the step this run starts from. Both were hard-coded to
+        # zero, and `start_step` was bound from `define_model_and_optimizer`
+        # and never read, so a campaign killed at 99% and restarted spent a
+        # SECOND full budget and resumed a part-consumed OneCycleLR with a
+        # whole budget's worth of steps left to take -- which is the
+        # "Tried to step N times" failure the scheduler sizing was written to
+        # prevent. The scoring function's counter is per process, so the
+        # pre-restart spend is carried as an offset rather than read from it.
+        #
+        # One honest limit: the oracle cache is per process too, so a molecule
+        # scored before the restart is charged again when the resumed run meets
+        # it. The offset is the accounting that was missing; it does not make a
+        # restarted campaign identical to an uninterrupted one.
+        if self.constants.restart:
+            if self._resumed_oracle_calls is None or self._resumed_step is None:
+                raise RuntimeError(
+                    "This budget-capped job was asked to restart from "
+                    f"{self.constants.checkpoints_dir}model_restart_"
+                    f"{self.restart_epoch}.pth, which records no `oracle_calls` "
+                    "and no `step`.\n"
+                    "Checkpoints written before 2026-10-29 carry neither, and "
+                    "resuming from one would spend a second full oracle budget "
+                    "of "
+                    f"{self.constants.oracle_budget} calls against a scheduler "
+                    "sized for one.\n"
+                    "Either start the campaign fresh (unset `restart`) or "
+                    "resume from a checkpoint written by the current code."
+                )
+            oracle_calls_before_restart = int(self._resumed_oracle_calls)
+            start_step = int(self._resumed_step)
+            print(
+                f"-- Resuming at step {start_step} with "
+                f"{oracle_calls_before_restart} of "
+                f"{self.constants.oracle_budget} oracle calls already spent.",
+                flush=True,
+            )
+            # The pre-restart curve, so the log is not truncated to this
+            # process's share of it.
+            log_path = Path(self.constants.results_dir) / "optimization_log.jsonl"
+            if log_path.exists():
+                # Kept as whole records rather than reduced to (calls, score)
+                # pairs, so a restarted campaign's log keeps the molecule and
+                # the per-component values of its pre-restart half instead of
+                # rewriting that half without them.
+                self._preserved_log = [
+                    json.loads(line)
+                    for line in log_path.read_text().splitlines()
+                    if line.strip()
+                ]
+        else:
+            oracle_calls_before_restart = 0
+            start_step = 0
+
+        oracle_calls = oracle_calls_before_restart
+        self.oracle_calls = oracle_calls
 
         # Sorted list of checkpoint milestones still to save
         checkpoint_milestones = sorted(self.constants.checkpoint_oracle_counts)
-        remaining_milestones = list(checkpoint_milestones)
+        # A milestone already crossed before the restart is not written twice.
+        remaining_milestones = [
+            m for m in checkpoint_milestones if m > oracle_calls_before_restart
+        ]
 
-        self.current_epoch = 0
+        self.current_epoch = start_step
 
         # Pre-fine-tuning evaluation
         score = self.evaluate_model(
             model_to_evaluate=self.agent_model, label="pre-fine-tuning"
         )
+        self._seed_best_avg_score(score)
         self.analyzer.save_metrics(step=0, score=score, append=self.constants.restart)
 
         print("* Begin constrained_rl learning.", flush=True)
@@ -1315,23 +1536,74 @@ class Workflow:
         self.agent_model.zero_grad()
         self.optimizer.zero_grad()
         accum_counter = 0
-        step = 0
+        step = start_step
+        # A step that adds no NEW unique molecule does not advance the budget,
+        # because an oracle call is one unique canonical SMILES and cache hits
+        # are free. Mode collapse onto a handful of molecules -- the expected
+        # outcome of RL against a cheap surrogate, and what the diversity
+        # metrics exist to detect -- therefore stalled this loop entirely: the
+        # condition below never became false and the job spun until SLURM killed
+        # it at walltime, losing the final agent and the metrics both, since
+        # they are written after the loop.
+        stalled_steps = 0
+        # Generous, because a slow-but-progressing run is not a stalled one: a
+        # near-converged agent can go many steps between new molecules and still
+        # reach its budget. This bounds the pathological case rather than
+        # policing efficiency.
+        max_stalled_steps = 100
 
         while oracle_calls < self.constants.oracle_budget:
             self.current_epoch = step
+            calls_before_step = oracle_calls
             loss, score_a = self.rl_training_step()
 
             # Ask the scoring function how many evaluations were actually
             # consumed.  Adding `batch_size` per step both ignored cache hits
             # and missed the second (best-agent-so-far) batch each step scores.
-            oracle_calls = self.scoring_function.oracle_calls
+            # Its counter covers this process only, so a resumed run adds what
+            # was already spent before it.
+            oracle_calls = (
+                oracle_calls_before_restart + self.scoring_function.oracle_calls
+            )
+            self.oracle_calls = oracle_calls
+
+            if oracle_calls > calls_before_step:
+                stalled_steps = 0
+            else:
+                stalled_steps += 1
+                if stalled_steps >= max_stalled_steps:
+                    # Stop the loop rather than raise. The budget is a cap on
+                    # what the campaign may spend, not a quota it must spend,
+                    # and an agent that cannot produce a molecule the oracle has
+                    # not already scored has finished optimizing. Raising here
+                    # would destroy exactly what this guard exists to protect:
+                    # `_write_goal_directed_metrics` and the final agent are
+                    # written after this loop, so the old behavior -- spin until
+                    # SLURM kills the job at walltime -- lost both, and so would
+                    # an exception.
+                    self.stalled_under_budget = True
+                    print(
+                        "* Stopping: the agent produced no molecule the oracle "
+                        f"had not already scored for {max_stalled_steps} "
+                        f"consecutive learning steps, at step {step} with "
+                        f"{oracle_calls} of {self.constants.oracle_budget} "
+                        "oracle calls spent. The budget cannot advance, so the "
+                        "loop would not terminate. This is mode collapse onto a "
+                        "small set of molecules: read `top100_scaffold_count` "
+                        "(or `top100_warhead_scaffold_count` on a bifunctional "
+                        "dataset), and treat the reported budget as "
+                        f"{oracle_calls} rather than "
+                        f"{self.constants.oracle_budget}.",
+                        flush=True,
+                    )
+                    break
 
             (loss / accum).backward()
             accum_counter += 1
 
             if accum_counter % accum == 0:
                 self.optimizer.step()
-                self.scheduler.step()
+                self._step_budget_scheduler()
                 self.optimizer.zero_grad()
                 accum_counter = 0
 
@@ -1366,36 +1638,61 @@ class Workflow:
                     f"(step {step}).",
                     flush=True,
                 )
-                torch.save(
-                    obj={
+                util.save_checkpoint(
+                    {
                         "model": self.agent_model.state_dict(),
                         "optimizer": self.optimizer.state_dict(),
                         "scheduler": self.scheduler.state_dict(),
                         "oracle_calls": oracle_calls,
                         "step": step,
                     },
-                    f=ckpt_path,
-                    pickle_protocol=pickle.HIGHEST_PROTOCOL,
+                    ckpt_path,
                 )
                 self._write_optimization_log()
+
+            if util.stop_requested():
+                self.stopped_on_signal = True
+                print(
+                    f"* Stopping on {util.stop_signal_name()} at step {step} "
+                    f"with {oracle_calls} of {self.constants.oracle_budget} "
+                    "oracle calls spent. Writing the checkpoint, the "
+                    "optimization log and the metrics, then exiting.",
+                    flush=True,
+                )
+                # `oracle_calls` and `step` are what the restart needs to
+                # resume this campaign's spend rather than start a second
+                # budget from zero; the guard at the top of this method
+                # refuses a checkpoint that carries neither.
+                util.save_checkpoint(
+                    {
+                        "model": self.agent_model.state_dict(),
+                        "optimizer": self.optimizer.state_dict(),
+                        "scheduler": self.scheduler.state_dict(),
+                        "oracle_calls": oracle_calls,
+                        "step": step,
+                    },
+                    f"{self.constants.checkpoints_dir}model_restart_{step}.pth",
+                )
+                break
 
             step += 1
 
         # Flush remaining accumulated gradients
         if accum_counter > 0:
             self.optimizer.step()
-            self.scheduler.step()
+            self._step_budget_scheduler()
             self.optimizer.zero_grad()
 
-        print(
-            f"* Oracle budget of {self.constants.oracle_budget} calls exhausted "
-            f"after {step} steps ({oracle_calls} oracle calls).",
-            flush=True,
-        )
+        if not (self.stopped_on_signal or self.stalled_under_budget):
+            print(
+                f"* Oracle budget of {self.constants.oracle_budget} calls "
+                f"exhausted after {step} steps ({oracle_calls} oracle calls).",
+                flush=True,
+            )
         self._write_optimization_log()
-
-        # Post-training: evaluate all saved checkpoints
-        self.constrained_rl_evaluate_checkpoints()
+        # Unconditionally, as in `rl_training_phase`: the campaign's own model
+        # on disk, whatever the trajectory did.
+        self._save_agent("final_agent", self.agent_model, step=step)
         self._write_goal_directed_metrics()
 
         self.print_time_elapsed()
@@ -1411,121 +1708,21 @@ class Workflow:
         the scoring function uses no external oracle, since the call-indexed
         curve the metric integrates over is then undefined.
         """
-        log = self.scoring_function.optimization_log
+        # The in-memory curve covers this process only. On a restart the
+        # pre-restart entries were read back at the top of the budget loop and
+        # are written ahead of them, because opening this file in "w" from a
+        # resumed run discarded the part of the curve the budget metrics
+        # integrate over. Rewriting the whole file each time, rather than
+        # appending, keeps this idempotent across the several calls per run.
+        log = self._preserved_log + self.scoring_function.optimization_records
         if not log:
             return
         path = self.constants.results_dir + "optimization_log.jsonl"
         with open(path, "w") as f:
-            for call_count, score in log:
-                f.write(json.dumps({"oracle_calls": call_count, "score": score}) + "\n")
+            for record in log:
+                f.write(json.dumps(record) + "\n")
         print(
             f"* Wrote oracle optimization log ({len(log)} entries) to {path}.",
-            flush=True,
-        )
-
-    def constrained_rl_evaluate_checkpoints(self) -> None:
-        """
-        After constrained_rl training completes, loads each saved checkpoint,
-        generates ``eval_sample_size`` molecules, computes the full metrics suite,
-        and writes results to ``oracle_eval.csv``.
-        """
-        print(
-            "* Starting oracle checkpoint evaluation. These scorings are NOT "
-            "charged to the oracle budget.",
-            flush=True,
-        )
-        csv_path = self.constants.results_dir + "oracle_eval.csv"
-        checkpoint_milestones = sorted(self.constants.checkpoint_oracle_counts)
-
-        eval_model = self.create_model()
-        eval_model.eval()
-
-        for oracle_count in checkpoint_milestones:
-            ckpt_path = (
-                f"{self.constants.checkpoints_dir}checkpoint_oracle_{oracle_count}.pth"
-            )
-            if not os.path.exists(ckpt_path):
-                print(
-                    f"-- Checkpoint not found: {ckpt_path}, skipping.",
-                    flush=True,
-                )
-                continue
-
-            print(
-                f"* Evaluating checkpoint at {oracle_count} oracle calls.",
-                flush=True,
-            )
-            ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
-            if isinstance(ckpt, dict) and "model" in ckpt:
-                eval_model.load_state_dict(ckpt["model"])
-            else:
-                eval_model.load_state_dict(ckpt)
-
-            if self.constants.device != "cpu":
-                eval_model = eval_model.to(self.constants.device)
-
-            # Generate eval_sample_size molecules in batches
-            n_samples = self.constants.eval_sample_size
-            batch_size = self.constants.batch_size
-            n_batches = math.ceil(n_samples / batch_size)
-
-            all_graphs = []
-            all_terminations = []
-
-            print(
-                f"  Generating {n_batches} batches ({batch_size} molecules each)...",
-                flush=True,
-            )
-            generator = GraphGenerator(model=eval_model, batch_size=batch_size)
-            with torch.no_grad():
-                for b in range(n_batches):
-                    batch_graphs, _, _, termination = generator.sample()
-                    all_graphs.extend(batch_graphs)
-                    all_terminations.append(termination)
-                    if (b + 1) % 10 == 0:
-                        print(f"  Batch {b + 1}/{n_batches}", flush=True)
-
-            # Truncate to exact n_samples
-            all_graphs = all_graphs[:n_samples]
-            termination_cat = torch.cat(all_terminations)[:n_samples]
-
-            # Compute validity/uniqueness
-            _, validity_tensor, uniqueness_tensor = util.write_graphs_to_smi(
-                # Name matches what `experiments/goal_directed/evaluate_results.py`
-                # globs for; it previously wrote generation/oracle_eval_<N>.smi
-                # and the evaluator found nothing.
-                smi_filename=(
-                    f"{self.constants.results_dir}checkpoint_{oracle_count}_samples.smi"
-                ),
-                molecular_graphs_list=all_graphs,
-                write=True,
-            )
-
-            # Compute scores with components, unmetered: this sample is
-            # drawn from a budget checkpoint for reporting and is not part of
-            # what the campaign spent.
-            with self.scoring_function.unmetered():
-                scores, component_scores = (
-                    self.scoring_function.compute_score_with_components(
-                        graphs=all_graphs,
-                        termination=termination_cat,
-                        validity=validity_tensor,
-                        uniqueness=uniqueness_tensor,
-                    )
-                )
-
-            # Full extended evaluation
-            self.analyzer.evaluate_checkpoint_molecules(
-                generated_graphs=all_graphs,
-                validity_tensor=validity_tensor,
-                scores=scores,
-                component_scores=component_scores,
-                oracle_count=oracle_count,
-                csv_path=csv_path,
-            )
-
-        print(
-            f"* Oracle checkpoint evaluation complete. Results in: {csv_path}",
             flush=True,
         )
 
@@ -1533,7 +1730,7 @@ class Workflow:
         """
         Computes the RL loss for one training step (one molecule batch).
 
-        Does NOT call backward or update model weights; gradient accumulation
+        Does not call backward or update model weights; gradient accumulation
         and the optimizer step are handled by `rl_training_phase`.
 
         Returns:
@@ -1581,9 +1778,29 @@ class Workflow:
             # create `generation/` subdirectory to write generation output to
             os.makedirs(self.constants.results_dir + "generation/", exist_ok=True)
 
+    def _seed_best_avg_score(self, score) -> None:
+        """
+        Start the best-agent comparison from the prior's own score.
+
+        `best_avg_score` was initialized to 0.0 while the pre-fine-tuning score
+        was computed and only logged. Every composite score is a product of
+        desirabilities in [0, 1], so the first candidate at step
+        `rl_best_agent_every` beat 0.0 whatever it was: the update was
+        unconditional, and the starting checkpoint -- which is what the agent
+        has to improve on for the campaign to mean anything -- was never itself
+        a candidate for best agent.
+        """
+        if score is None:
+            return
+        self.best_avg_score = float(score)
+        print(
+            f"* Best-agent score starts at the prior's own {self.best_avg_score:.5f}.",
+            flush=True,
+        )
+
     def _maybe_update_best_agent(self, step: int, score) -> None:
         """
-        Update the best-agent-so-far on ITS OWN cadence, `rl_best_agent_every`.
+        Update the best-agent-so-far on its own cadence, `rl_best_agent_every`.
 
         CLAUDE.md fixes "best agent updated every 5 learning steps" as a
         hyperparameter, and this used to follow `rl_eval_every` instead,
@@ -1599,12 +1816,82 @@ class Workflow:
             self.best_avg_score = score
             self.best_agent_model = self._freeze(deepcopy(self.agent_model))
             print("-- Updated best model.", flush=True)
+            self._save_agent("best_agent", self.best_agent_model, step=step)
+
+    def _step_budget_scheduler(self) -> None:
+        """
+        Advance the LR cycle, and stop at the end of it rather than raising.
+
+        The budget-capped loop's step count is not knowable in advance.
+        `OneCycleLR.total_steps` is sized as `oracle_budget / batch_size`,
+        which assumes every step consumes `batch_size` *unique* molecules. An
+        oracle call is one unique canonical SMILES and cache hits are free, so
+        a step consumes at most that and usually fewer -- and ever fewer as the
+        agent converges onto chemistry it has already been scored on. The
+        estimate is therefore a lower bound on the number of steps, and
+        OneCycleLR raises `Tried to step N times. The specified number of total
+        steps is M` the moment it is passed, part-way through a campaign, after
+        the budget has been spent.
+
+        This is the failure the sizing comment in `define_model_and_optimizer`
+        says it was written to prevent, and it was still live: the branch had
+        no smoke test, so nothing exercised it. The caution was recorded in
+        `tutorials/goal_directed.md` as a disagreement between the two counters
+        rather than as a crash.
+
+        The budget terminates the run, not the schedule, so the cycle completes
+        and the learning rate then holds at its final (minimum) value for any
+        remaining steps. Said once, not per step, because a silent change to
+        the learning-rate schedule is the kind of thing that should appear in a
+        log someone reads.
+        """
+        if self.scheduler.last_epoch < self.scheduler.total_steps - 1:
+            self.scheduler.step()
+            return
+        if not getattr(self, "_lr_cycle_exhausted", False):
+            self._lr_cycle_exhausted = True
+            print(
+                f"* The one-cycle learning-rate schedule completed after "
+                f"{self.scheduler.total_steps} optimizer steps and the oracle "
+                f"budget is not yet spent, so the learning rate now holds at "
+                f"its final value. The cycle is sized from "
+                f"oracle_budget / batch_size, which assumes every step "
+                f"consumes batch_size UNIQUE molecules; cache hits make the "
+                f"real number of steps larger.",
+                flush=True,
+            )
+
+    def _save_agent(self, name: str, model, *, step: int) -> None:
+        """
+        Write an agent to `checkpoints/<name>.pth`, with the step and score.
+
+        CLAUDE.md names the best agent twice -- as what an experiment's final
+        sampling job draws from, and as the model the generation-quality
+        metrics are computed over, "because that is the model you would
+        deploy". It existed only as a `deepcopy` in an attribute: there was no
+        `torch.save` of it anywhere in the repository, so after a
+        10,000-call campaign the only thing on disk to point a `generate`
+        job's `pretrained_model_path` at was a mid-run budget milestone.
+
+        The supervised path learned this already -- see the final save in
+        `training_phase`, added after a run "trained a model, reported success
+        and saved nothing". Neither RL loop had it.
+        """
+        path = f"{self.constants.checkpoints_dir}{name}.pth"
+        util.save_checkpoint(
+            obj={
+                "model": model.state_dict(),
+                "step": step,
+                "score": float(self.best_avg_score),
+            },
+            path=path,
+        )
 
     def _drop_conditions(self, condition_vector):
         """
         Replace the condition with zeros for a fraction of the batch's rows.
 
-        NOT A REGULARIZER, though it looks like one. Every conditional metric
+        Not A regularizer, though it looks like one. Every conditional metric
         is reported against an unconditional baseline, which means the same
         model sampled with no condition set. With a one-hot condition, "no
         condition" is the all-zeros vector, and a model trained only on
@@ -1957,6 +2244,12 @@ class Workflow:
                 graphs = graphs[:room]
                 final_loglikelihoods = final_loglikelihoods[:room]
                 termination = termination[:room]
+            # Captured before the increment: this is the index of this batch's
+            # first graph in the whole sample, which is what `.valid` indices are
+            # numbered from. Deriving it inside the analyzer from the batch index
+            # was wrong as soon as two batches differed in length, which the
+            # over-production above and the truncation below both cause.
+            index_offset = n_emitted
             n_emitted += len(graphs)
 
             # analyze properties of new graphs and save results
@@ -1964,11 +2257,11 @@ class Workflow:
                 generated_graphs=graphs,
                 loglikelihoods=final_loglikelihoods,
                 generation_batch_idx=idx,
+                index_offset=index_offset,
             )
 
-            # keep track of NLLs per action; note that only NLLs for the first
-            # batch are kept, as only a few are needed to evaluate the model
-            # (more efficient than saving all)
+            # keep track of NLLs per action; only the first batch's are kept,
+            # since evaluating the model needs a few rather than all of them
             if evaluation and idx == 0:
                 self.likelihood_per_action = action_likelihoods
 
@@ -2074,20 +2367,32 @@ class Workflow:
         # mix two different samples into one reported number.
         if is_agent and model_a_label not in ("eval", "pre-fine-tuning"):
             self.rl_n_generated += len(graphs)
-            for graph, score in zip(graphs, scores.tolist()):
+            for graph, score, is_valid in zip(
+                graphs, scores.tolist(), validity.tolist()
+            ):
+                # `validity` is the authoritative verdict, and it comes from
+                # `util.write_molecules`, which has already run on these graphs.
+                # Reading it here is what keeps `rl_smiles` and `molecules.smi`
+                # the same set of molecules. Deciding validity locally instead
+                # applied a LOOSER rule than the writer's: the writer rejects an
+                # open shell ("An open shell is not a molecule", and on the
+                # first toy runs 253 of 253 generated molecules carried unpaired
+                # electrons), while a radical-bearing graph passes the None and
+                # zero-atom tests below, writes a perfectly good SMILES, and is
+                # re-parsed as valid by `_core.canonical_smiles`, because RDKit
+                # accepts radicals. So `validity`, `n_valid`, `n_unique_valid`,
+                # `uniqueness` and `novelty` were all computed over a set the
+                # project's own definition excludes, and `success_rate`'s
+                # denominator was padded with zero-scoring non-molecules -- all
+                # under the same key names a `generate` job reports, where the
+                # strict rule did apply.
+                if not is_valid:
+                    continue
                 molecule = graph.get_molecule()
-                # An invalid graph is not a molecule, and skipping it here is
-                # how validity is measured: `rl_n_generated` counts everything
-                # the policy produced and is the denominator N, while
-                # `rl_smiles` holds only what became a molecule. This skip is
-                # load-bearing, not defensive.
-                #
-                # The zero-atom case is the same thing wearing a disguise. A
-                # graph that terminates before its first atom comes back as an
-                # empty RWMol rather than None, and the old code dropped it
-                # only because MolToSmiles returns "" for it and "" is falsy.
-                # That happened to be the right outcome for the wrong reason;
-                # it is stated here instead.
+                # Still tested, because `validity` being 1 means the writer
+                # produced a SMILES, not that the graph is a usable RDKit
+                # molecule here. A graph that terminates before its first atom
+                # comes back as an empty RWMol rather than None.
                 if molecule is None or molecule.GetNumAtoms() == 0:
                     continue
                 # Anything past that point is a sanitized RDKit molecule, so a
@@ -2175,9 +2480,18 @@ class Workflow:
                 output = self.model(nodes, edges)
 
             batch_loss = self.loss(output=output, target_output=target_output)
-            training_loss_tensor[batch_idx] = (
-                batch_loss.item()
-            )  # use .item() to detach the loss value from the computation graph
+            # `.detach()`, not `.item()`. Both drop the autograd graph, which is
+            # all this line needs, but `.item()` also forces a CUDA
+            # synchronization: it blocks the host until every queued kernel has
+            # finished, copies one scalar device-to-host, and the assignment
+            # copies it straight back, because `training_loss_tensor` is
+            # allocated on the device. Kernel launches are asynchronous so the
+            # host can run ahead queueing the next batch; a sync in the inner
+            # loop gives that up once per batch. It matters more here than it
+            # usually would, because `n_workers` is pinned to 0 (the HDF5
+            # handle is not picklable), so the host is also the data loader and
+            # stalling it stalls loading too.
+            training_loss_tensor[batch_idx] = batch_loss.detach()
 
             batch_loss = (
                 batch_loss / self.accumulation_steps
@@ -2235,7 +2549,10 @@ class Workflow:
                     output = self.model(nodes, edges)
 
                 batch_loss = self.loss(output=output, target_output=target_output)
-                validation_loss_tensor[batch_idx] = batch_loss.item()
+                # `.detach()` rather than `.item()`, for the reason given in
+                # `train_epoch`: the destination is already on the device and
+                # `.item()` would synchronize once per batch.
+                validation_loss_tensor[batch_idx] = batch_loss.detach()
 
         return torch.mean(validation_loss_tensor)
 
@@ -2253,8 +2570,8 @@ class Workflow:
         -------
             loss (torch.Tensor) : Average loss for this output.
         """
-        # define activation function; note that one must use the softmax in the
-        # KLDiv, never the sigmoid, as the distribution must sum to 1
+        # define activation function; the KLDiv needs the softmax and never the
+        # sigmoid, since the distribution must sum to 1
         output = torch.nn.functional.log_softmax(output, dim=1)
 
         # normalize the target output (as can contain information on > 1 graph);

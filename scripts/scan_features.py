@@ -1,5 +1,6 @@
 """
-Scans one or more SMILES files and reports the molecular feature vocabulary
+Scans one or more corpus files -- SMILES or SDF -- and reports the molecular
+feature vocabulary
 needed for GraphINVENT2 preprocessing:
 
   - Unique atom types (element symbols)
@@ -12,8 +13,9 @@ script to inspect them ahead of time, or to verify that two datasets share the
 same vocabulary before transfer learning.
 
 Usage:
-    python scan_features.py --smi path/to/file.smi [path/to/other.smi ...]
-    python scan_features.py --smi train.smi valid.smi test.smi
+    python scan_features.py --corpus path/to/file.smi [more ...]
+    python scan_features.py --corpus train.smi valid.smi test.smi
+    python scan_features.py --corpus data/datasets/cage_mcd/cage_mcd.sdf
 """
 
 import argparse
@@ -25,8 +27,29 @@ from rdkit import Chem
 from rdkit.Chem.rdmolfiles import SmilesMolSupplier
 
 
-def load_molecules(path: str) -> SmilesMolSupplier:
-    """Returns a SmilesMolSupplier for the given .smi file."""
+def load_molecules(path: str):
+    """
+    Molecules from a .smi/.tsv or a .sdf, dispatching on the suffix.
+
+    An SDF is parsed with sanitization off and then sanitized without
+    kekulization, which is what lets a metal survive: the default path applies
+    organic valence rules on read and an Fe with six nitrogen contacts comes
+    back as None. Mirrors `src/graphinvent/parameters/load.py`, which is what
+    preprocessing uses; this script is deliberately standalone so it can be run
+    against a corpus before any job directory exists.
+    """
+    if path.lower().endswith((".sdf", ".mol")):
+        flags = Chem.SanitizeFlags.SANITIZE_ALL ^ Chem.SanitizeFlags.SANITIZE_KEKULIZE
+        molecules = []
+        for mol in Chem.SDMolSupplier(path, sanitize=False, removeHs=False):
+            if mol is None:
+                continue
+            if Chem.SanitizeMol(mol, sanitizeOps=flags, catchErrors=True) == (
+                Chem.SanitizeFlags.SANITIZE_NONE
+            ):
+                molecules.append(mol)
+        return molecules
+
     with open(path) as f:
         first_line = f.readline()
     has_header = "SMILES" in first_line
@@ -98,11 +121,11 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
-        "--smi",
+        "--corpus",
         nargs="+",
         required=True,
         metavar="FILE",
-        help="One or more SMILES files to scan.",
+        help="One or more corpus files to scan (.smi, .tsv or .sdf).",
     )
     parser.add_argument(
         "--use_explicit_H",
@@ -125,12 +148,12 @@ def main():
         )
         sys.exit(1)
 
-    print(f"Scanning {len(args.smi)} file(s):", flush=True)
-    for path in args.smi:
+    print(f"Scanning {len(args.corpus)} file(s):", flush=True)
+    for path in args.corpus:
         print(f"  {path}", flush=True)
 
     features = scan_features(
-        smi_paths=args.smi,
+        smi_paths=args.corpus,
         use_explicit_H=args.use_explicit_H,
         ignore_H=args.ignore_H,
     )

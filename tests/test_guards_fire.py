@@ -405,3 +405,97 @@ def test_a_changed_vocabulary_rebuilds_rather_than_raising(workspace):
     (split_dir / "preprocessing.yaml").write_text(yaml.safe_dump(recorded))
 
     assert _guard(_resolve(_preprocess_job(workspace, dataset))) is False
+
+
+# ---------------------------------------------------------------------------
+# The reward is a product of components and every component must already be a
+# desirability in [0, 1]. An oracle that declares no `transform` asserts it
+# returns one; nothing used to check, and the value was clamped instead. A
+# pDC50 oracle left without a transform therefore scored every molecule above
+# 1.0 as exactly 1.0 -- the whole potency range flattened into one value, no
+# gradient, nothing raised. Mutation-tested: restoring the old
+# `lambda v: max(0.0, min(1.0, float(v)))` fails
+# `test_an_undeclared_transform_refuses_a_value_outside_zero_one` and nothing
+# else -- the other four pass under both, by design. They pin the behavior the
+# change must not alter: a probability still goes through untouched, float
+# noise is still tolerated, an explicit `identity` still clamps, and a
+# declared transform still scales.
+
+
+def _oracle(transform, values, name="pdc50_activity", direction="maximize"):
+    """A BaseOracle subclass returning `values`, built through the real base."""
+    from oracles._base import BaseOracle
+
+    class _Fixed(BaseOracle):
+        def predict(self, smiles):
+            return list(values)
+
+    return _Fixed(name=name, transform=transform, direction=direction)
+
+
+def test_an_undeclared_transform_refuses_a_value_outside_zero_one():
+    oracle = _oracle(None, [8.47])
+    with pytest.raises(ValueError) as excinfo:
+        oracle(["CCO"])
+    message = str(excinfo.value)
+    assert "pdc50_activity" in message, "the message must name the oracle"
+    assert "8.47" in message, "and the value that gave it away"
+    assert "transform" in message, "and what to declare to fix it"
+
+
+def test_an_undeclared_transform_accepts_a_probability():
+    # The legitimate no-transform case: a classifier already reports [0, 1].
+    assert _oracle(None, [0.0, 0.73, 1.0])(["a", "b", "c"]) == [0.0, 0.73, 1.0]
+
+
+def test_a_probability_a_hair_over_one_is_tolerated_not_refused():
+    # Float noise out of predict_proba is not a scale error.
+    (score,) = _oracle(None, [1.0 + 1e-9])(["CCO"])
+    assert score == 1.0
+
+
+def test_an_explicit_identity_still_clamps():
+    # Declaring `identity` states that clamping is intended, so it is not the
+    # forgotten-transform case and must keep its old behavior.
+    assert _oracle({"type": "identity"}, [8.47])(["CCO"]) == [1.0]
+
+
+def test_a_declared_transform_scales_rather_than_clamping():
+    # The configured PROTAC path: pDC50 5.0 -> 0.0, 10.0 -> 1.0, 6.0 -> 0.2.
+    oracle = _oracle({"type": "clipped_linear", "low": 5.0, "high": 10.0}, [6.0])
+    assert oracle(["CCO"]) == [pytest.approx(0.2)]
+
+
+def test_a_degenerate_clipped_linear_window_is_refused():
+    # low == high used to return 1.0 at exactly `low` and 0.0 everywhere else,
+    # so for a maximize objective every value ABOVE the target scored zero and a
+    # better oracle value scored worse. `step` is the transform for a threshold.
+    from oracles._transform import _clipped_linear
+
+    with pytest.raises(ValueError) as error:
+        _clipped_linear(7.0, 5.0, 5.0)
+    message = str(error.value)
+    assert "clipped_linear" in message, "names the transform"
+    assert "step" in message, "and what to declare instead"
+
+
+def test_success_threshold_is_not_inherited_from_a_default():
+    # CLAUDE.md sets `success_threshold` per experiment "because a number nobody
+    # chose is worse than no number". It used to fall back to 0.0, and since
+    # every score component is a desirability in [0, 1], that made
+    # `success_rate` exactly 1.0 for every molecule: a perfect-looking number
+    # out of an unset key.
+    from metrics._core import MissingInput
+    from metrics._run import _success_threshold
+
+    class _NoThreshold:
+        pass
+
+    with pytest.raises(MissingInput) as error:
+        _success_threshold(_NoThreshold())
+    assert "success_threshold" in str(error.value)
+
+    class _WithThreshold:
+        success_threshold = 0.7
+
+    assert _success_threshold(_WithThreshold()) == 0.7

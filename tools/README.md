@@ -4,8 +4,11 @@ Everything the metrics and oracles need that is not a plain `uv pip install`
 from `pyproject.toml`: packages distributed only from GitHub, data files lifted
 from other projects, and model weights downloaded on first use.
 
-`bash tools/install.sh` installs all of it at the pinned versions below. It is
-idempotent and reports what it installed and what was already there.
+`bash tools/install.sh` installs the software at the pinned versions below. It
+is idempotent and reports what it installed and what was already there. The
+**Batt-SLM repository assets are the exception**: they are data rather than
+software and come from `python scripts/download_data.py --source battslm`,
+which is pinned the same way and recorded in the same table.
 
 Downloaded weights land under `tools/`, never in a library's default cache.
 Cluster home directories have small quotas and a surprise download into one is
@@ -204,7 +207,7 @@ a small-sample `fcd` as a smoke signal and not a result.
 | What | Route-derived synthesizability of a whole PROTAC, from SMILES, with no retrosynthesis planner at inference |
 | Needed by | `retrotac_mean`, `retrotac_median`, and `quality_filtered_top10_mean` on a bifunctional dataset |
 | Source | https://github.com/ribesstefano/RetroTAC |
-| Pinned to | commit `5ba851656753542d4a7f23438c033af280db9935`, checkpoint `gnn_20260828_182305_final` (held-out R² 0.615, RMSE 0.140) |
+| Pinned to | code at commit `5ba851656753542d4a7f23438c033af280db9935`; weights at the Hub repo `ailab-bio/RetroTAC` (27-member Caruana ensemble, RMSE 0.1320), revision `d4bed92aa9a73ee41af49da9f9bce4d1e026a079`, downloaded into `tools/hf-cache` on first use |
 | Citation | Ribes, Zhu, Zhu, Mo, Hudec, Papadopoulos, Patronov & Mercado, arXiv:2610.13639 |
 | License | MIT |
 | Install | `bash tools/install.sh` |
@@ -238,12 +241,27 @@ gzipped checkpoint, SHA-256 verified by `install.sh` against
 `release/MANIFEST.txt` and unpacked to 105.8 MiB. The XGBoost and MLP refits are
 unpacked too.
 
-**The model this work uses is the released GNN refit**, checkpoint
-`gnn_20260828_182305_final`, **held-out R² 0.615, RMSE 0.140**. Approved
-2026-10-19 as the synthesizability model, not as a placeholder: it is what
-`retrotac_mean`, `retrotac_median` and the bifunctional quality gate are
-computed from, and the manuscript names it with those two figures. No code path
-looks for anything else.
+**The model this work uses is the published ensemble at `ailab-bio/RetroTAC`**,
+a Caruana-weighted ensemble of 27 per-fold members (GNN 13, MLP 7, XGB 7)
+selected by greedy forward selection over 5x5-CV fold models, **RMSE 0.1320**.
+`src/metrics/_retrotac.py` loads it with
+`RetroTAC.from_pretrained("ailab-bio/RetroTAC")`; the local `release/`
+checkpoints are no longer read by any code path.
+
+**Changed 2026-11-14** from the single GNN refit `gnn_20260828_182305_final`
+(held-out R² 0.615, RMSE 0.140), which had been approved 2026-10-19 and which
+is now one of the 13 GNN members the ensemble weights. Three things follow:
+
+- **`QUALITY_RETROTAC_MIN = 0.30` is no longer calibrated.** It was set so that
+  `retrotac >= 0.30` passed 94.0% of the 500 real TPD-DB degraders under the
+  single GNN. Re-measure it on the ensemble before reporting a triage number.
+- **The weights are pinned by revision** as of 2026-11-15, at
+  `d4bed92aa9a73ee41af49da9f9bce4d1e026a079` (`RETROTAC_HF_REVISION` in
+  `src/metrics/_retrotac.py`, passed through to `from_pretrained`). Without it
+  `from_pretrained` resolves `main`, and an upstream re-push would move every
+  `retrotac_*` number with nothing in a config or a log to show it.
+- **First use downloads about 1.5 GB** into `tools/hf-cache`. Warm it on a
+  login node; a compute node with no outbound network cannot.
 
 Two properties of the score worth knowing before reading one:
 
@@ -287,6 +305,183 @@ conda-forge has `linux-aarch64` builds.
 
 ---
 
+## Batt-SLM repository assets — required for the battery program
+
+| | |
+|---|---|
+| What | The battery source work's corpora, reference sets and property scripts: `Batt-SLM.smi`, `Batt-P30K.h5`, `KBS-409.csv`, `KBS-FP-174.smi`, `SolvFunc-87.csv`, `RX-392.csv` with `EA-Red.csv` and `IE-Ox.csv`, and the `chelation_propensity_index.py`, `redox_potential.py`, `redox_free_ener.py` and `filter_smiles.py` sources |
+| Needed by | `scripts/battslm-create-dataset.py` and `scripts/battp30k-create-dataset.py`; the `S_f`, `S_r` and chelation terms of the battery objective; `KBS-FP-174.smi` is the reference set for the maximum-Tanimoto term |
+| Source | https://github.com/Teoroo-CMC/Batt-SLM |
+| Pinned to | `HEAD` for the files current at the tip; commit `f2fe0b0` for `KBS-409.csv` and `KBS-FP-174.smi`, which were deleted from the tip in `00ed98f` and exist only in history. `Batt-P30K.h5` is a Git LFS object, 183,771,012 bytes |
+| Citation | the battery source work; SI at `manuscript/nn6c06255_si_001.pdf`, main text at research.chalmers.se/publication/553200 |
+| License | as published by the upstream repository |
+| Install | `python scripts/download_data.py --source battslm`; needs `git` and `git-lfs`, not HTTP, because one asset is an LFS object and two are read out of history |
+| Required? | Required for every battery experiment. Absent, the two dataset builders have no input and the battery jobs have no corpus |
+
+The fitted CPI coefficients are **also committed**, at
+`tools/data/cpi_logistic_coefficients.txt` (405 bytes, provenance in
+`cpi_logistic_PROVENANCE.json`), because `predict_cpi()` has an implementation
+and no model without them and the funnel's chelation stage cannot be computed.
+
+Four of the paper's five property datasets are **not in the public release** —
+DC-200, DN-218, VISC-664 and MP-4K. `SolvFunc-87.csv` carries `DC_Pred` and
+`DN_Pred`, which are *outputs* of the unreleased models rather than
+measurements, and `KBS-409.csv` carries no property column, so neither is a
+label source. `RX-392.csv` is the only released experimental label set. See
+`CLAUDE.md` § Status.
+
+---
+
+## PiNet2 — required for achieved dipole, not installed
+
+| | |
+|---|---|
+| What | The electronic-property predictor the battery oracle's dipole and dielectric chain starts from |
+| Needed by | measuring achieved dipole on generated molecules in `battery_conditional`; the `dielectric_constant` triage stage through the LF-MLR-DC-200 chain |
+| Source | https://github.com/Teoroo-CMC/Batt-SLM — `Batt-P30K/build_pinet2.py` and `Batt-P30K/io/hdf5_gsds.py`, fetched by `--source battslm` |
+| Pinned to | the loader scripts are pinned with the rest of the Batt-SLM assets; **no checkpoint and no package version is pinned**, because neither is installed |
+| Citation | published PiNet2-P3 validation MAEs, SI Table S2: dipole 0.062 ± 0.002 D, HOMO 76.55 ± 1.74, LUMO 53.62 ± 3.36, EA 139.67 ± 6.46, IP 81.72 ± 4.36 meV |
+| License | as published by the upstream repository |
+| Install | **not installed.** Its aarch64 viability is unknown — see `experiments/battery_goal_directed/instructions.md:16` |
+| Required? | Required for achieved-dipole measurement; absent, that measurement cannot be made. The loader is on disk, the model is not |
+
+The dielectric constant is **not** reachable even with PiNet2: LF-MLR-DC-200's
+fitted coefficients are published only in raster Figure S15, which is why
+`_filters._BATTERY_STAGE_BLOCKERS` raises for that stage rather than
+substituting a refit.
+
+---
+
+## ESM-2 — required for the `*_conditional_esm2` experiments, not installed
+
+| | |
+|---|---|
+| What | Protein language model supplying the per-target condition vector that replaces the one-hot |
+| Needed by | `protac_conditional_esm2` and `mg_conditional_esm2` |
+| Source | `esm2_t33_650M_UR50D`, loaded through `transformers` |
+| Pinned to | **not pinned.** When it is added it goes by revision under the `HF_HOME` → `tools/hf-cache/` pattern the other downloaded weights use |
+| Citation | Lin et al., *Science* 379:1123 (2023) |
+| License | MIT |
+| Install | **not installed**, and no code reaches for it |
+| Required? | Required for those two experiments, neither of which exists. Mean-pooled, 1,280 dimensions |
+
+Specified in `CLAUDE.md` § *Conditional, categorical labels*; neither
+experiment directory exists and `condition_dim` is bound to the count of named
+property columns by four validations, so this is a dependency of unwritten
+code and is recorded here rather than installed.
+
+---
+
+## MCD, the Macrocycle and Cage Database — required for the cage prior
+
+**What it is.** 7,939 small-molecule crystal structures of macrocycles and
+organic cages, as CIF, plus a `data.xlsx` of per-structure metadata. The base
+corpus for `cage_prior`.
+
+**Who needs it.**
+`scripts/cage-create-dataset.py --source mcd --output data/datasets/cage_mcd/cage_mcd.sdf`
+(`--output` is required). Nothing else reaches for it.
+
+**Source.** `https://github.com/siyuanyang11/MCD`, file `MCD_240611.zip`,
+pinned at commit `e1612989a86ad14d16b58a537e256e7a015c7994` (2024-11-09, the
+commit that added the archive), 59,645,184 bytes, sha256 beginning
+`2cc075da9cf33efa`. Served through GitHub's LFS media host, so the `/raw/` URL
+302-redirects. Pinned to a commit rather than `main` for the reason the
+Batt-SLM pin exists, and the pinned URL was verified to serve byte-identical
+content; the manifest at `data/raw/mcd/MANIFEST.json` carries the full digest
+and the retrieval date.
+
+**Install.** `python scripts/download_data.py --source mcd`. Required for the
+cage program, unused by the other three.
+
+**License.** Not stated in the repository. It is a derived collection of CSD
+depositions; treat the structures as the depositors' and cite the MCD paper.
+**Resolve this before anything from the cage prior is published.**
+
+**What reading it settled, against what this repository assumed.** Three
+things, all of which were wrong before 2026-12-12:
+
+- **It is not counterion-free.** 1,965 of the 7,939 cells hold two to five
+  distinct chemical species. The builder takes the largest connected component
+  of the cell and checks its molecular formula against the species list in
+  `data.xlsx`, which is the quality gate on the whole conversion.
+- **Nothing in the dependency set reads a small-molecule CIF.** RDKit's
+  `MolFromMmcifFile` is for macromolecular mmCIF and Open Babel is not a
+  dependency, so `scripts/cage-create-dataset.py` parses these directly. It can,
+  because they are space group P 1 with a single `x,y,z` operation, so the
+  listed sites are the whole cell and no symmetry expansion is needed. Bond
+  orders are perceived by `rdDetermineBonds` with a finite iteration cap; its
+  default of unlimited does not terminate on a few hundred-atom macrocycles.
+- **A third of it is duplicates, and it is far smaller than a coordination
+  cage.** 2,377 of the 7,395 converted structures (32.1%) are the same molecule
+  as another, because a crystal database holds polymorphs and redeterminations;
+  the largest duplicate group is 367 copies of one compound. Deduplicating on
+  canonical SMILES at splitting leaves **5,018 unique molecules**, which is the
+  number the prior actually trains on. Those run 12 to 356 heavy atoms, median
+  60, 99th percentile 176, against 172 to 384 for the 23 cages, so **60
+  molecules, 1.20%, reach the cage corpus's minimum.** See the cage paragraphs
+  under [Hyperparameters] in `CLAUDE.md`; this is the number that makes the
+  transfer claim an open question rather than a premise.
+
+**Yield.** 7,395 of 7,939 (93.1%). Of the 544 rejected, 477 are
+`DetermineBondOrders` exceeding its iteration cap and the rest are charge or
+valence failures. The rejection is **not size-biased** — kept structures have a
+median 322 atoms per cell against 334 for rejected ones — so the corpus is an
+unbiased 93% sample rather than the easy 93%.
+
+## Saturn — required for the second goal-directed baseline, not installed
+
+**What it is.** A language-model molecular generative design framework built on
+Mamba, aimed at sample-efficient de novo design. The second baseline arm
+alongside REINVENT4: REINVENT4 answers whether a graph model matches a
+SMILES-based one, Saturn answers whether it matches a *sample-efficient* one,
+which is the sharper comparison for an oracle-budget claim.
+
+**Who needs it.** The `saturn_<program>_goal_directed` experiments. Nothing in
+`src/` imports it and nothing is reachable from `submit.py`, exactly as for
+REINVENT4.
+
+**Source.** `https://github.com/schwallergroup/saturn`, default branch `master`,
+pinned at commit `0aea0ea5532d953db85cee081d4a9b7be5fdccfc` (2026-11-21,
+"update READMEs for paper revision"). **Apache 2.0** — the repository ships the
+license text although GitHub does not classify it.
+
+**Install.** Conda, not uv: `conda env create -f environment.yml` from the
+clone, or its `setup.sh`. It deliberately pins one tested stack (PyTorch, CUDA,
+Mamba) rather than tracking releases. Not added to `tools/install.sh` yet; see
+the blockers below.
+
+**Entry point and shape.** One command, `python saturn.py <config.json>`, with
+`running_mode` selecting the phase: `distribution_learning` for a prior (or use
+a bundled checkpoint), then `goal_directed_generation`, which loops sample →
+score → filter → memory manipulation → update until the oracle budget is spent.
+It writes `oracle_history.csv`, which is the per-call record our budget-indexed
+metrics need, and `Oracle.budget_exceeded` is its own budget gate. Its oracle
+layer is acknowledged in-source as derived from `reinvent-scoring`, so the
+component shape is familiar.
+
+**Two blockers, and the first may be fatal on Arrhenius.**
+
+1. **Linux only, and almost certainly x86_64 only.** The README states Linux,
+   tested on Ubuntu 20.04/24.04 and RHEL 9.4, Python 3.10, and a driver
+   compatible with CUDA 11.3. It depends on `mamba-ssm` and `causal-conv1d`,
+   whose installation is already the subject of its own issue thread, and which
+   publish CUDA wheels for x86_64. **Arrhenius GPU nodes are aarch64**, so by
+   CLAUDE.md's "no architecture assumptions" rule this dependency may simply not
+   be usable there, and it cannot run on the macOS laptop at all. Establish
+   whether it builds on aarch64 BEFORE designing experiments around it.
+2. **It has no external-oracle component, so a fair comparison needs a patch.**
+   `oracles/utils.py::construct_oracle_component` is a hard-coded if/elif chain
+   over component names — similarity, physchem, structural, synthesizability,
+   docking, xTB — with no generic subprocess component. REINVENT4 needs no patch
+   because its `ExternalProcess` component exists upstream; Saturn does. The
+   patch is small (one `OracleComponent` subclass that shells out to our scorer,
+   plus one `elif`), but it must live in this repository as a tracked diff
+   applied at the pinned commit, or the fairness condition is unauditable.
+   **Do not instead reimplement our objective in Saturn's configuration
+   language**: a baseline scored by other code is not a comparison, which is the
+   same rule the REINVENT4 entry below states.
+
 ## Reserved, not installed
 
 These have entries so the inventory is complete and whoever adds them has
@@ -295,8 +490,8 @@ somewhere to put the pin.
 | Tool | For | Status |
 |---|---|---|
 | **AiZynthFinder** | retrosynthetic accessibility; needs downloaded model files | Not installed, and **no code reaches for it**. Reserved |
-
----
+| **RSE_Atlas** | ring-strain energies, implied by the Table S11 candidate comparison in `experiments/battery_goal_directed/instructions.md:75` | Not installed, and **no code reaches for it**. Reserved |
+| **PubChem, OpenAlex, Semantic Scholar and PubMed APIs** | the literature-novelty stage of the battery funnel, same source | Not wired, and **no code reaches for them**. Reserved |
 
 ---
 
@@ -359,7 +554,7 @@ SMILES, writes the trajectory, and marks the 1,000 and 5,000 crossings. Set
 `max_steps` so the budget is always reached first — at the default
 `batch_size = 64`, 10,000 unique molecules needs at least 157 steps before
 duplicates, so request several times that and truncate the trajectory at the
-budget. Note that `run_program.run_command` runs with `check=True`, so a
+budget. `run_program.run_command` runs with `check=True`, so a
 non-zero exit from our scorer aborts the whole run rather than ending it
 cleanly.
 

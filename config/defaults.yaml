@@ -37,8 +37,11 @@ device: cuda
 
 # source file to split into train/valid/test; null = dataset_dir is pre-split
 smiles_file: null
+# connection-table corpus to split instead of smiles_file, for molecules that
+# cannot go through SMILES (metal-organic cages); exactly one of the two
+sdf_file: null
 
-# scaffold | random | custom
+# scaffold | warhead_scaffold | random | custom
 split_type: scaffold
 train_frac: 0.8
 valid_frac: 0.1
@@ -58,6 +61,9 @@ chirality: ["None", "R", "S"]
 max_n_nodes: 0
 
 use_aromatic_bonds: true
+# model metal-ligand coordination as RDKit DATIVE bonds, adding one edge
+# feature; needed for coordination cages, off for every organic corpus
+use_dative_bonds: false
 use_canon: true
 use_chirality: false
 use_explicit_H: false
@@ -74,7 +80,9 @@ restart: false
 # --- training --------------------------------------------------------------
 
 batch_size: 1000
-block_size: 100000
+# HDF5 rows read into host RAM at once; 0 derives it from the row size so
+# the same job runs at any max_n_nodes (see _resolve_block_size)
+block_size: 0
 epochs: 100
 init_lr: 1.0e-4
 max_rel_lr: 10
@@ -244,8 +252,16 @@ surrogate_training_set: null
 # maximum ECFP4 Tanimoto to that training set falls below this.
 applicability_similarity_floor: 0.3
 
-# a molecule is a success at or above this score
-success_threshold: 0.5
+# A molecule is a success at or above this score. Null, and deliberately so:
+# CLAUDE.md names it one of the three values "set per experiment and never
+# inherited, because a number nobody chose is worse than no number", and
+# `_success_threshold` in src/metrics/_run.py raises when it is absent. A
+# default of 0.5 here made that guard unreachable, and it had already bitten:
+# tutorial_goal_directed/jobs/qed reports success_rate 0.4 against a threshold
+# no config layer sets, with success_definition null beside it. A global
+# default is meaningful for QED on the unit interval and meaningless for a
+# geometric mean containing binary filters.
+success_threshold: null
 
 # What success_rate counted, in words. Set per experiment beside
 # success_threshold: a rate with no statement of the criterion is not readable,

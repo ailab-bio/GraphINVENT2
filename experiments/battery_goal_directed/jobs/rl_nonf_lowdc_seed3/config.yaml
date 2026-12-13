@@ -24,9 +24,14 @@ rl_eval_every: 5
 rl_batch_size: 256
 accumulation_steps: 1
 n_samples: 2000
-# Published: score weight 20, best-agent scaling 0.5. These match CLAUDE.md's
-# fixed RL settings for an activity objective.
-sigma: 20
+# `battery_s7` is a PROPERTY-SHAPING objective -- a geometric mean over
+# permittivity, viscosity, melting point and redox potentials -- so CLAUDE.md's
+# fixed setting for it is sigma 10, not the 20 that applies to an activity
+# objective. This block claimed 20 matched the spec and named the wrong branch;
+# sigma multiplies the score in the augmented likelihood, so 20 pulls the policy
+# off the prior twice as hard per unit of score, which for a product of
+# desirabilities is the difference between shaping and reward-chasing.
+sigma: 10
 alpha: 0.5
 # BLOCKER: the six S7 components are not implemented. Named here so the
 # dependency is visible; this job cannot run until they exist.

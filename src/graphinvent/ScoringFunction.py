@@ -36,7 +36,9 @@ import numpy as np
 import sklearn
 import torch
 from rdkit import DataStructs
-from rdkit.Chem import QED, Crippen
+
+# QED and Crippen are imported inside `_register_builtin_oracles`, the only
+# place that uses them, now that the unreachable inline branches are gone.
 
 
 def _load_qsar_model(name: str, path: str) -> sklearn.base.BaseEstimator:
@@ -133,6 +135,11 @@ class ScoringFunction:
         # as one unique molecule submitted and cache hits as free.
         self._composite_seen: set = set()
         self._composite_log: list = []
+        # True only inside `unmetered()`. The composite log is the optimization
+        # trajectory every budget-indexed metric is integrated over, so a
+        # reporting sample must stay out of it for the same reason it must not
+        # charge the budget.
+        self._unmetered: bool = False
         # Fallback budget counter for components with no external oracle
         # (QED, target_size, logp_target).
         self.n_molecules_scored: int = 0
@@ -243,7 +250,7 @@ class ScoringFunction:
         a molecule.
         """
         from rdkit import Chem
-        from rdkit.Chem import Crippen
+        from rdkit.Chem import QED, Crippen
 
         from oracles import CachedOracle
 
@@ -322,13 +329,17 @@ class ScoringFunction:
         """
         Score without charging the budget, for the reporting samples.
 
-        The budget counts molecules scored *during optimization*. Every budget
-        checkpoint is then sampled and scored for reporting, and those
-        scorings are not part of what the campaign spent: a 10,000-call run
-        draws three samples of `eval_sample_size` molecules afterward, so left
-        metered the counter would finish at several times the budget it was
-        supposed to respect, and the oracle call log would stop being the
-        authoritative record of the spend.
+        The budget counts molecules scored *during optimization*. `Workflow`
+        also samples and scores a batch every `rl_eval_every` steps to report
+        the agent's progress, and that batch is not part of what the campaign
+        spent: left metered it both inflates the counter and enters the
+        composite log, so the oracle call log stops being the authoritative
+        record of the spend and the budget curve integrates reporting samples.
+
+        This describes the only caller. The docstring here previously described
+        a post-training pass that sampled every saved checkpoint, which does not
+        exist in the code -- and because it read as though the accounting were
+        already handled, the fact that nothing called this at all went unnoticed.
 
         The cache still fills, so a molecule scored here is free if the
         optimization meets it later. That is correctness, not accounting: the
@@ -336,13 +347,16 @@ class ScoringFunction:
         """
         oracles = list(self._oracles.values())
         previous = [o.metering for o in oracles]
+        was_unmetered = self._unmetered
         for oracle in oracles:
             oracle.metering = False
+        self._unmetered = True
         try:
             yield
         finally:
             for oracle, was in zip(oracles, previous):
                 oracle.metering = was
+            self._unmetered = was_unmetered
 
     @property
     def oracle_calls(self) -> int:
@@ -351,12 +365,44 @@ class ScoringFunction:
 
         With a cached oracle this is the deduplicated unique-molecule count,
         which is the meaningful unit for a budget: re-proposing a molecule the
-        agent has already seen costs nothing.  With no external oracle there is
-        nothing to meter, so the number of molecules scored is reported instead.
+        agent has already seen costs nothing.
+
+        With no external oracle there is nothing to meter, so the count of
+        unique molecules scored under metering stands in. That used to be
+        `n_molecules_scored`, which counts graphs and so counted duplicates and
+        reporting samples both -- neither of which is an oracle call by
+        CLAUDE.md's definition, and the second of which is not optimization
+        spend at all.
         """
         if self._oracles:
             return max(o.call_count for o in self._oracles.values())
-        return self.n_molecules_scored
+        return len(self._composite_seen)
+
+    @property
+    def optimization_records(self) -> list:
+        """
+        The full per-molecule optimization record, one dict per unique molecule.
+
+        Keys: ``oracle_calls``, ``score``, ``smiles`` and ``components``, the
+        last mapping each score component to its own value for that molecule.
+        This is the worker primitive; `optimization_log` is a projection of it.
+
+        It exists because `(calls, score)` alone cannot answer the first
+        question anyone asks of a finished campaign -- *which* molecule scored
+        0.94 at call 3,200, and which component carried it. A six-component
+        geometric mean is zeroed by any one failed component, so a curve that
+        dips tells you nothing about which gate closed; `molecules.smi` is a
+        fresh sample from the best agent and not the trajectory, so the
+        trajectory's molecules were nowhere on disk at all.
+
+        One honest limit: the per-component values here are the desirabilities
+        in [0, 1] that reach the composite, which is what the policy trained
+        on. They are post-`transform`, so the oracle's native quantity -- the
+        pDC50, the docking energy -- is not recoverable from them. That needs
+        the oracle to return its raw value alongside the transformed one, which
+        it does not yet do.
+        """
+        return list(self._composite_log)
 
     @property
     def optimization_log(self) -> list:
@@ -376,7 +422,9 @@ class ScoringFunction:
         so that it exists for a built-in component too, where there is no
         external oracle to ask.
         """
-        return list(self._composite_log)
+        return [
+            (record["oracle_calls"], record["score"]) for record in self._composite_log
+        ]
 
     def compute_score_with_components(
         self,
@@ -463,25 +511,67 @@ class ScoringFunction:
         # remove contribution of improperly-terminated molecules to the score
         final_score = final_score * termination
 
-        self._record_composite(graphs, final_score)
+        self._record_composite(graphs, final_score, component_scores)
 
         return final_score, component_scores
 
-    def _record_composite(self, graphs: list, final_score: torch.Tensor) -> None:
+    def _record_composite(
+        self,
+        graphs: list,
+        final_score: torch.Tensor,
+        component_scores: dict,
+    ) -> None:
         """
-        Append (cumulative_unique_molecules, composite_score) for molecules not
-        scored before.
+        Append one record per molecule not scored before.
 
         Called once per batch, after every masking step, so the logged value is
         the reward the policy saw and not an intermediate.
+
+        Nothing is recorded for a sample scored inside `unmetered()`: the log is
+        the optimization trajectory, and a reporting sample is not part of it.
         """
+        if self._unmetered:
+            return
         smiles = self._graphs_to_smiles(graphs)
         scores = final_score.detach().cpu().tolist()
-        for smi, score in zip(smiles, scores):
+        # One transfer off the device per component for the whole batch, rather
+        # than one per molecule per component.
+        components = {
+            name: tensor.detach().cpu().tolist()
+            for name, tensor in component_scores.items()
+        }
+        for row, (smi, score) in enumerate(zip(smiles, scores)):
             if smi is None or smi in self._composite_seen:
                 continue
             self._composite_seen.add(smi)
-            self._composite_log.append((len(self._composite_seen), float(score)))
+            # The x value is the budget counter the loop enforces, not a second
+            # count maintained here. `len(self._composite_seen)` was a
+            # different number: `unmetered()` stops the oracle's counter but
+            # still fills its cache, so a molecule first scored in an
+            # `rl_eval_every` reporting batch is a free cache hit when
+            # optimization meets it later -- `call_count` never counts it while
+            # this set does. The two therefore drifted apart by the
+            # eval-sample overlap, which a converging agent makes large, and
+            # `compute_at_budget_metrics` and `compute_auc_top10` slice and
+            # integrate against this axis. So `best_at_10k` could include a
+            # molecule scored after the enforced budget, `best_at_1k` was taken
+            # over fewer than 1,000 real calls, and `vs_delta_top10_at_*`
+            # compared against a screening baseline truncated at the literal
+            # budget -- the matched-budget premise the comparison rests on.
+            #
+            # Every molecule of one batch shares the post-batch count, which
+            # the trapezoid integration and the three coarse reported budgets
+            # are both far too wide to notice.
+            self._composite_log.append(
+                {
+                    "oracle_calls": self.oracle_calls,
+                    "score": float(score),
+                    "smiles": smi,
+                    "components": {
+                        name: float(values[row]) for name, values in components.items()
+                    },
+                }
+            )
 
     def get_contributions_to_score(self, graphs: list) -> list:
         """
@@ -498,12 +588,22 @@ class ScoringFunction:
         """
         contributions_to_score = []
 
+        # Canonicalized once for the whole batch rather than once per oracle
+        # component. This call used to sit inside the loop below, so the
+        # six-component battery reward ran six full passes of MolToSmiles over
+        # the batch where one does -- and MolToSmiles is the expensive half for
+        # a PROTAC-sized molecule, since the oracles memoize their own
+        # canonicalization but not this.
+        smiles = self._graphs_to_smiles(graphs)
+
         for score_component in self.score_components:
             if score_component in self._oracles:
                 # First, so a built-in registered as a cached oracle is metered
-                # rather than falling through to an inline branch below.
+                # rather than falling through to an inline branch below. A
+                # second `elif score_component in self._oracles` branch used to
+                # sit after the inline ones, testing the identical condition and
+                # therefore unreachable; it was a verbatim copy of this one.
                 oracle = self._oracles[score_component]
-                smiles = self._graphs_to_smiles(graphs)
                 if (
                     self._modulation.enabled
                     and self._modulation.is_configured(score_component)
@@ -534,7 +634,7 @@ class ScoringFunction:
                 # a 1-atom graph scored -2.0, and with two negative components
                 # the product flips positive -- a bad molecule earning a good
                 # reward.  A score is a value in [0, 1]; distance beyond the
-                # window is simply "no credit".
+                # window is "no credit".
                 score = torch.clamp(
                     torch.ones(self.n_graphs, device=self.device)
                     - torch.abs(n_nodes - target_size) / (max_nodes - target_size),
@@ -543,76 +643,27 @@ class ScoringFunction:
 
                 contributions_to_score.append(score)
 
-            elif score_component.startswith("logp_target="):
-                # Crippen logP driven toward a target value rather than
-                # maximized.  Lipophilicity is not monotonically desirable:
-                # degraders in particular tend to sit well above the drug-like
-                # window, so the useful objective is to reach a value, not to
-                # exceed it.  The +/- 5 log-unit window is a convention, not a
-                # principled choice; it is wide enough that a randomly
-                # initialized model still receives gradient signal.
-                target_logp = float(score_component.split("=", 1)[1])
-                window = 5.0
-
-                values = []
-                for graph in graphs:
-                    try:
-                        values.append(Crippen.MolLogP(graph.molecule))
-                    except (ValueError, RuntimeError, AttributeError, TypeError):
-                        # invalid graphs decode to None; they are zeroed by the
-                        # validity mask anyway
-                        values.append(target_logp - window)
-                logp = torch.tensor(values, device=self.device, dtype=torch.float32)
-                score = torch.clamp(
-                    1.0 - torch.abs(logp - target_logp) / window, min=0.0
-                )
-
-                contributions_to_score.append(score)
-
-            elif score_component == "QED":
-                mols = [graph.molecule for graph in graphs]
-
-                # compute the QED score for each molecule (if possible)
-                qed = []
-                for mol in mols:
-                    try:
-                        qed.append(QED.qed(mol))
-                    except (ValueError, RuntimeError):
-                        qed.append(0.0)
-                score = torch.tensor(qed, device=self.device)
-
-                contributions_to_score.append(score)
+            # There are no inline `QED` or `logp_target=` branches. `__init__`
+            # runs `_register_builtin_oracles`, which wraps both in a
+            # `CachedOracle` for every job that names them, and the
+            # `score_component in self._oracles` test above is first and
+            # therefore always wins. The two branches that used to sit here
+            # were a second, slightly different implementation of two live
+            # scorers -- the dead QED one built a float64 tensor straight from
+            # `graph.molecule` where the live one re-parses the SMILES -- which
+            # is the drift the comment on that first branch describes for the
+            # duplicate deleted before them.
 
             elif "activity" in score_component and score_component in self.qsar_models:
                 # Membership in `qsar_models` is part of the condition, matching
                 # `_is_builtin`.  Matching on the substring alone would capture
                 # an oracle named e.g. "EGFR_activity" -- which passes component
-                # validation, since it IS a declared oracle -- and then raise a
+                # validation, since it is a declared oracle -- and then raise a
                 # KeyError here on the first scored batch.
                 mols = [graph.molecule for graph in graphs]
                 qsar_model = self.qsar_models[score_component]
                 score = self.compute_activity(mols, qsar_model)
 
-                contributions_to_score.append(score)
-
-            elif score_component in self._oracles:
-                oracle = self._oracles[score_component]
-                smiles = self._graphs_to_smiles(graphs)
-                # Only pay for the uncertainty estimate when something will use
-                # it: for a docking oracle it costs several extra pose searches
-                # per molecule.
-                if (
-                    self._modulation.enabled
-                    and self._modulation.is_configured(score_component)
-                    and oracle.supports_uncertainty
-                ):
-                    scores_list, uncertainties = oracle.predict_with_uncertainty(smiles)
-                    self._component_uncertainty[score_component] = uncertainties
-                else:
-                    scores_list = oracle(smiles)
-                score = torch.tensor(
-                    scores_list, device=self.device, dtype=torch.float32
-                )
                 contributions_to_score.append(score)
 
             else:
@@ -659,23 +710,34 @@ class ScoringFunction:
         -------
             activity (list) : Contains predicted activities for input molecules.
         """
-        n_mols = len(mols)
-        activity = torch.zeros(n_mols, device=self.device)
+        # Imported here, not at module scope: graphinvent is importable with only
+        # src/graphinvent on the path, and a module-level import of metrics
+        # breaks that. Hoisted out of the per-molecule loop, where it was
+        # re-executed once per molecule.
+        from metrics._core import morgan
 
-        for idx, mol in enumerate(mols):
-            try:
-                # Imported here, not at module scope: graphinvent is importable
-                # with only src/graphinvent on the path, and a module-level
-                # import of metrics breaks that.
-                from metrics._core import morgan
+        # An invalid graph decoding to None is the one routine case, and it is
+        # tested for rather than caught. Catching ValueError, RuntimeError,
+        # AttributeError and TypeError around the whole body meant that a
+        # surrogate raising on every molecule -- a feature-width mismatch, a
+        # pickle from a different sklearn, a model with no `predict_proba` --
+        # left every activity at 0.0, so the campaign reported that it never
+        # found an active compound instead of reporting that the oracle was
+        # broken. The two look identical in `metrics.json`.
+        activity = torch.zeros(len(mols), device=self.device)
+        scorable = [(idx, mol) for idx, mol in enumerate(mols) if mol is not None]
+        if not scorable:
+            return activity
 
-                fingerprint = morgan(mol)
-                ecfp4 = np.zeros((2048,))
-                DataStructs.ConvertToNumpyArray(fingerprint, ecfp4)
-                activity[idx] = activity_model.predict_proba([ecfp4])[0][1]
-            except (ValueError, RuntimeError, AttributeError, TypeError):
-                # TypeError covers Boost's ArgumentError, raised when `mol` is
-                # None -- which is routine, since invalid graphs decode to None.
-                pass  # activity[idx] will remain 0.0
+        features = np.zeros((len(scorable), 2048))
+        for row, (_idx, mol) in enumerate(scorable):
+            DataStructs.ConvertToNumpyArray(morgan(mol), features[row])
 
+        # One call for the batch. Per-molecule `predict_proba` on a single
+        # 1x2048 row is almost all sklearn validation overhead, and this runs
+        # twice per learning step for 200 steps.
+        probabilities = activity_model.predict_proba(features)[:, 1]
+        activity[[idx for idx, _mol in scorable]] = torch.tensor(
+            probabilities, dtype=activity.dtype, device=self.device
+        )
         return activity

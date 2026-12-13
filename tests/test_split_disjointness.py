@@ -12,7 +12,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import h5py
 import pytest
 import yaml
 from rdkit import Chem, RDLogger
@@ -127,6 +126,7 @@ def test_no_subgraph_derives_from_another_splits_molecule(preprocessed):
             "job_dir": str(preprocessed),
         }
     )
+    from BlockDatasetLoader import HDFDataset
     from MolecularGraph import PreprocessingGraph
 
     def fingerprint(nodes, edges) -> bytes:
@@ -141,15 +141,76 @@ def test_no_subgraph_derives_from_another_splits_molecule(preprocessed):
             graph = PreprocessingGraph(
                 constants=constants, molecule=Chem.MolFromSmiles(smiles)
             )
-            for i in range(graph.get_decoding_route_length()):
-                (nodes, edges), _ = graph.get_decoding_route_state(subgraph_idx=i)
+            for (nodes, edges), _ in graph.get_decoding_route():
                 own_subgraphs.add(fingerprint(nodes, edges))
 
-        with h5py.File(preprocessed / f"{split}.h5", "r") as f:
-            stored = [fingerprint(n, e) for n, e in zip(f["nodes"][:], f["edges"][:])]
+        # Through `HDFDataset` rather than h5py: `edges` is stored sparsely, so
+        # reading the dataset by name would compare a COO entry table against a
+        # dense subgraph.
+        dataset = HDFDataset(str(preprocessed / f"{split}.h5"))
+        stored_nodes, stored_edges, _ = dataset[:]
+        stored = [
+            fingerprint(n, e)
+            for n, e in zip(stored_nodes.numpy(), stored_edges.numpy())
+        ]
 
         foreign = [row for row in stored if row not in own_subgraphs]
         assert not foreign, (
             f"{len(foreign)} of {len(stored)} subgraphs in {split}.h5 do not "
             f"come from any molecule in {split}.smi"
+        )
+
+
+def test_ring_free_molecules_do_not_all_land_in_one_split():
+    """
+    The bug: `MurckoScaffoldSmiles` returns the empty string for a molecule with
+    no ring system, and `_scaffold_split_indices` collected all of them under
+    that one key. One group means one split, and since `_assign_groups` fills
+    train from the largest group first and the acyclic group is always the
+    largest, every acyclic molecule landed in train.
+
+    Measured on the committed 115,714-molecule Batt-SLM corpus, 62,737
+    molecules (54.2%) are acyclic and validation and test contained NONE of
+    them: `fcd` against a cyclic-only reference, `nll_test` not comparable to
+    `nll_train`, and checkpoint selection against a validation set missing the
+    acyclic acetals the solvent campaign searches for.
+
+    `_warhead_scaffold_split_indices` already handled this case, so the two
+    split strategies in one module disagreed.
+    """
+    for path in (REPO_ROOT / "src" / "graphinvent", REPO_ROOT / "src"):
+        if str(path) not in sys.path:
+            sys.path.insert(0, str(path))
+    from DataProcessor import _scaffold_split_indices
+
+    # Two thirds acyclic, like a solvent corpus, with distinct ring systems so
+    # the cyclic molecules do not themselves form one group.
+    acyclic = [f"CCOC(=O)O{'C' * (i % 5 + 1)}" for i in range(60)]
+    acyclic += [f"{'C' * (i % 6 + 2)}OCCOC" for i in range(60)]
+    cyclic = [
+        f"c1ccccc1{'C' * (i % 7 + 1)}O" if i % 2 else f"C1CCCCC1{'C' * (i % 7 + 1)}O"
+        for i in range(60)
+    ]
+    smiles = acyclic + cyclic
+    # Ring-free by the same definition the splitter uses: an empty Murcko
+    # scaffold.
+    from rdkit.Chem.Scaffolds import MurckoScaffold
+
+    ring_free = {
+        i
+        for i, s in enumerate(smiles)
+        if MurckoScaffold.MurckoScaffoldSmiles(mol=Chem.MolFromSmiles(s)) == ""
+    }
+    assert len(ring_free) > len(smiles) // 2, "the fixture is mostly acyclic"
+
+    train, valid, test = _scaffold_split_indices(smiles, 0.8, 0.1, 0)
+
+    assert not (set(train) & set(valid)), "splits stay disjoint"
+    assert not (set(train) & set(test))
+    assert not (set(valid) & set(test))
+
+    for name, split in (("validation", valid), ("test", test)):
+        assert set(split) & ring_free, (
+            f"the {name} split contains no ring-free molecule, so every acyclic "
+            "molecule went to train -- the empty-scaffold group is back"
         )

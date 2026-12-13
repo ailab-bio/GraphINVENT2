@@ -11,7 +11,7 @@ round up to the hour. The per-unit costs are the ones measured on a 10-core
 Apple M-series laptop CPU and recorded in RUN.md and in
 manuscript/experiment-plan.md. Nothing here has been measured on a GPU.
 
-**Every number this prints is a CPU extrapolation.** On a GPU the training
+Every number this prints is a CPU extrapolation. On a GPU the training
 jobs will finish well inside it and the generation jobs will not gain nearly as
 much, since generation is a sequential autoregressive loop with a Python-level
 graph-to-molecule decode. That asymmetry is why a CPU extrapolation is the

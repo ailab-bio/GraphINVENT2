@@ -73,17 +73,6 @@ def _label_and_save(fig, axes, results_dir: str, name: str):
     return paths
 
 
-def _heavy_atoms(smiles: list) -> list:
-    from rdkit import Chem
-
-    counts = []
-    for smi in smiles:
-        mol = Chem.MolFromSmiles(smi)
-        if mol is not None:
-            counts.append(mol.GetNumHeavyAtoms())
-    return counts
-
-
 def preprocess_figures(results_dir: str, splits: dict, max_nodes, strategy, seed):
     """
     (a) the heavy-atom distribution with `max_nodes` marked, and (b) the
@@ -92,6 +81,19 @@ def preprocess_figures(results_dir: str, splits: dict, max_nodes, strategy, seed
     `max_nodes` is marked because it is the one preprocessing parameter taken
     from the data rather than chosen, and a distribution with a tail past the
     line is molecules the representation cannot hold.
+
+    Args:
+    ----
+        splits : split name -> heavy-atom count per molecule in that split.
+
+    Counts and not SMILES. This took SMILES and recomputed the counts with
+    `MolFromSmiles`, which silently drew a figure from nonsense for any corpus
+    that is not SMILES: the caller read the split file line by line and took
+    each line's first token, so a three-molecule SDF split yielded 211
+    "molecules" -- molecule names, the string `RDKit`, atom symbols and block
+    counts -- and the figure reported a heavy-atom distribution over all of
+    them. A connection-table corpus has no SMILES by design, so the caller
+    parses the split properly and hands over what this actually plots.
     """
 
     if not any(splits.values()):
@@ -99,7 +101,7 @@ def preprocess_figures(results_dir: str, splits: dict, max_nodes, strategy, seed
         return []
     fig, axes = _grid(2)
 
-    counts = _heavy_atoms([s for split in splits.values() for s in split])
+    counts = [n for split in splits.values() for n in split]
     axes[0].hist(counts, bins=40)
     if max_nodes:
         axes[0].axvline(float(max_nodes), linestyle="--", color=DARK_SLATE)
@@ -254,7 +256,23 @@ def generate_figures(
     if not stages:
         _skip("generation funnel", "metrics.json carries none of the funnel counts")
 
-    similarities = _max_similarities(generated_smiles, training_smiles)
+    # The same memoized computation `near_duplicate_rate` used, not a second
+    # implementation of it. This is the most expensive metric in the repository
+    # -- roughly 2.1e8 Tanimoto comparisons at reporting scale -- and the local
+    # copy that used to live here could not hit `_core`'s memo, because the memo
+    # keys on the canonicalized reference list while this function was handed
+    # the raw one. So the whole thing ran twice per job, the second time to draw
+    # a histogram. `training_smiles` arrives canonicalized and sorted for that
+    # reason; see the caller.
+    from ._core import max_similarity_to_reference
+
+    similarities = [
+        value
+        for value in max_similarity_to_reference(
+            sorted(set(generated_smiles)), training_smiles
+        )
+        if value is not None
+    ]
     if not similarities:
         _skip(
             "training-similarity",
@@ -303,28 +321,6 @@ def generate_figures(
         _draw_property_panel(next(axes), properties)
 
     return _label_and_save(fig, fig.axes, results_dir, "generation")
-
-
-def _max_similarities(generated: list, reference: list) -> list:
-    """Each generated molecule's maximum ECFP4 Tanimoto to the reference set."""
-    from rdkit import Chem, DataStructs
-
-    from ._core import ecfp4
-
-    reference_fps = []
-    for smi in reference:
-        mol = Chem.MolFromSmiles(smi)
-        if mol is not None:
-            reference_fps.append(ecfp4(mol))
-    if not reference_fps:
-        return []
-    out = []
-    for smi in sorted(set(generated)):
-        mol = Chem.MolFromSmiles(smi) if smi else None
-        if mol is None:
-            continue
-        out.append(max(DataStructs.BulkTanimotoSimilarity(ecfp4(mol), reference_fps)))
-    return out
 
 
 PROPERTY_PANEL = [

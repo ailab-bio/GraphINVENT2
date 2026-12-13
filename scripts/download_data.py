@@ -45,7 +45,7 @@ ZINC250K_URL = (
 # The synthetic PROTAC library, the base corpus for the PROTAC prior: 1,298,401
 # recombinant degraders released with PROTAC-Splitter. Open access, MIT, no
 # authentication. It carries POI ligand, linker and E3 binder substructures but
-# NO target-protein annotation, so it is a distribution-matching corpus only and
+# No target-protein annotation, so it is a distribution-matching corpus only and
 # nothing conditional can be trained on it.
 #
 # This is a download and not an enumeration. scripts/protac-enumerate-library.py
@@ -60,7 +60,27 @@ PROTAC_SPLITTER_ZENODO = (
     "https://zenodo.org/api/records/15797310/files/Datasets.zip/content"
 )
 
+# MCD, the Macrocycle and Cage Database: 6,679 macrocycles and 1,260 organic
+# cages, solvent-stripped and geometry-optimized by its authors. The base corpus
+# for the coordination cage prior.
+#
+# It contains no metals, which is the whole of what the cage prior can and cannot
+# learn: large rings, convergent binding sites and enclosed volume at the right
+# size, and nothing at all about a coordination environment. See the cage row of
+# CLAUDE.md's starting-convention table.
+#
+# Served through GitHub's LFS media host, so the /raw/ URL 302-redirects; urllib
+# follows it. 59.6 MB at retrieval.
+#
+# Pinned to the commit that added the archive rather than to `main`, for the
+# reason the Batt-SLM pin exists: a moving ref means a later run silently
+# fetches a different corpus, and every number derived from the cage prior is
+# traceable to this snapshot. The sha256 in the manifest is the second guard.
+MCD_COMMIT = "e1612989a86ad14d16b58a537e256e7a015c7994"
+MCD_URL = "https://github.com/siyuanyang11/MCD/raw/" + MCD_COMMIT + "/MCD_240611.zip"
+
 SOURCES = {
+    "mcd": ("data/raw/mcd", [(MCD_URL, "MCD_240611.zip")]),
     "tpddb": ("data/raw/tpddb", [(TPDDB_BASE + name, name) for name in TPDDB_FILES]),
     "zinc": ("data/raw/zinc", [(ZINC250K_URL, "250k_rndm_zinc_drugs_clean_3.csv")]),
     "protac_splitter": (
@@ -174,7 +194,7 @@ def fetch_from_git(url: str, dest: Path) -> bytes:
             raise SystemExit(
                 f"{path} is a Git LFS object and git-lfs is not installed.\n"
                 "Install it (brew install git-lfs, or the cluster's module). "
-                "Everything except the DFT-labelled subset works without it, "
+                "Everything except the DFT-labeled subset works without it, "
                 "so --source battslm can be deferred rather than skipped."
             )
         subprocess.run(

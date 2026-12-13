@@ -154,22 +154,24 @@ eval_sample_size: 20
 ```
 
 The run stops when the budget is spent rather than after a fixed number of steps, and it checkpoints at the
-oracle counts you name so you can evaluate the model as it was at a given spend. It writes two extra files:
+oracle counts you name so you can evaluate the model as it was at a given spend. It writes one extra file:
 
 ```
 results/optimization_log.jsonl        (cumulative_unique_molecules, composite_score) per molecule
-results/oracle_eval.csv               one row per evaluated checkpoint
-results/checkpoint_100_samples.smi    molecules from the checkpoint at 100 calls
 ```
 
 `optimization_log.jsonl` is the authoritative record of the budget spent and the input the budget curves are
 computed from.
 
-Two cautions on this path. The post-training checkpoint evaluation scores `eval_sample_size` molecules through
-the same scoring function *after* the budget is exhausted, so the live call counter overshoots the budget the run
-was supposed to respect; `optimization_log.jsonl` is written before that evaluation and is unaffected. And the
-scheduler is sized from an estimate of how many steps the budget allows, while the loop counts unique molecules,
-so the two can disagree on a long run.
+A post-training `oracle_eval.csv`, one row per milestone checkpoint, used to be written here and is gone as of
+2026-10-29. Nothing read it, four of its eleven columns were structurally empty, and producing it generated
+`eval_sample_size` molecules per milestone *after* the budget was exhausted — 20,000 sequential decodes at the
+default settings, for a file no script consumed. Its validity and uniqueness were also a second implementation
+of two core metrics, which `CLAUDE.md` allows exactly one of. To evaluate a milestone checkpoint, point a
+`generate` job at it; that is the seam that produces a `metrics.json` comparable with every other job's.
+
+One caution remains on this path: the scheduler is sized from an estimate of how many steps the budget allows,
+while the loop counts unique molecules, so the two can disagree on a long run.
 
 ## Your own objective
 

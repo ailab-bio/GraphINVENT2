@@ -20,23 +20,10 @@ import util
 from Analyzer import Analyzer
 from MolecularGraph import PreprocessingGraph
 from parameters.config import constants
-from tqdm import tqdm
 
 # ---------------------------------------------------------------------------
 # Dataset splitting — module-level functions
 # ---------------------------------------------------------------------------
-
-
-def _read_smiles(path: Path) -> List[str]:
-    """Read one SMILES per line; skip blank lines and comment lines."""
-    smiles = []
-    with open(path, "r") as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith("#"):
-                continue
-            smiles.append(line.split()[0])  # first token is the SMILES
-    return smiles
 
 
 def _write_smiles(smiles: List[str], path: Path) -> None:
@@ -161,11 +148,15 @@ def _random_split_indices(
     n_train = int(round(n * train_frac))
     n_valid = int(round(n * valid_frac))
 
-    return (
-        indices[:n_train],
-        indices[n_train : n_train + n_valid],
-        indices[n_train + n_valid :],
+    train_idx = indices[:n_train]
+    valid_idx = indices[n_train : n_train + n_valid]
+    test_idx = indices[n_train + n_valid :]
+
+    # `random` groups nothing, so every molecule is its own group.
+    _require_nonempty_splits(
+        train_idx, valid_idx, test_idx, n, n, "random", train_frac, valid_frac
     )
+    return train_idx, valid_idx, test_idx
 
 
 def _scaffold_split_indices(
@@ -197,15 +188,72 @@ def _scaffold_split_indices(
     from rdkit.Chem.Scaffolds import MurckoScaffold
 
     groups: dict = {}
+    n_ungrouped = 0
     for i, smi in enumerate(smiles):
         mol = Chem.MolFromSmiles(smi)
         if mol is None:
             raise ValueError(f"RDKit cannot parse SMILES on line {i + 1}: {smi}")
         scaffold = MurckoScaffold.MurckoScaffoldSmiles(mol=mol, includeChirality=False)
-        groups.setdefault(scaffold, []).append(i)
+        if not scaffold:
+            # A molecule with no ring system has no Murcko scaffold, and RDKit
+            # returns the empty string for it rather than failing. Collecting
+            # those under one key made every acyclic molecule in the corpus a
+            # single group, which is always the largest, and `_assign_groups`
+            # fills train from the largest group first -- so the whole of it
+            # landed in train. Measured on the 115,714-molecule Batt-SLM corpus,
+            # 62,737 molecules (54.2%) are acyclic, and validation and test came
+            # out with none of them at all: `fcd` against a cyclic-only
+            # reference, `nll_test` not comparable to `nll_train`, and
+            # checkpoint selection against a split missing the acyclic acetals
+            # the solvent campaign is searching for. Its own group, keyed on the
+            # molecule, so it cannot silently join another molecule's.
+            n_ungrouped += 1
+            groups.setdefault(f"__no_scaffold__{smi}", []).append(i)
+        else:
+            groups.setdefault(scaffold, []).append(i)
 
-    print(f"  {len(groups)} distinct Bemis-Murcko scaffolds.", flush=True)
-    return _assign_groups(groups, len(smiles), train_frac, valid_frac, seed)
+    print(
+        f"  {len(groups)} distinct Bemis-Murcko scaffolds "
+        f"({n_ungrouped} molecules with no ring system, each its own group).",
+        flush=True,
+    )
+    return _assign_groups(
+        groups, len(smiles), train_frac, valid_frac, seed, split_type="scaffold"
+    )
+
+
+def _require_nonempty_splits(
+    train_idx: List[int],
+    valid_idx: List[int],
+    test_idx: List[int],
+    n: int,
+    n_groups: int,
+    split_type: str,
+    train_frac: float,
+    valid_frac: float,
+) -> None:
+    """
+    Raise if the assignment left train, validation or test with no molecules.
+
+    An empty split was written as a zero-length .smi file, and the job then died
+    where the loader opened it, with `OSError: File error: Invalid input file
+    .../valid.smi` and nothing about splitting -- which sends the reader looking
+    for a corrupt file instead of for a fraction that could not be met. Groups
+    are assigned whole and largest first, so a corpus with few groups, or one
+    whose largest group holds most of it, exhausts the molecules before
+    validation or test is reached.
+    """
+    if train_idx and valid_idx and test_idx:
+        return
+    raise ValueError(
+        f"The {split_type} split left a split empty: {len(train_idx)} train / "
+        f"{len(valid_idx)} valid / {len(test_idx)} test, from {n} molecules in "
+        f"{n_groups} group(s), at train_frac {train_frac} and valid_frac "
+        f"{valid_frac} (test_frac {1.0 - train_frac - valid_frac:.3g}).\n"
+        "Every split has a job that reads it, so none of the three may be "
+        "empty. Use more molecules, change the fractions, or choose a "
+        "split_type whose groups are smaller than the split they have to fill."
+    )
 
 
 def _assign_groups(
@@ -214,6 +262,7 @@ def _assign_groups(
     train_frac: float,
     valid_frac: float,
     seed: int,
+    split_type: str,
 ) -> Tuple[List[int], List[int], List[int]]:
     """
     Assign whole groups to train, validation and test, largest group first.
@@ -221,6 +270,10 @@ def _assign_groups(
     Shuffle first, then sort by descending group size. Python's sort is stable,
     so equal-sized groups keep the shuffled order and the tail is a random
     sample of singletons rather than an alphabetical sweep.
+
+    `split_type` names the strategy in the empty-split message only; it is the
+    caller's name for the grouping, which this function cannot infer from the
+    group keys.
     """
     import random as _random
 
@@ -242,6 +295,16 @@ def _assign_groups(
         else:
             test_idx.extend(members)
 
+    _require_nonempty_splits(
+        train_idx,
+        valid_idx,
+        test_idx,
+        n,
+        len(groups),
+        split_type,
+        train_frac,
+        valid_frac,
+    )
     return train_idx, valid_idx, test_idx
 
 
@@ -327,7 +390,14 @@ def _warhead_scaffold_split_indices(
             "of the molecules, so there are no warheads to group by. Check that "
             "this dataset is bifunctional."
         )
-    return _assign_groups(groups, len(smiles), train_frac, valid_frac, seed)
+    return _assign_groups(
+        groups,
+        len(smiles),
+        train_frac,
+        valid_frac,
+        seed,
+        split_type="warhead_scaffold",
+    )
 
 
 def _check_conditioning(
@@ -403,6 +473,168 @@ def _check_conditioning(
         )
 
 
+def split_sdf_file(
+    sdf_file: str,
+    split_dir: str,
+    split_type: str,
+    train_frac: float,
+    valid_frac: float,
+    seed: int,
+    max_n_nodes: int,
+    condition_dim: int = 0,
+) -> int:
+    """
+    Read `sdf_file`, split it, and write train.sdf / valid.sdf / test.sdf into
+    `split_dir`.
+
+    The connection-table counterpart of `split_smiles_file`. It exists because a
+    metal-organic corpus cannot go through SMILES at all -- see
+    `parameters.load` -- so the molecules are carried as `Mol` objects from the
+    file to the splits and never serialized to a string.
+
+    Grouping reuses `_assign_groups`, which only wants a dict of key to member
+    indices and does not care where the keys came from.
+
+    Returns:
+        The number of molecules dropped for exceeding `max_n_nodes`, and the
+        molecule count per split.
+    """
+    sdf_file = Path(sdf_file)
+    split_dir = Path(split_dir)
+    test_frac = 1.0 - train_frac - valid_frac
+
+    if test_frac < 0:
+        raise ValueError(f"train_frac ({train_frac}) + valid_frac ({valid_frac}) > 1.0")
+    if not sdf_file.exists():
+        raise FileNotFoundError(f"sdf_file not found: {sdf_file}")
+    if condition_dim > 0:
+        raise ValueError(
+            f"condition_dim is {condition_dim} and the corpus is an SDF "
+            f"({sdf_file}).\n"
+            "Conditional training reads its condition vector from the property "
+            "columns of a tab-separated SMILES file; there is no SDF property "
+            "convention for it in this repository. Use a SMILES corpus for a "
+            "conditional job, or add one and say so here."
+        )
+
+    print(f"* Reading structures from {sdf_file} ...", flush=True)
+    molecules = load.sdf_molecules(sdf_file)
+    print(f"  {len(molecules)} structures read.", flush=True)
+    if not molecules:
+        raise ValueError(f"{sdf_file} yielded no usable structures.")
+
+    # Deduplicate and drop anything too large, in one pass.
+    #
+    # The key is canonical SMILES where the molecule has one, which covers every
+    # metal-free corpus. A metal complex is keyed on its SDF title instead:
+    # `MolToSmiles` is exactly what cannot be trusted on one, and an SDF corpus
+    # is a set of distinct crystal depositions, so the title is unique by
+    # construction and the only duplicates it would miss are two depositions of
+    # the same compound. That is recorded rather than solved.
+    seen: dict = {}
+    keep: list = []
+    n_oversized = 0
+    n_untitled = 0
+    for index, mol in enumerate(molecules):
+        # `GetNumAtoms`, matching `PreprocessingGraph.__init__`,
+        # `split_smiles_file` and `scan_corpus_features`. Gating on
+        # `GetNumHeavyAtoms` let a structure through that the graph then sized
+        # differently, and the SMILES path has no such gap only because
+        # implicit-H SMILES make the two counts equal.
+        if mol.GetNumAtoms() > max_n_nodes:
+            n_oversized += 1
+            continue
+        has_metal = any(
+            atom.GetSymbol() in constants.dative_acceptors for atom in mol.GetAtoms()
+        )
+        key = None
+        if not has_metal:
+            try:
+                key = rdkit.Chem.MolToSmiles(mol, canonical=True) or None
+            except (ValueError, RuntimeError):
+                key = None
+        if key is None:
+            key = mol.GetProp("_Name") if mol.HasProp("_Name") else ""
+            if not key:
+                key = f"__record_{index}"
+                n_untitled += 1
+        if key in seen:
+            continue
+        seen[key] = index
+        keep.append(index)
+
+    if n_untitled:
+        print(
+            f"  {n_untitled} structures have neither a usable SMILES nor a "
+            "title, so they could not be deduplicated against anything.",
+            flush=True,
+        )
+    kept = [molecules[i] for i in keep]
+    print(
+        f"  {len(kept)} unique structures, {n_oversized} dropped above "
+        f"max_n_nodes {max_n_nodes}.",
+        flush=True,
+    )
+
+    if split_type == "random":
+        train_idx, valid_idx, test_idx = _random_split_indices(
+            len(kept), train_frac, valid_frac, seed
+        )
+    elif split_type == "scaffold":
+        from rdkit.Chem.Scaffolds import MurckoScaffold
+
+        groups: dict = {}
+        for position, mol in enumerate(kept):
+            try:
+                scaffold = MurckoScaffold.MurckoScaffoldSmiles(
+                    mol=mol, includeChirality=False
+                )
+            except (ValueError, RuntimeError):
+                # A metal complex often has no computable Murcko scaffold. Its
+                # own group, as for a ring-free molecule in the SMILES path.
+                scaffold = ""
+            key = scaffold if scaffold else f"__ungrouped_{position}"
+            groups.setdefault(key, []).append(position)
+        train_idx, valid_idx, test_idx = _assign_groups(
+            groups, len(kept), train_frac, valid_frac, seed, split_type
+        )
+    else:
+        raise ValueError(
+            f"split_type: {split_type} is not implemented for an SDF corpus. "
+            "Implemented: random, scaffold.\n"
+            "`warhead_scaffold` decomposes with PROTAC-Splitter, which is a "
+            "bifunctional-degrader model and has no meaning for a cage; "
+            "`custom` is a hook with no implementation."
+        )
+
+    split_dir.mkdir(parents=True, exist_ok=True)
+    for name, indices in (
+        ("train", train_idx),
+        ("valid", valid_idx),
+        ("test", test_idx),
+    ):
+        path = split_dir / f"{name}.sdf"
+        writer = rdkit.Chem.SDWriter(str(path))
+        # Matches the corpus writer; see `scripts/cage-create-dataset.py`.
+        writer.SetKekulize(False)
+        try:
+            for position in indices:
+                writer.write(kept[position])
+        finally:
+            writer.close()
+
+    print(
+        f"  Wrote {len(train_idx)} train / {len(valid_idx)} valid / "
+        f"{len(test_idx)} test structures to {split_dir}/",
+        flush=True,
+    )
+    return n_oversized, {
+        "train": len(train_idx),
+        "valid": len(valid_idx),
+        "test": len(test_idx),
+    }
+
+
 def split_smiles_file(
     smiles_file: str,
     split_dir: str,
@@ -441,7 +673,8 @@ def split_smiles_file(
                       apart cannot land in two different splits.
 
     Returns:
-        The number of molecules dropped for exceeding `max_n_nodes`.
+        The number of molecules dropped for exceeding `max_n_nodes`, and the
+        molecule count per split.
     """
     smiles_file = Path(smiles_file)
     split_dir = Path(split_dir)
@@ -575,52 +808,71 @@ def split_smiles_file(
         f"molecules to {split_dir}/",
         flush=True,
     )
-    return n_oversized
+    # The counts go back to the caller rather than being recounted from the
+    # files later. `write_preprocessing_parameters` used to count LINES of
+    # `<split>.smi`, which is one too many whenever the split carries a
+    # property header and zero for a corpus that is not SMILES at all.
+    return n_oversized, {
+        "train": len(train_smi),
+        "valid": len(valid_smi),
+        "test": len(test_smi),
+    }
 
 
-def _dataset_dtype(name: str) -> np.dtype:
-    """
-    Storage dtype for an HDF5 dataset.
+# The HDF5 layout. `nodes` is dense, one row per subgraph; `edges` and the
+# action probabilities are ragged, stored as a flat table of entries plus one
+# int64 offset per row, so a row's cost follows its real bond count instead of
+# `max_n_nodes`.
+#
+# Dense storage did not reach the sizes this project needs. A subgraph's
+# adjacency is `max_n_nodes^2 x n_edge_features` whatever the molecule, so cost
+# grows with the DECLARED maximum and occupancy falls as the square: a 300-node
+# graph with 460 bonds fills 0.3% of its adjacency tensor, and its
+# action-probability vector is one-hot. One row went from about 604 KB to about
+# 10 KB, which is the difference between a 60 GB loader block and a 1 GB one.
+#
+# `nodes` stays dense because it is `max_n_nodes x n_node_features` bytes -- 4.5 KB
+# at 300 nodes, under 1% of the old row -- and the model's readout wants it
+# dense anyway, so sparsifying it would buy a rounding error and cost a
+# scatter.
+DENSE_DATASETS = ("nodes", "condition_vector")
+RAGGED_DATASETS = ("edges", "action_probs")
 
-    `nodes`/`edges` are one-hot, so int8 suffices.  `action_probs` accumulates a
-    COUNT each time an identical subgraph is deduplicated into an existing row,
-    which routinely exceeds int8's 127 for the small subgraphs many molecules
-    share; those counts were silently clipped, corrupting the relative action
-    weights the row encodes.
-    """
-    if name == "condition_vector":
-        return np.dtype("float32")
-    if name == "action_probs":
-        return np.dtype("int16")
-    return np.dtype("int8")
+# Dataset name -> storage dtype.
+#
+# `nodes` is one-hot, so int8 suffices. An `edges` entry is (node_i, node_j,
+# bond_type), and the node indices are bounded by `max_n_nodes`, which
+# `config.MAX_N_NODES_LIMIT` holds inside int16. An `action_probs` index runs up
+# to `dim_action_probs`, past int16 at any useful size, so it is int32; its
+# count accumulates once per deduplicated subgraph and is bounded by
+# `batch_size`, which `save_group` checks against int16.
+DATASET_DTYPES = {
+    "nodes": np.dtype("int8"),
+    "condition_vector": np.dtype("float32"),
+    "edges_entries": np.dtype("int16"),
+    "edges_offset": np.dtype("int64"),
+    "action_probs_index": np.dtype("int32"),
+    "action_probs_count": np.dtype("int16"),
+    "action_probs_offset": np.dtype("int64"),
+}
 
-
-def _row_bytes(shape: tuple, dtype: np.dtype) -> int:
-    """Uncompressed size of one row of a dataset with this shape and dtype."""
-    return max(1, int(np.prod(shape[1:])) * dtype.itemsize)
-
-
-def _copy_block_rows(dataset: h5py.Dataset) -> int:
-    """
-    Rows of *dataset* to copy at once, sized to about 64 MB.
-
-    One row of a 72-node `edges` dataset is 20 KB, so a fixed row count is
-    either wasteful or useless depending on `max_n_nodes`.
-    """
-    return max(1, (64 << 20) // _row_bytes(dataset.shape, dataset.dtype))
+# Target size of one compressed chunk. A chunk has to be a few hundred kilobytes
+# for gzip to find anything, and these arrays are mostly zeros or small
+# integers.
+CHUNK_TARGET_BYTES = 1 << 20
 
 
 def _chunk_shape(shape: tuple, dtype: np.dtype) -> tuple:
     """
-    Chunk shape for a compressed dataset: whole rows, about 4 MB per chunk.
+    Chunk shape for a compressed dataset: whole rows, about 1 MB per chunk.
 
     Chunks are whole rows so that reading row i decompresses only chunks that
     are entirely wanted; the loader reads long contiguous spans, so there is no
-    read amplification. A chunk has to be a few megabytes for gzip to find
-    anything, and these arrays are mostly zeros.
+    read amplification.
     """
-    rows = max(1, (4 << 20) // _row_bytes(shape, dtype))
-    return (min(rows, shape[0]), *shape[1:])
+    row_bytes = max(1, int(np.prod(shape[1:])) * dtype.itemsize)
+    rows = max(1, CHUNK_TARGET_BYTES // row_bytes)
+    return (max(1, min(rows, shape[0])) if shape[0] else rows, *shape[1:])
 
 
 class DataProcessor:
@@ -644,22 +896,82 @@ class DataProcessor:
         self.condition_dim = getattr(constants, "condition_dim", 0)
 
         # When conditioning is enabled, store condition_vector in HDF5.
+        self.dense_names = ["nodes"]
         if self.condition_dim > 0:
-            self.dataset_names = ["nodes", "edges", "action_probs", "condition_vector"]
-        else:
-            self.dataset_names = ["nodes", "edges", "action_probs"]
+            self.dense_names.append("condition_vector")
+
+        # Running entry counts for the two ragged datasets, so a group knows
+        # where to append. Recovered from the offset arrays on restart.
+        self.n_entries = {name: 0 for name in RAGGED_DATASETS}
 
         self.get_dataset_dims()  # creates `self.dims`
 
-        # load the molecules
-        self.molecule_set = load.molecules(self.path)
+        # The SMILES strings and their property columns, read once. The molecule
+        # window each group needs is parsed out of this list in
+        # `get_molecule_subset`, which used to take it by enumerating an
+        # `rdkit.SmilesMolSupplier`: enumeration restarts the supplier at the top
+        # of the file, so every group re-parsed every line before the window it
+        # wanted and the total parse count grew as the square of the corpus. A
+        # group covers `batch_size` subgraphs, which at the default 1,000 and a
+        # mean TPDdb route length of 58.5 is about 17 molecules, so the degrader
+        # corpus took roughly 1,250 whole-file parses to walk once. At a measured
+        # 299 us per molecule that is near an hour of pure re-parsing on 21,407
+        # molecules, and months on the 1,298,401-molecule synthetic library,
+        # which is to say the function could not preprocess it at all.
+        #
+        # An SDF corpus is held as molecules instead, because it is bounded by
+        # how many crystal structures exist. See `parameters.load`.
+        self.is_sdf = load.is_sdf(self.path)
+        self.molecule_list: List = []
+
+        if self.is_sdf:
+            if self.condition_dim > 0:
+                raise ValueError(
+                    f"condition_dim is {self.condition_dim} and {self.path} is "
+                    "an SDF.\n"
+                    "Condition vectors come from the property columns of a "
+                    "tab-separated SMILES file; there is no SDF convention for "
+                    "them here."
+                )
+            self.molecule_list = load.sdf_molecules(self.path)
+            self.smiles = []
+            raw_cond, cond_names = [], []
+        else:
+            self.smiles, raw_cond, cond_names = _read_smiles_with_conditions(
+                Path(self.path)
+            )
+
+        # Two readers see this file and they have to agree row for row:
+        # `parameters.load.molecules`, which hands RDKit the lines and is what
+        # the rest of the pipeline reads a split with, and
+        # `_read_smiles_with_conditions` above, which supplies the SMILES and
+        # the condition vectors paired by position. They detect the header
+        # differently -- `"SMILES" in first_line` against a case-insensitive
+        # comparison of the first column -- so a file headed `smiles` is one row
+        # longer to one of them than to the other. Nothing downstream would
+        # notice: the condition vectors come out the right shape and merely
+        # belong to the next molecule each, all the way to the end of the file.
+        # Only the SMILES path has two readers to disagree; an SDF is read once.
+        n_rows_rdkit = (
+            len(self.smiles) if self.is_sdf else len(load.molecules(self.path))
+        )
+        if n_rows_rdkit != len(self.smiles):
+            raise ValueError(
+                f"The two readers of {self.path} disagree on how many molecules "
+                f"it holds: parameters.load.molecules sees {n_rows_rdkit} and "
+                f"_read_smiles_with_conditions sees {len(self.smiles)}.\n"
+                "They differ over the header line or over blank and commented "
+                "lines, and the condition vectors are paired with the molecules "
+                "by position, so each molecule would carry another molecule's "
+                "property values. Write the header as 'SMILES' and remove blank "
+                "and commented lines."
+            )
 
         # Load condition vectors when conditioning is enabled.
         # condition_vectors[i] is a float32 array of shape (condition_dim,) for
-        # molecule i (matching the order of molecule_set).
+        # the molecule on row i of the file.
         self.condition_vectors: List[np.ndarray] = []
         if self.condition_dim > 0:
-            _, raw_cond, cond_names = _read_smiles_with_conditions(Path(self.path))
             if not raw_cond:
                 raise ValueError(
                     f"condition_dim={self.condition_dim} but no property columns "
@@ -683,28 +995,49 @@ class DataProcessor:
         self.restart_index_file = None
         self.hdf_file = None
         self.dataset_size = None
+        self.parseable_rows: List[int] = []
 
         # get total number of molecules, and total number of subgraphs in their
-        # decoding routes
-        self.n_molecules = len(self.molecule_set)
+        # decoding routes. `get_n_subgraphs` sets `self.n_molecules` to the
+        # number RDKit can parse, which is what every index into the set counts.
         self.total_n_subgraphs = self.get_n_subgraphs()
         print(f"-- {self.n_molecules} molecules in set.", flush=True)
         print(f"-- {self.total_n_subgraphs} total subgraphs in set.", flush=True)
 
     def preprocess(self) -> None:
         """
-        Prepares an HDF file to save three different datasets to it (`nodes`,
-        `edges`, `action probabilities`), and slowly fills it in by looping over all the
-        molecules in the data in groups (or "mini-batches").
+        Prepares an HDF file holding the node features, the edges and the action
+        probabilities, and slowly fills it in by looping over all the molecules
+        in the data in groups (or "mini-batches").
+
+        The file is written compressed in one pass. `nodes` is dense; `edges`
+        and the action probabilities are ragged entry tables with one offset per
+        row, so a row costs what its bond count costs rather than what
+        `max_n_nodes` costs. See the layout note above `DENSE_DATASETS`.
         """
-        chunked_path = f"{self.path[:-3]}h5.chunked"
+        # `train.smi` -> `train.h5`, `train.sdf` -> `train.h5`, written through
+        # a `.partial` and moved into place at the end.
+        #
+        # The move is what makes the write atomic, and it replaces the
+        # atomicity the deleted `.h5.chunked` intermediate provided by
+        # accident: writing the final name in place with mode "w" truncates the
+        # file every downstream job reads, and `resize_datasets` only runs after
+        # the loop breaks, so an interrupted run left a file at its
+        # over-allocated shape with an unwritten zero tail. Nothing detects
+        # that -- `preprocessing.yaml` from the earlier successful run is still
+        # there, `HDFDataset` reads the attributes and `nodes.shape[0]`
+        # happily -- so training would resume on empty graphs with all-zero
+        # targets, which is the same corruption the `init_idx` fix was about.
+        # `util.save_checkpoint` already uses this pattern for checkpoints.
+        final_path = Path(self.path).with_suffix(".h5")
+        hdf_path = f"{final_path}.partial"
         restart_index_file = constants.split_dir + "index.restart"
         resuming = constants.restart and os.path.exists(restart_index_file)
 
         # "a" would reopen a half-written file from a crashed run and then fail
         # in `create_datasets` with "name already exists"; a fresh run must
         # start from an empty file.
-        with h5py.File(chunked_path, "a" if resuming else "w") as self.hdf_file:
+        with h5py.File(hdf_path, "a" if resuming else "w") as self.hdf_file:
             self.restart_index_file = restart_index_file
 
             if resuming:
@@ -727,7 +1060,26 @@ class DataProcessor:
                     # `self.molecule_subset` to the dataset (and if training
                     # set, calculate their properties and add these to
                     # `self.training_set_properties`)
-                    self.get_subgraphs(init_idx=idx)
+                    # Written at the number of rows already written, not at the
+                    # loop's multiple of `batch_size`. `get_subgraphs` flushes
+                    # only on a molecule boundary, so a group almost always
+                    # ends slightly above `batch_size` -- which is deliberate,
+                    # and which made `idx` wrong: each group overwrote the
+                    # previous one's tail, and `resize_datasets` then trimmed
+                    # to `dataset_size`, which counts the rows produced rather
+                    # than the last row written. So every split lost rows off
+                    # the end of each group and gained a contiguous tail of
+                    # rows nothing ever wrote, served to the model as an empty
+                    # graph with an all-zero target. Measured on the committed
+                    # dev_zinc split: 221 of 18,527 train rows, 42 of 2,367
+                    # validation and 16 of 2,381 test, all contiguous at the
+                    # end; it scales as (mean route length / 2) / batch_size,
+                    # so about 3.8% on tpddb_protac at the default batch_size.
+                    # Those rows also reach `nll_*`: an all-zero target
+                    # normalizes to zeros, so the row contributes
+                    # -log(1e-12) = 27.63 to the NLL sum while counting
+                    # nothing toward `n_structures`.
+                    self.get_subgraphs(init_idx=self.dataset_size)
 
                     util.write_last_molecule_idx(
                         last_molecule_idx=self.resume_idx,
@@ -738,7 +1090,8 @@ class DataProcessor:
                 if self.resume_idx >= self.n_molecules:
                     # all molecules have been processed
 
-                    self.resize_datasets()  # remove padding from initialization
+                    # trim to the rows actually written
+                    self.resize_datasets()
                     print("Datasets resized.", flush=True)
 
                     if self.is_training_set:
@@ -753,8 +1106,19 @@ class DataProcessor:
 
                     break
 
-        print("* Resaving datasets compressed.")
-        self.resave_datasets_compressed()
+        # Only now does the split's `.h5` appear, so no job can ever open a
+        # half-written one. There is no second pass over the data: the datasets
+        # are created compressed and resizable, where this used to write an
+        # uncompressed `.h5.chunked` and copy it row-block by row-block into a
+        # gzipped twin, holding both on disk at once -- on a corpus padded to
+        # cage sizes, double a figure already in the hundreds of gigabytes.
+        os.replace(hdf_path, final_path)
+
+        # `missing_ok`: the file is absent when nothing was ever in progress,
+        # for instance an empty split whose loop body never ran, and its
+        # absence is not a failure worth raising on at the end of a successful
+        # job.
+        Path(self.restart_index_file).unlink(missing_ok=True)
 
     def restart_preprocessing_job(self) -> None:
         """
@@ -765,7 +1129,13 @@ class DataProcessor:
             self.resume_idx, self.dataset_size = util.read_last_molecule_idx(
                 restart_file_path=constants.split_dir
             )
-        except (OSError, ValueError):
+        except (OSError, ValueError, IndexError):
+            # IndexError is the one that matters and was missing: the restart
+            # file is two comma-separated integers, and a job killed partway
+            # through writing it leaves a single field, which `np.genfromtxt`
+            # returns as a 0-d array and indexing raises IndexError on. That is
+            # the most likely corruption of this file and it defeated the whole
+            # point of this fallback.
             self.resume_idx, self.dataset_size = 0, 0
         self.skip_collection = bool(
             self.resume_idx == self.n_molecules and self.is_training_set
@@ -783,49 +1153,6 @@ class DataProcessor:
 
         # create a dictionary of empty HDF datasets (`self.dataset`)
         self.create_datasets(hdf_file=self.hdf_file)
-
-    def resave_datasets_compressed(self) -> None:
-        """
-        Resaves the HDF datasets compressed, dropping the initial padding.
-
-        `action_probs` and `edges` are both one-hot and over 99% zeros, and
-        stored dense they are the bulk of the dataset on disk: a 10,000-molecule
-        set at `max_nodes` 120 is over a hundred gigabytes uncompressed. gzip at
-        level 4 with the byte shuffle costs a few minutes once, here, and is
-        decompressed by HDF5 on the loader's own threads afterwards.
-
-        Copied a block of rows at a time. Reading each dataset whole first held
-        all three in memory at once, which on a 72-node dataset is several
-        gigabytes and set the memory ceiling for the whole preprocessing job.
-        """
-        with h5py.File(f"{self.path[:-3]}h5.chunked", "r", swmr=True) as chunked_file:
-            with h5py.File(f"{self.path[:-3]}h5", "w") as output_file:
-                for key in chunked_file:
-                    source = chunked_file[key]
-                    # Must match `create_datasets`; re-casting to int8 here
-                    # silently undid the wider dtype used while writing.
-                    dtype = _dataset_dtype(key)
-                    target = output_file.create_dataset(
-                        key,
-                        shape=source.shape,
-                        dtype=dtype,
-                        chunks=_chunk_shape(source.shape, dtype),
-                        compression="gzip",
-                        compression_opts=4,
-                        # A no-op for the int8 datasets, worth having for the
-                        # int16 `action_probs` and float32 `condition_vector`.
-                        shuffle=True,
-                    )
-                    rows = _copy_block_rows(source)
-                    for start in tqdm(
-                        range(0, source.shape[0], rows), desc=key, leave=False
-                    ):
-                        stop = start + rows
-                        target[start:stop] = source[start:stop]
-
-        # remove the restart file and chunked file (don't need them anymore)
-        os.remove(self.restart_index_file)
-        os.remove(f"{self.path[:-3]}h5.chunked")
 
     def get_subgraphs(self, init_idx: int) -> None:
         """
@@ -868,15 +1195,9 @@ class DataProcessor:
             else:
                 mol_condition = None
 
-            # get the number of decoding graphs
-            n_subgraphs = graph.get_decoding_route_length()
-
-            for new_subgraph_idx in range(n_subgraphs):
-                # `get_decoding_route_state() returns a list of [`subgraph`, `action_probs`],
-                subgraph, action_probs = graph.get_decoding_route_state(
-                    subgraph_idx=new_subgraph_idx
-                )
-
+            # One pass over the whole decoding route; see
+            # `PreprocessingGraph.get_decoding_route`.
+            for subgraph, action_probs in graph.get_decoding_route():
                 if self.condition_dim > 0:
                     # When conditioning is enabled, store every subgraph
                     # separately (no deduplication) so each carries its
@@ -963,56 +1284,99 @@ class DataProcessor:
 
     def create_datasets(self, hdf_file: h5py._hl.files.File) -> None:
         """
-        Creates a dictionary of HDF5 datasets (`self.dataset`).
+        Creates the HDF5 datasets (`self.dataset`), compressed and resizable.
+
+        Compression is set here rather than in a second pass over a finished
+        uncompressed file, because a chunked HDF5 dataset allocates nothing for
+        chunks nobody has written: the generous `total_n_subgraphs` shape below
+        costs no disk until it is filled, and the resize at the end trims the
+        logical shape. Writing compressed from the start therefore removes the
+        intermediate file entirely rather than trading it for anything.
 
         Args:
         ----
             hdf_file (h5py._hl.files.File) : HDF5 file which will contain the datasets.
         """
-        self.dataset = {}  # initialize
+        self.dataset = {}
 
-        for ds_name in self.dataset_names:
-            dtype = _dataset_dtype(ds_name)
-            self.dataset[ds_name] = hdf_file.create_dataset(
-                ds_name,
-                (self.total_n_subgraphs, *self.dims[ds_name]),
-                chunks=True,  # must be True for resizing later
+        # What the loader needs in order to densify a row without importing the
+        # job configuration. Recorded on the file so a split describes itself.
+        hdf_file.attrs["max_n_nodes"] = constants.max_n_nodes
+        hdf_file.attrs["n_node_features"] = constants.n_node_features
+        hdf_file.attrs["n_edge_features"] = constants.n_edge_features
+        hdf_file.attrs["dim_action_probs"] = int(constants.dim_action_probs[0])
+
+        def make(name: str, shape: tuple, dtype: np.dtype) -> h5py.Dataset:
+            return hdf_file.create_dataset(
+                name,
+                shape,
+                maxshape=(None, *shape[1:]),
                 dtype=dtype,
+                chunks=_chunk_shape(shape, dtype),
+                compression="gzip",
+                compression_opts=4,
+                # A no-op for int8, worth having for the wider index and offset
+                # arrays, whose high bytes are near-constant.
+                shuffle=True,
             )
+
+        for name in self.dense_names:
+            self.dataset[name] = make(
+                name,
+                (self.total_n_subgraphs, *self.dims[name]),
+                DATASET_DTYPES[name],
+            )
+
+        # The ragged pair: a flat entry table that grows as groups are appended,
+        # and one offset per row. `offset[i]` is where row i's entries begin and
+        # `offset[n_rows]` is the total, so a row is `entries[offset[i]:offset[i
+        # + 1]]` and the restart path recovers the append position from it.
+        for name in RAGGED_DATASETS:
+            for suffix, width in self.dims[name].items():
+                key = f"{name}_{suffix}"
+                shape = (0, width) if width else (0,)
+                self.dataset[key] = make(key, shape, DATASET_DTYPES[key])
+            key = f"{name}_offset"
+            self.dataset[key] = make(
+                key, (self.total_n_subgraphs + 1,), DATASET_DTYPES[key]
+            )
+            self.dataset[key][0] = 0
 
     def resize_datasets(self) -> None:
         """
-        Resizes the HDF datasets, since much longer datasets are initialized
-        when first creating the HDF datasets (it it is impossible to predict
-        how many graphs will be equivalent beforehand).
+        Trims the datasets to the number of rows actually written.
+
+        Much longer datasets are allocated up front, because how many subgraphs
+        deduplication will merge cannot be predicted. The ragged entry tables
+        need no trimming: they are resized to fit on every append, so they are
+        already exact.
         """
-        for dataset_name in self.dataset_names:
-            try:
-                self.dataset[dataset_name].resize(
-                    (self.dataset_size, *self.dims[dataset_name])
-                )
-            except KeyError:  # `f_term` has no extra dims
-                self.dataset[dataset_name].resize((self.dataset_size,))
+        for name in self.dense_names:
+            self.dataset[name].resize((self.dataset_size, *self.dims[name]))
+        for name in RAGGED_DATASETS:
+            self.dataset[f"{name}_offset"].resize((self.dataset_size + 1,))
 
     def get_dataset_dims(self) -> None:
         """
-        Calculates the dimensions of the node features, edge features, and action probabilities,
-        and stores them as lists in a dict (`self.dims`), where keys are the
-        dataset name.
+        Records the per-row shape of each dense dataset and the entry width of
+        each ragged one, in `self.dims`.
 
         Shapes:
         ------
-            dims["nodes"] : [max N nodes, N atom types + N formal charges]
-            dims["edges"] : [max N nodes, max N nodes, N bond types]
-            dims["action_probs"]  : [action probabilities length = f_add length + f_conn length + f_term length]
+            dims["nodes"]            : (max N nodes, N node features)
+            dims["condition_vector"] : (condition_dim,)
+            dims["edges"]            : {"entries": 3}  -- (node_i, node_j, bond_type)
+            dims["action_probs"]     : {"index": 0, "count": 0}  -- flat, 1-D
         """
         self.dims = {}
-        self.dims["nodes"] = constants.dim_nodes
-        self.dims["edges"] = constants.dim_edges
-        self.dims["action_probs"] = constants.dim_action_probs
+        self.dims["nodes"] = tuple(constants.dim_nodes)
         cond_dim = getattr(constants, "condition_dim", 0)
         if cond_dim > 0:
             self.dims["condition_vector"] = (cond_dim,)
+
+        # A width of 0 means a 1-D dataset of scalars.
+        self.dims["edges"] = {"entries": 3}
+        self.dims["action_probs"] = {"index": 0, "count": 0}
 
     def get_graph(self, mol: rdkit.Chem.Mol) -> PreprocessingGraph:
         """
@@ -1034,63 +1398,82 @@ class DataProcessor:
 
     def get_molecule_subset(self) -> None:
         """
-        Slices `self.molecule_set` into a subset of molecules of size
-        `constants.batch_size`, starting from `self.resume_idx`.
-        `self.n_molecules` is the number of molecules in the full
-        `self.molecule_set`.
+        Fills `self.molecule_subset` with up to `constants.batch_size` molecules
+        from `self.smiles`, starting at `self.resume_idx`.
+
+        `self.resume_idx` and `self.n_molecules` both count only the molecules
+        RDKit can parse, so the window is taken over `self.parseable_rows` and
+        each molecule is parsed from the file row it came from. The condition
+        vectors are indexed by that same file row.
         """
         init_idx = self.resume_idx
-        subset_size = constants.batch_size
+        max_idx = min(init_idx + constants.batch_size, self.n_molecules)
         self.molecule_subset = []
         self.condition_subset = []
-        max_idx = min(init_idx + subset_size, self.n_molecules)
 
-        count = -1
-        for mol_idx, mol in enumerate(self.molecule_set):
-            if mol is not None:
-                count += 1
-                if count < init_idx:
-                    continue
-                elif count >= max_idx:
-                    return self.molecule_subset
-                else:
-                    self.molecule_subset.append(mol)
-                    if self.condition_dim > 0:
-                        self.condition_subset.append(self.condition_vectors[mol_idx])
+        for row in self.parseable_rows[init_idx:max_idx]:
+            if self.is_sdf:
+                self.molecule_subset.append(self.molecule_list[row])
+            else:
+                self.molecule_subset.append(rdkit.Chem.MolFromSmiles(self.smiles[row]))
+            if self.condition_dim > 0:
+                self.condition_subset.append(self.condition_vectors[row])
 
     def get_n_subgraphs(self) -> int:
         """
-        Calculates the total number of subgraphs in the decoding route of all
-        molecules in `self.molecule_set`. Loads training, testing, or validation
-        set. First, the `PreprocessingGraph` for each molecule is obtained, and
-        then the length of the decoding route is trivially calculated for each.
+        Calculates the total number of subgraphs in the decoding routes of all
+        molecules in `self.smiles`, and records in `self.parseable_rows` the file
+        rows RDKit could parse.
+
+        Each decoding action adds one edge, and there is an initial and a final
+        action besides, so `PreprocessingGraph.get_decoding_route_length` is the
+        bond count plus two and the bond count is read straight off the molecule
+        here. Building the graph to ask it was building every
+        `PreprocessingGraph` in the corpus twice -- atom featurization, canonical
+        ranking, a breadth-first search and a pad to `max_n_nodes` -- for one
+        integer, and then throwing it away.
+
+        The two have to agree exactly, because the HDF5 datasets are allocated
+        from this number and an under-allocation corrupts the file. Measured on
+        all 3,200 molecules of the six development corpora, with and without
+        `use_chirality` and with and without `use_aromatic_bonds`: 0
+        mismatches. The `use_explicit_H` and `ignore_H` paths are not covered by
+        that measurement -- no config in the repository sets either, both
+        default to false, and the check could not build a feature vocabulary
+        for them. If either is ever turned on, re-measure first: `AddHs`
+        changes the bond count, which is exactly what this shortcut reads.
+
+        Hydrogens are added before counting when they are explicit, matching
+        `PreprocessingGraph.__init__`, because each one brings a bond with it.
 
         Returns:
         -------
             n_subgraphs (int) : Sum of number of subgraphs in decoding routes for
-                                all molecules in `self.molecule_set`.
+                                all molecules in `self.smiles`.
         """
         n_subgraphs = 0  # start the count
 
-        # convert molecules in `self.molecule_set` to `PreprocessingGraph`s
-        molecular_graph_generator = map(self.get_graph, self.molecule_set)
+        # Hs are added by `PreprocessingGraph` itself under this condition, and
+        # each adds a bond, so the count has to be taken on the same molecule.
+        add_hs = constants.use_explicit_H and not constants.ignore_H
 
-        # loop over all the `PreprocessingGraph`s
-        n_valid = 0
-        for molecular_graph in molecular_graph_generator:
-            if molecular_graph is None:
-                # `get_graph` returns None for SMILES RDKit cannot parse; they
-                # are skipped in `get_subgraphs` too, so they must not be
-                # counted here either or `resume_idx` can never reach
-                # `n_molecules` and the run stalls on empty subsets.
+        self.parseable_rows = []
+        source = self.molecule_list if self.is_sdf else self.smiles
+        for row, entry in enumerate(source):
+            # An SDF corpus arrives as molecules; `load.sdf_molecules` has
+            # already dropped anything unparseable, so every row counts.
+            molecule = entry if self.is_sdf else rdkit.Chem.MolFromSmiles(entry)
+            if molecule is None:
+                # SMILES RDKit cannot parse are skipped in `get_subgraphs` too,
+                # so they must not be counted here either or `resume_idx` can
+                # never reach `n_molecules` and the run stalls on empty subsets.
                 continue
-            n_valid += 1
+            self.parseable_rows.append(row)
+            if add_hs:
+                molecule = rdkit.Chem.AddHs(molecule)
+            n_subgraphs += molecule.GetNumBonds() + 2
 
-            # get the number of decoding graphs (i.e. the decoding route length)
-            # and add them to the running count
-            n_subgraphs += molecular_graph.get_decoding_route_length()
-
-        self.n_molecules = n_valid
+        self.n_molecules = len(self.parseable_rows)
         return int(n_subgraphs)
 
     def compute_training_set_properties(
@@ -1125,18 +1508,61 @@ class DataProcessor:
 
     def load_datasets(self, hdf_file: h5py._hl.files.File) -> None:
         """
-        Creates a dictionary of HDF datasets (`self.dataset`) which have been
-        previously created (for restart jobs only).
+        Reopens the datasets of a half-written file (restart jobs only) and
+        recovers where the ragged entry tables should be appended to.
 
         Args:
         ----
             hdf_file (h5py._hl.files.File) : HDF file containing all the datasets.
         """
-        self.dataset = {}  # initialize dictionary of datasets
+        self.dataset = {}
 
-        # use the names of the datasets as the keys in `self.dataset`
-        for ds_name in self.dataset_names:
-            self.dataset[ds_name] = hdf_file.get(ds_name)
+        for name in self.dense_names:
+            self.dataset[name] = hdf_file.get(name)
+
+        for name in RAGGED_DATASETS:
+            for suffix in self.dims[name]:
+                key = f"{name}_{suffix}"
+                self.dataset[key] = hdf_file.get(key)
+            offset_key = f"{name}_offset"
+            self.dataset[offset_key] = hdf_file.get(offset_key)
+            # `offset[dataset_size]` is the end of the last group written, which
+            # the group that wrote it also recorded; the rows past it are
+            # untouched zeros.
+            self.n_entries[name] = int(self.dataset[offset_key][self.dataset_size])
+
+    def _append_ragged(
+        self, name: str, columns: dict, counts: np.ndarray, init_idx: int
+    ) -> None:
+        """
+        Appends one group's entries to a ragged dataset and records its offsets.
+
+        Args:
+        ----
+            name (str)             : "edges" or "action_probs".
+            columns (dict)         : Suffix -> flat array of entries, all of the
+                                     same length, concatenated across the group's
+                                     rows in row order.
+            counts (np.ndarray)    : Entries belonging to each row of the group.
+            init_idx (int)         : Row index this group begins at.
+        """
+        start = self.n_entries[name]
+        total = int(counts.sum())
+
+        for suffix, values in columns.items():
+            key = f"{name}_{suffix}"
+            dataset = self.dataset[key]
+            dataset.resize((start + total, *dataset.shape[1:]))
+            if total:
+                dataset[start : start + total] = values
+
+        # Offsets are absolute, so row i of the whole split is
+        # `entries[offset[i]:offset[i + 1]]` with no per-group bookkeeping.
+        offsets = start + np.cumsum(counts, dtype=np.int64)
+        self.dataset[f"{name}_offset"][
+            init_idx + 1 : init_idx + 1 + len(counts)
+        ] = offsets
+        self.n_entries[name] = start + total
 
     def save_group(
         self,
@@ -1147,44 +1573,116 @@ class DataProcessor:
         data_condition_vectors: List[np.ndarray] = None,
     ) -> None:
         """
-        Saves a group of padded subgraphs and their corresponding action probabilities to the HDF
-        datasets as `numpy.ndarray`s.
+        Saves a group of subgraphs and their action probabilities to the HDF
+        datasets, the node features dense and the rest sparse.
+
+        The subgraphs arrive padded and dense, as `PreprocessingGraph` builds
+        them, and are converted here. Only one bond direction is stored: the
+        edge feature tensor is symmetric by construction -- `mol_to_graph` sets
+        both `[i, j]` and `[j, i]`, `reorder_nodes` permutes both axes together
+        and `truncate_graph` clears both -- so the lower triangle is recoverable,
+        and the entry count is asserted even to catch an asymmetry rather than
+        silently discarding half an edge.
 
         Args:
         ----
-            data_subgraphs (list) : Contains molecular subgraphs.
+            data_subgraphs (list)         : Contains molecular subgraphs.
             data_action_probs (list)      : Contains action probabilities.
-            group_size (int)      : Size of HDF "slice".
-            init_idx (int)        : Index to begin slicing.
+            group_size (int)              : Number of rows in this group.
+            init_idx (int)                : Index to begin slicing.
             data_condition_vectors (list) : Condition vectors, one per subgraph.
-                                           Only used when condition_dim > 0.
+                                            Only used when condition_dim > 0.
         """
-        # convert to `np.ndarray`s
-        nodes = np.array([graph_tuple[0] for graph_tuple in data_subgraphs])
-        edges = np.array([graph_tuple[1] for graph_tuple in data_subgraphs])
-        action_probs = np.array(data_action_probs)
+        end_idx = init_idx + group_size
 
-        # h5py saturates rather than raising when a value exceeds the dataset
-        # dtype, so a count above int16 would be silently written as 32767 and
-        # quietly distort the target distribution. The counts are bounded by the
-        # number of subgraphs in a group, which is `batch_size`, so this cannot
-        # trigger at the default; it can if `batch_size` is raised far enough.
-        limit = np.iinfo(_dataset_dtype("action_probs")).max
-        if action_probs.max(initial=0) > limit:
-            raise ValueError(
-                f"An action count reached {int(action_probs.max())}, above the "
-                f"{limit} that the action_probs dataset can hold.\n"
-                f"Counts are bounded by batch_size, currently {constants.batch_size}. "
-                "Lower it for preprocessing, or widen the dtype in "
-                "`_dataset_dtype`."
-            )
-
-        end_idx = init_idx + group_size  # idx to end slicing
-
-        # once data is padded, save it to dataset slice
+        nodes = np.array(
+            [graph_tuple[0] for graph_tuple in data_subgraphs],
+            dtype=DATASET_DTYPES["nodes"],
+        )
         self.dataset["nodes"][init_idx:end_idx] = nodes
-        self.dataset["edges"][init_idx:end_idx] = edges
-        self.dataset["action_probs"][init_idx:end_idx] = action_probs
+
+        # --- edges, as (node_i, node_j, bond_type) with node_i < node_j ------
+        edge_entries = []
+        edge_counts = np.empty(group_size, dtype=np.int64)
+        for row, (_, edge_features) in enumerate(data_subgraphs):
+            node_i, node_j, bond_type = np.nonzero(edge_features)
+            upper = node_i < node_j
+            if len(node_i) != 2 * int(upper.sum()):
+                raise ValueError(
+                    f"Subgraph {init_idx + row} has an edge feature tensor that "
+                    f"is not symmetric: {len(node_i)} nonzero entries, of which "
+                    f"{int(upper.sum())} are above the diagonal.\n"
+                    "Only one direction of each bond is stored, so the other "
+                    "would be lost. A self-bond would also land here."
+                )
+            edge_entries.append(
+                np.stack(
+                    (node_i[upper], node_j[upper], bond_type[upper]), axis=1
+                ).astype(DATASET_DTYPES["edges_entries"])
+            )
+            edge_counts[row] = len(edge_entries[-1])
+
+        self._append_ragged(
+            "edges",
+            {
+                "entries": (
+                    np.concatenate(edge_entries).astype(DATASET_DTYPES["edges_entries"])
+                    if edge_entries
+                    else np.empty((0, 3), dtype=DATASET_DTYPES["edges_entries"])
+                )
+            },
+            edge_counts,
+            init_idx,
+        )
+
+        # --- action probabilities, as (flat index, count) --------------------
+        # One element of the vector is set per construction action, so an
+        # undeduplicated row has exactly one entry; deduplication merges rows and
+        # adds their counts, which is what makes a count worth storing at all.
+        apd_indices, apd_counts_values = [], []
+        apd_counts = np.empty(group_size, dtype=np.int64)
+        limit = np.iinfo(DATASET_DTYPES["action_probs_count"]).max
+        for row, action_probs in enumerate(data_action_probs):
+            index = np.nonzero(action_probs)[0]
+            count = action_probs[index]
+            # h5py saturates rather than raising when a value exceeds the
+            # dataset dtype, so a count above int16 would be written as 32767
+            # and quietly distort the target distribution. Counts are bounded by
+            # the number of subgraphs in a group, so this cannot trigger at the
+            # default `batch_size`; it can if that is raised far enough.
+            if count.size and int(count.max()) > limit:
+                raise ValueError(
+                    f"An action count reached {int(count.max())}, above the "
+                    f"{limit} that the action_probs_count dataset can hold.\n"
+                    "Counts are bounded by batch_size, currently "
+                    f"{constants.batch_size}. Lower it for preprocessing, or "
+                    "widen the dtype in `DATASET_DTYPES`."
+                )
+            apd_indices.append(index.astype(DATASET_DTYPES["action_probs_index"]))
+            apd_counts_values.append(count.astype(DATASET_DTYPES["action_probs_count"]))
+            apd_counts[row] = len(index)
+
+        self._append_ragged(
+            "action_probs",
+            {
+                "index": (
+                    np.concatenate(apd_indices).astype(
+                        DATASET_DTYPES["action_probs_index"]
+                    )
+                    if apd_indices
+                    else np.empty(0, dtype=DATASET_DTYPES["action_probs_index"])
+                ),
+                "count": (
+                    np.concatenate(apd_counts_values).astype(
+                        DATASET_DTYPES["action_probs_count"]
+                    )
+                    if apd_counts_values
+                    else np.empty(0, dtype=DATASET_DTYPES["action_probs_count"])
+                ),
+            },
+            apd_counts,
+            init_idx,
+        )
 
         if self.condition_dim > 0 and data_condition_vectors:
             condition_array = np.array(data_condition_vectors, dtype=np.float32)

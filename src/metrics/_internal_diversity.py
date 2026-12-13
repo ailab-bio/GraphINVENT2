@@ -17,6 +17,7 @@ def compute_internal_diversity(
     fp_radius: int = 2,
     fp_bits: int = 2048,
     max_mols: Optional[int] = 10000,
+    seed: int = 0,
 ) -> dict:
     """
     Compute pairwise Tanimoto similarity within a set of generated molecules.
@@ -76,9 +77,13 @@ def compute_internal_diversity(
           deduplication and optional subsampling).
         * ``subsampled`` – ``True`` if the set was randomly subsampled due
           to *max_mols*.
-        * ``pairwise_similarities`` – flat ``numpy`` array of all upper-triangle
-          pairwise similarities (length ``n*(n-1)//2``).  Empty array when
-          fewer than two molecules are available.
+        * ``subsample_seed`` – the seed that draw used, reported because a rate
+          over a subsample is a different number from a rate over the sample.
+
+    The flat array of every upper-triangle pairwise similarity used to be
+    returned as ``pairwise_similarities``. At the default ``max_mols`` of 10,000
+    that is 49,995,000 float32 values, a 200 MB allocation handed to callers,
+    and no caller anywhere in ``src/``, ``scripts/`` or ``tests/`` ever read it.
     """
     from rdkit import Chem, DataStructs
 
@@ -97,7 +102,7 @@ def compute_internal_diversity(
         "n_invalid": 0,
         "n_molecules": 0,
         "subsampled": False,
-        "pairwise_similarities": np.array([], dtype=np.float32),
+        "subsample_seed": seed,
     }
 
     # ------------------------------------------------------------------
@@ -148,7 +153,12 @@ def compute_internal_diversity(
             f"molecules; subsampling to {max_mols} for pairwise computation.",
             flush=True,
         )
-        rng = random.Random(42)
+        # The JOB's seed, not a literal. With a hard-coded 42 the three seeds of
+        # a `generate` job drew the identical subsample, so the reported spread
+        # of `internal_diversity` across seeds omitted the subsampling variance
+        # that is part of the number's error. The input arrives already sorted
+        # and deduplicated, so the draw is unbiased either way.
+        rng = random.Random(seed)
         fps = rng.sample(fps, max_mols)
         subsampled = True
 
@@ -184,5 +194,5 @@ def compute_internal_diversity(
         "n_invalid": n_invalid,
         "n_molecules": n_mols,
         "subsampled": subsampled,
-        "pairwise_similarities": pairwise,
+        "subsample_seed": seed,
     }

@@ -41,26 +41,62 @@ property_window:
 # between molecules. `clipped_linear` from 5.0 to 10.0 makes the score linear
 # in pDC50 across the whole label range: 5.0 (DC50 = 10 uM, inactive) scores 0
 # and 10.0 (DC50 = 0.1 nM, beyond what the data resolves) scores 1.
-# THE ARTIFACT NAME. `smarca2/pdc50.pickle` is the fit `fit.sh` writes, one
-# name per (target, endpoint). It replaces `smarca2/optimization.pickle`, the
-# superseded name from the two-surrogate design, and it carries the five
-# warhead-scaffold-grouped cross-validation fold models as well as the
-# full-data fit. Those fold models are what makes the ensemble-disagreement
-# reward-hacking detector a real measurement: their per-molecule spread is
-# disagreement between models fitted on different rows, where the old pickle
-# could only offer the spread across one forest's trees, which all saw the
-# same rows. Held-out numbers and their fold spread are in
-# experiments/surrogate_protac_optimization/smarca2/PERFORMANCE.md.
+# ONE POOLED ENSEMBLE, AND THE TARGET IS AN INPUT TO IT.
+#
+# `pooled/pdc50.pickle` is fitted across every target at once over a Morgan2
+# count fingerprint plus one-hot POI, E3 ligase and cell line, which is what
+# CLAUDE.md specifies. The target is not baked into the artifact: it is the POI
+# one-hot in the input, and `assay_context` below is what sets it. An rl_ar or
+# rl_kras job therefore names the SAME pickle and changes one line.
+#
+# `assay_context` is required for a pooled fit rather than defaulted. The
+# fit's recorded inference defaults are the modal training values, and the
+# modal POI is `ar`, so a campaign that failed to name its target would score
+# every molecule against AR while reporting SMARCA2 numbers, with nothing
+# raising. The oracle refuses to load a multi-target fit that does not name
+# one.
+#
+# cell_line: unspecified is a real column of the indicator block, not a
+# missing value. Every row that names a cell line is duplicated at fit time
+# with a copy reading `unspecified`, so the model is trained to predict
+# without one -- which is the only honest reading for a generated molecule
+# that has never been in an assay. Without it, inference would fill the cell
+# line with the modal training value and every generated molecule would be
+# scored as though assayed in LNCaP.
+#
+# READ PERFORMANCE.md BEFORE TRUSTING THE NUMBER. The pooled fit's overall
+# warhead-scaffold-grouped R^2 is +0.454 with five of five folds beating their
+# baseline, but much of that is BETWEEN-target variance, which is worth
+# nothing inside a campaign where the POI is fixed. Within SMARCA2 the fit
+# explains R^2 +0.390; the within-target median across all 18 targets is
+# +0.095 and eight targets are no better than their own mean. SMARCA2 is one
+# of the targets this fit genuinely works for.
 oracles:
-  smarca2_pdc50_activity:
+  pdc50_activity:
     type: sklearn
-    path: experiments/surrogate_protac_optimization/smarca2/pdc50.pickle
+    path: experiments/surrogate_protac_optimization/pooled/pdc50.pickle
     output: predict
     direction: maximize
+    assay_context:
+      poi: smarca2
+      cell_line: unspecified
     transform:
       type: clipped_linear
       low: 5.0
       high: 10.0
+
+# DMAX IS FITTED AND IS DELIBERATELY NOT A SCORE COMPONENT.
+#
+# `pooled/dmax.pickle` exists and takes the same assay_context, so it can be
+# queried for any target. It is not combined into the reward. CLAUDE.md says
+# the two endpoints combine "equally weighted" but names no function, and the
+# measurement argues against doing it blind: the pooled Dmax fit's overall
+# warhead-grouped R^2 is +0.490, yet its within-target median is -0.493 and 13
+# of 18 targets are worse than predicting their own mean. Almost all of that
+# +0.490 is between-target variance. Added to the reward at equal weight it
+# would contribute noise to the ranking that a campaign actually performs.
+# Settling the combination rule is a pharmacological decision, not a wiring
+# one, and it is recorded in TODO.md.
 
 # The evaluation surrogate rescores the final molecules with a model that saw
 # strictly more data than the one that rewarded them. It is never the reward,

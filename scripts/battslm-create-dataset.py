@@ -18,7 +18,7 @@ own published criteria is worth knowing about before a prior is trained on it
 for 24 hours, and the counts belong in the manuscript's methods beside the
 TPDdb curation counts.
 
-Most criteria are NOT applied as filters. Upstream already applied them, so a
+Most criteria are not applied as filters. Upstream already applied them, so a
 violation generally means our reading of the criteria differs from theirs or the
 release differs from the paper -- both findings, not things to silently delete.
 
@@ -146,7 +146,7 @@ def main() -> int:
     parser.add_argument(
         "--output", type=Path, default=REPO_ROOT / "data/datasets/battslm"
     )
-    # THE ACTIVE HOLDOUT, which nothing implemented. Where a prior and its
+    # The active holdout, which nothing implemented. Where a prior and its
     # downstream experiments share one corpus the prior's training set is
     # whatever remains after every downstream holdout is removed, and that
     # bites battery and only battery: the conditional labels come from

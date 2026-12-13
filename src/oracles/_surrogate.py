@@ -40,6 +40,7 @@ def _featurize(
     descriptors: Optional[Sequence[str]] = None,
     categorical_vocab: Optional[dict] = None,
     categorical_values: Optional[dict] = None,
+    use_fingerprint: bool = True,
 ) -> Tuple[np.ndarray, List[int]]:
     """
     Morgan-fingerprint feature matrix for the parseable inputs.
@@ -55,6 +56,11 @@ def _featurize(
     training value for exactly this. These three must match what the model was
     fitted on, which is why the model's pickle carries them rather than the
     config repeating them.
+
+    `use_fingerprint=False` matches a fit made with `--features descriptors`,
+    the ablation. The flag has to be honored here rather than assumed, because
+    the two feature layouts differ by 2,048 columns and sklearn would raise on
+    the width rather than on the thing that is actually wrong.
     """
     from rdkit import Chem
     from rdkit.Chem import rdFingerprintGenerator
@@ -69,11 +75,13 @@ def _featurize(
         mol = Chem.MolFromSmiles(smi)
         if mol is None:
             continue
-        if use_counts:
-            fp = generator.GetCountFingerprintAsNumPy(mol)
-        else:
-            fp = generator.GetFingerprintAsNumPy(mol)
-        parts = [np.asarray(fp, dtype=np.float64)]
+        parts: List[np.ndarray] = []
+        if use_fingerprint:
+            if use_counts:
+                fp = generator.GetCountFingerprintAsNumPy(mol)
+            else:
+                fp = generator.GetFingerprintAsNumPy(mol)
+            parts.append(np.asarray(fp, dtype=np.float64))
         if descriptors:
             from rdkit.Chem import Descriptors
 
@@ -94,7 +102,7 @@ def _featurize(
         valid_idx.append(i)
 
     if not rows:
-        width = n_bits + len(descriptors or ())
+        width = (n_bits if use_fingerprint else 0) + len(descriptors or ())
         width += sum(len(v) for v in (categorical_vocab or {}).values())
         return np.zeros((0, width), dtype=np.float64), []
     return np.vstack(rows), valid_idx
@@ -115,7 +123,7 @@ class SklearnOracle(BaseOracle):
         binary activity classifier.
     ``"predict"``
         ``predict(X)``, for a regressor reporting pIC50, logS, or similar.  A
-        transform is **required**, since the raw value is not a desirability;
+        transform is required, since the raw value is not a desirability;
         omitting it raises.
     ``"decision"``
         ``decision_function(X)``, for an SVM without calibrated probabilities.
@@ -154,6 +162,7 @@ class SklearnOracle(BaseOracle):
         output: str = "proba",
         model_key: str = "classifier_sv",
         invalid_value: float = 0.0,
+        assay_context: Optional[dict] = None,
     ) -> None:
         super().__init__(name=name, transform=transform, direction=direction)
         self.radius = radius
@@ -163,9 +172,13 @@ class SklearnOracle(BaseOracle):
         self.invalid_value = invalid_value
 
         model_path = Path(path)
+        self.model_path = model_path
         if not model_path.exists():
             raise FileNotFoundError(
-                f"Surrogate model for oracle '{name}' not found at '{path}'."
+                f"Surrogate model for oracle '{name}' not found at '{path}'. "
+                "Surrogate pickles over GitHub's 100 MB blob limit are not "
+                "committed; refit with the fit.sh in the surrogate's "
+                "experiment directory, which writes the pickle and its .log."
             )
         with open(model_path, "rb") as f:
             loaded = pickle.load(f)
@@ -180,33 +193,67 @@ class SklearnOracle(BaseOracle):
             self.n_bits = spec.get("n_bits", self.n_bits)
             self.use_counts = spec.get("use_counts", self.use_counts)
             self._descriptors = spec.get("descriptors") or None
+            self._use_fingerprint = bool(spec.get("use_fingerprint", True))
             self._categorical_vocab = spec.get("categorical_vocab") or None
             self._categorical_values = spec.get("categorical_defaults") or None
-            # The target column is not an assay context that can be defaulted.
-            # A cell line or a ligase has to be filled with something for a
-            # generated molecule, and pinning it is the documented design. The
-            # POI is what a campaign VARIES: a pooled fit carries one one-hot
-            # column per target, and filling it from the training mode would
-            # score every molecule of every campaign against whichever target
+            # The width the trainer actually fitted. It has always been
+            # recorded here and was the one key never read, so the last way the
+            # two featurizations could drift -- this module's `_featurize` and
+            # `scripts/train-surrogate.py`'s `featurize` are separate
+            # implementations by design, since one builds the categorical
+            # vocabulary from data and the other consumes it -- showed up as
+            # uniformly poor predictions rather than as an error. A same-width
+            # column reordering still would; this catches every other case.
+            self._n_features = spec.get("n_features")
+            # The assay context at scoring time.
+            #
+            # One pooled ensemble per endpoint serves every target, and what
+            # selects the target is the POI one-hot in the input. So the
+            # experiment has to be able to say which target it is optimizing;
+            # `assay_context` is that, and it overrides the training-mode
+            # defaults the fit recorded.
+            #
+            # A pooled fit whose target is not named is refused rather than
+            # defaulted. Filling the POI from the training mode would score
+            # every molecule of every campaign against whichever target
             # happened to be most common -- `ar`, in the pooled PROTAC fit, on
-            # an 18-target vocabulary, with nothing raising. There is no config
-            # key that can set it, so a pooled fit cannot yet be used as a
-            # reward and says so here rather than producing numbers.
+            # an 18-target vocabulary -- and every number would arrive in the
+            # right units with nothing raising.
             vocab = self._categorical_vocab or {}
-            defaults = self._categorical_values or {}
-            if len(vocab.get("poi", ())) > 1 and "poi" in defaults:
+            values = dict(self._categorical_values or {})
+            for column, value in (assay_context or {}).items():
+                if column not in vocab:
+                    raise ValueError(
+                        f"Oracle '{name}' sets assay_context '{column}', which "
+                        f"the fit at '{path}' does not encode. It encodes: "
+                        f"{', '.join(sorted(vocab)) or 'nothing'}."
+                    )
+                known = [str(v) for v in vocab[column]]
+                if str(value) not in known:
+                    raise ValueError(
+                        f"Oracle '{name}' sets assay_context {column}="
+                        f"{value!r}, which the fit at '{path}' never saw, so "
+                        "its indicator would be all zeros and the prediction "
+                        f"would be for no {column} at all. Values it knows: "
+                        f"{', '.join(sorted(known))}."
+                    )
+                values[column] = str(value)
+            if len(vocab.get("poi", ())) > 1 and "poi" not in (assay_context or {}):
                 raise ValueError(
-                    f"The pickle at '{path}' is a pooled fit: its 'poi' one-hot "
-                    f"has {len(vocab['poi'])} targets "
-                    f"({', '.join(sorted(vocab['poi']))}) and inference would "
-                    f"pin every molecule to '{defaults['poi']}', whatever "
-                    "target the campaign optimizes. Use a single-target fit, "
-                    "or extend this oracle with a way for the experiment to "
-                    "name its target before pooling becomes the reward."
+                    f"The pickle at '{path}' is a pooled fit: its 'poi' "
+                    f"one-hot has {len(vocab['poi'])} targets "
+                    f"({', '.join(sorted(vocab['poi']))}), so the oracle "
+                    "block must say which one this campaign optimizes:\n"
+                    "    assay_context: {poi: smarca2}\n"
+                    "Without it every molecule would be scored against "
+                    f"'{values.get('poi')}', the modal training target, "
+                    "whatever target the campaign is actually optimizing."
                 )
+            self._categorical_values = values or None
+            self._assay_context = dict(assay_context or {})
             # The cross-validation fold models, when the fit was run with
             # --cv grouped. These are the reward-hacking detector: models
-            # fitted on DIFFERENT data disagree where the data runs out, which
+            # fitted on different data disagree where the data runs out, which
             # is the signal CLAUDE.md specifies. The spread across one
             # forest's trees is not that signal -- every tree saw the same
             # rows, so its spread measures the bootstrap of a fixed dataset
@@ -233,6 +280,14 @@ class SklearnOracle(BaseOracle):
             self.model = loaded[model_key]
         else:
             self.model = loaded
+
+        if assay_context and not getattr(self, "_categorical_vocab", None):
+            raise ValueError(
+                f"Oracle '{name}' sets assay_context {sorted(assay_context)}, "
+                f"but the pickle at '{path}' records no categorical "
+                "vocabulary, so there is no indicator block to set and the "
+                "context would be silently ignored."
+            )
 
         if output not in ("proba", "predict", "decision"):
             raise ValueError(
@@ -269,6 +324,26 @@ class SklearnOracle(BaseOracle):
             return np.asarray(self.model.decision_function(features)).ravel()
         return np.asarray(self.model.predict(features)).ravel()
 
+    def _check_width(self, features) -> None:
+        """
+        The feature matrix is as wide as the one the model was fitted on.
+
+        `n_features` is recorded by the trainer and was the one key this class
+        never read. Checked here rather than left to sklearn so the message
+        names both widths and the pickle.
+        """
+        expected = getattr(self, "_n_features", None)
+        if expected is None or len(features) == 0:
+            return
+        if features.shape[1] != int(expected):
+            raise ValueError(
+                f"{self.model_path} was fitted on {int(expected)} features and "
+                f"this scoring run built {features.shape[1]}.\n"
+                "The pickle's `featurization` block is what both sides read, "
+                "so a mismatch means the stored spec does not describe the "
+                "stored model: refit the surrogate rather than scoring with it."
+            )
+
     def predict(self, smiles: Sequence[Optional[str]]) -> List[float]:
         values = [self.invalid_value] * len(smiles)
         features, valid_idx = _featurize(
@@ -279,9 +354,11 @@ class SklearnOracle(BaseOracle):
             descriptors=getattr(self, "_descriptors", None),
             categorical_vocab=getattr(self, "_categorical_vocab", None),
             categorical_values=getattr(self, "_categorical_values", None),
+            use_fingerprint=getattr(self, "_use_fingerprint", True),
         )
         if len(valid_idx) == 0:
             return values
+        self._check_width(features)
         predictions = self._raw_predict(features)
         for position, prediction in zip(valid_idx, predictions):
             values[position] = float(prediction)
@@ -324,7 +401,7 @@ class SklearnOracle(BaseOracle):
         The base class infers support from whether the method is overridden,
         which is too coarse here: this class always overrides it but can only
         deliver a spread when the wrapped model has component estimators.
-        Advertising support it cannot honour would make the caller take the
+        Advertising support it cannot honor would make the caller take the
         uncertainty path and hit NotImplementedError mid-run.
         """
         return bool(self._sub_estimators)
@@ -364,9 +441,11 @@ class SklearnOracle(BaseOracle):
             descriptors=getattr(self, "_descriptors", None),
             categorical_vocab=getattr(self, "_categorical_vocab", None),
             categorical_values=getattr(self, "_categorical_values", None),
+            use_fingerprint=getattr(self, "_use_fingerprint", True),
         )
         if len(valid_idx) == 0:
             return values, uncertainties
+        self._check_width(features)
 
         per_member = []
         for member in members:

@@ -13,13 +13,13 @@ learning for chemical language models* (arXiv:2606.24990), which introduces two
 complementary strategies for REINVENT.  Both are provided here because they act
 at different points and can be combined:
 
-**Score modulation (SM)** treats reliability as an additional objective, folded
+Score modulation (SM) treats reliability as an additional objective, folded
 into the aggregate score alongside the real components (their Eq. 6).  Under
 GraphINVENT's product aggregation this multiplies the score by a reliability
 factor, so an uncertain molecule is worth less *as a molecule* and the agent is
 steered toward the surrogate's applicability domain.
 
-**Loss modulation (LM)** leaves the score alone and instead reweights how much
+Loss modulation (LM) leaves the score alone and instead reweights how much
 each sampled molecule contributes to the gradient (their Eq. 8):
 
     L = (1/N) * sum_j [ w_j / ((1/N) * sum_l w_l) ] * L_j

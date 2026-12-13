@@ -24,6 +24,23 @@ ECFP4_BITS = 2048
 NEAR_DUPLICATE_THRESHOLD = 0.9
 
 
+class MissingInput(Exception):
+    """
+    A metric's input is absent. The message says which and where from.
+
+    One class, here, because the envelope's whole value is that a null carries
+    its reason: `_run` has to catch the right exception at every seam or the
+    job dies instead of recording why a key is null. This was five identical
+    classes in `_budget`, `_components`, `_conditions`, `_retrotac` and
+    `_baselines`, aliased at ten catch sites in `_run`, one function importing
+    two of them into a single scope. Catching the wrong one of five failed
+    neither at import nor at type-check -- only on the one run where the tool
+    was actually missing. `_filters.MissingStage` stays separate: a declared
+    stage that is not implemented is a different condition with a different
+    `unavailable` category.
+    """
+
+
 # One generator per (radius, bits), built on demand. Rebuilding it per molecule
 # is pure waste on a 10,000-molecule sample, and `GetMorganGenerator` is not
 # cheap.
@@ -82,23 +99,33 @@ def canonical_smiles(smiles_or_mols: list, *, isomeric: bool = True) -> list:
         if mol is None:
             out.append(None)
             continue
-        try:
-            smi = Chem.MolToSmiles(mol, isomericSmiles=isomeric)
-        except Exception:
-            out.append(None)
-            continue
+        # No try/except around MolToSmiles. A molecule that parsed and
+        # sanitized has a SMILES, so a failure here is a bug in this code or in
+        # RDKit, not an invalid generation -- and swallowing it turned that bug
+        # into a silently lower `validity`, which is the one number a reader
+        # would never think to distrust.
+        smi = Chem.MolToSmiles(mol, isomericSmiles=isomeric)
         out.append(smi or None)
     return out
 
 
 def bemis_murcko(smiles: str) -> str | None:
-    """Bemis-Murcko scaffold SMILES, or None when RDKit cannot derive one."""
+    """
+    Bemis-Murcko scaffold SMILES.
+
+    The empty string for a molecule with no ring system, which is what RDKit
+    returns and is a real answer rather than a failure; callers that count
+    scaffolds test for falsiness so the ring-free case does not become a
+    phantom scaffold.
+
+    Not wrapped in a try/except. Every caller passes a SMILES that
+    `canonical_smiles` already parsed and sanitized, so a raise here is a defect
+    rather than an unsupported molecule, and returning None for it silently
+    lowered `scaffold_diversity` instead.
+    """
     from rdkit.Chem.Scaffolds import MurckoScaffold
 
-    try:
-        return MurckoScaffold.MurckoScaffoldSmiles(smiles=smiles)
-    except Exception:
-        return None
+    return MurckoScaffold.MurckoScaffoldSmiles(smiles=smiles)
 
 
 # Per-molecule maxima already computed against a given reference set, keyed by
@@ -161,7 +188,11 @@ def max_similarity_to_reference(query_smiles: list, reference_smiles: list) -> l
             sims = DataStructs.BulkTanimotoSimilarity(ecfp4(mol), reference_fps)
             memo[smi] = max(sims) if sims else 0.0
         if len(memo) > _MEMO_LIMIT:
-            _MAX_SIMILARITY_MEMO.pop(key, None)
+            # Reassigning the key replaces the entry, so the `pop` that used to
+            # precede this was a no-op. This bounds the entries per reference
+            # set and not the number of reference sets, so a process
+            # scoring against several corpora still grows; nothing in this
+            # repository does, since a job has one novelty reference.
             _MAX_SIMILARITY_MEMO[key] = {s: memo[s] for s in list(memo)[-_MEMO_LIMIT:]}
 
     return [memo.get(s) if s else None for s in query_smiles]
@@ -175,6 +206,7 @@ def compute_core_metrics(
     subsample: int = 10000,
     isomeric: bool = True,
     property_window: dict | None = None,
+    seed: int = 0,
 ) -> dict:
     """
     The core metric table from CLAUDE.md, for one sample of generated molecules.
@@ -256,6 +288,23 @@ def compute_core_metrics(
         "n_unique_valid_novel": n_novel,
     }
 
+    # Novelty against nothing is not novelty. With an empty reference every
+    # molecule is absent from it, so `novelty` came out 1.0 and `vun` came out
+    # at the uniqueness rate -- the best numbers the funnel can report, handed
+    # to a reader as measurements. The only trace was
+    # `novelty_n_reference_molecules: 0`, and `near_duplicate_rate`, the metric
+    # that would have exposed it, is the one that goes null. These are
+    # categorized nulls instead, which is what the envelope is for.
+    if not training_canonical:
+        reason = (
+            "insufficient_sample: the novelty reference corpus is empty, so "
+            "there is nothing to be novel against. Check "
+            "`novelty_reference_sets`, or the training split it defaults to."
+        )
+        for key in ("novelty", "vun"):
+            results[key] = None
+            results.setdefault("_filter_unavailable", {})[key] = reason
+
     # near_duplicate_rate: over unique valid molecules, the fraction whose
     # nearest training neighbor is closer than the threshold. This is the metric
     # that separates a model with high novelty from a model that memorized and
@@ -288,24 +337,42 @@ def compute_core_metrics(
 
     # internal_diversity: mean pairwise Tanimoto distance over unique valid.
     if n_unique_valid >= 2:
-        results["internal_diversity"] = compute_internal_diversity(
-            unique_valid_smiles, max_mols=subsample
-        )["internal_diversity"]
+        diversity = compute_internal_diversity(
+            unique_valid_smiles, max_mols=subsample, seed=seed
+        )
+        results["internal_diversity"] = diversity["internal_diversity"]
+        # Supporting fields: `CLAUDE.md` requires the subsample size and seed
+        # wherever a metric is subsampled, and this is the one metric in the
+        # core table that subsamples.
+        results["internal_diversity_sample_size"] = diversity["n_molecules"]
+        results["internal_diversity_sample_seed"] = seed
     else:
         results["internal_diversity"] = None
 
     # scaffold_diversity: unique Bemis-Murcko scaffolds / unique valid.
     if n_unique_valid:
-        scaffolds = {
-            s
-            for s in (bemis_murcko(smi) for smi in unique_valid_smiles)
-            if s is not None
-        }
+        computed = [bemis_murcko(smi) for smi in unique_valid_smiles]
+        # Falsy, not just None: RDKit returns an empty SMILES for a molecule with
+        # no ring system, and counting that as a scaffold adds one phantom
+        # scaffold to the tally. `_budget.top100_scaffold_count` and
+        # `_components` already exclude it, so counting it here made two keys
+        # over the same molecules disagree by one -- visible in
+        # `protac_goal_directed/jobs/smoke_rl`, where 34 unique valid molecules
+        # report `n_scaffolds` 4 against `top100_scaffold_count` 3. On a corpus
+        # that is half acyclic the phantom group also absorbs half the sample
+        # into a single "scaffold", so `scaffold_diversity` reads as near
+        # collapse for a perfectly diverse set of solvents.
+        scaffolds = {s for s in computed if s}
+        n_no_ring_system = sum(1 for s in computed if s == "")
         results["scaffold_diversity"] = len(scaffolds) / n_unique_valid
         results["n_scaffolds"] = len(scaffolds)
+        # Supporting field: with it, a low `scaffold_diversity` can be read as
+        # "mostly acyclic" rather than "collapsed onto one scaffold".
+        results["n_no_ring_system"] = n_no_ring_system
     else:
         results["scaffold_diversity"] = None
         results["n_scaffolds"] = 0
+        results["n_no_ring_system"] = 0
 
     # filter_pass_rate, Ro5_pass_rate, property_window_rate -- same denominator.
     from ._filters import compute_filter_metrics, compute_property_window_rate
@@ -317,7 +384,9 @@ def compute_core_metrics(
     filter_metrics.update(window_metrics)
     filter_unavailable.update(window_unavailable)
     results.update(filter_metrics)
-    results["_filter_unavailable"] = filter_unavailable
+    # Merged, not assigned: the novelty block above may already have put its
+    # own reason here, and assigning dropped it.
+    results.setdefault("_filter_unavailable", {}).update(filter_unavailable)
 
     # Synthetic accessibility over unique valid molecules.
     from rdkit import Chem

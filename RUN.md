@@ -22,7 +22,7 @@ depend on each other. The **detail** column points at the section further down t
 | A1 | Log in, check quotas, pick a project filesystem | you know where `data/` and `experiments/` will live | [Step 1](#step-1-log-in-and-check-your-quotas) |
 | A2 | Clone into a path with **no spaces** | `pwd` has no spaces in it | [Step 2](#step-2-clone-the-repository-somewhere-with-no-spaces-in-the-path) |
 | A3 | Build the environment, then add the CUDA wheel **on top of the lock** | `python -c "import torch; print(torch.version.cuda)"` prints a version, not `None` | [Step 3](#step-3-build-the-environment) |
-| A4 | `bash tools/install.sh` | PROTAC-Splitter, RetroTAC and REINVENT4 report installed | [tools/README.md](tools/README.md) |
+| A4 | `bash tools/install.sh`, then **warm the Hub cache on the login node** | PROTAC-Splitter, RetroTAC and REINVENT4 report installed, and `tools/hf-cache` holds the RetroTAC members | [tools/README.md](tools/README.md) |
 | A5 | Submit the self-test | it reports CUDA true | [Step 4](#step-4-submit-the-self-test) |
 | A6 | Set `slurm.account` | submission stops failing with "account unset" | [Step 5](#step-5-set-the-project-account) |
 | A7 | Run one tutorial job through SLURM | a `metrics.json` appears | [Step 6](#step-6-run-one-development-job-through-slurm) |
@@ -30,6 +30,30 @@ depend on each other. The **detail** column points at the section further down t
 
 **Do not skip A8.** Every walltime in the repository is a laptop-CPU extrapolation until you do, and three jobs
 are currently sized above a typical partition limit because of it.
+
+**A4 now has a second half.** Since 2026-11-14 the synthesizability model is the published
+ensemble `ailab-bio/RetroTAC`, not a checkpoint unpacked from the clone, so first use downloads
+about **1.5 GB** of members. A compute node with no outbound network cannot do that mid-job.
+Warm it on the login node and then run offline:
+
+```bash
+export HF_HOME="$PWD/tools/hf-cache"
+tools/RetroTAC/.venv/bin/python -c "
+from retrotac.models.ensemble import RetroTAC
+m = RetroTAC.from_pretrained('ailab-bio/RetroTAC', device='cpu')
+print(m.predict(['CCO', 'c1ccccc1']))"
+```
+
+Two things to check while you are there, because **neither could be run on the dev machine** —
+xgboost cannot initialize its OpenMP runtime under the local sandbox, so the splitter and the
+ensemble are both untested there:
+
+1. That the command above prints two numbers. It exercises the whole 27-member ensemble.
+2. **`QUALITY_RETROTAC_MIN` is no longer calibrated.** Its 0.30 was set so that
+   `retrotac >= 0.30` passed 94.0% of `manuscript/evidence/splitter_sample_500.smi` under the
+   OLD single-GNN model. Re-measure the pass rate on the ensemble and either confirm 0.30 or
+   move it, recording which in `src/metrics/_budget.py`. Until then no bifunctional
+   `quality_filtered_top10_mean` or triage rate should be reported.
 
 ## B. Get the data (about an hour, mostly waiting)
 
@@ -58,13 +82,25 @@ Submit in this order. Everything in one row can go at once; a row waits on the r
 | | Submit | Jobs | Waits on |
 |---|---|---|---|
 | D1 | the preprocess jobs for every corpus you built | `*/jobs/preprocess_*` | B2 |
-| D2 | the base priors **(parallel)** | `mg_prior/jobs/prior_zinc`; `protac_prior/jobs/prior_enumerated` and `battery_prior/jobs/prior_pubchem120k` are blocked, see below | D1 |
+| D2 | the base priors **(parallel)** | `mg_prior/jobs/prior_zinc` **and `battery_prior/jobs/prior_battslm`**; `protac_prior/jobs/prior_enumerated` is blocked, see below. There is no `prior_pubchem120k` job | D1 |
 | D3 | the transfer pairs **(parallel)** | each `*_transfer/jobs/transfer_arm` **and** `scratch_control` | D2 for transfer, D1 for scratch |
 | D4 | the conditional models **(parallel)** | the three `*_conditional/jobs/train` | D1 |
-| D5 | the optimization campaigns | `protac_goal_directed/jobs/rl_smarca2` and `protac_selectivity/jobs/rl_selectivity`. The other two `rl_*` jobs are blocked, see below | C3 passed, D3 |
+| D5 | the optimization campaigns | **`mg_goal_directed/jobs/rl_gspt1`** is the one that runs today. `protac_goal_directed/jobs/rl_smarca2` is blocked behind `protac_prior`, and `protac_selectivity/jobs/rl_selectivity` and `battery_goal_directed/jobs/rl_nonf_lowdc` are blocked on artifacts nothing writes — see below | C3 passed, D3 |
 
 `scratch_control` is the from-scratch control and does **not** wait on a prior. Submitting it in D1 alongside the
 preprocess jobs is fine and saves a day.
+
+**D1 got more expensive on 2026-11-14 for the PROTAC corpus, and you should start it first.**
+`SPLITTER_MODEL` changed from `adaptive` to `xgboost`, and four of the five PROTAC experiments
+set `split_type: warhead_scaffold`, which decomposes **every molecule in the corpus** to group it
+by warhead scaffold — decomposition is not only a metric. The on-disk cache is keyed by splitter
+model: `tools/splitter-cache/` holds `adaptive.json` with 2,933 entries and **no `xgboost.json`**,
+so the cache starts cold. At 21,407 molecules in `tpddb_protac.smi` and about 2 s each that is
+roughly **12 hours single-threaded**, or about 3 hours across the 8 interpreters
+`metrics._components.splitter_workers()` will use. Submit `protac_transfer/jobs/preprocess_tpddb`
+before anything else in D1, or set `SPLITTER_MODEL` back to `"adaptive"` and keep the warm cache.
+`protac_conditional` uses `split_type: scaffold` and is unaffected; so are MG and battery, which
+are not bifunctional.
 
 ## E. Sample and report (an hour of yours, hours of wall clock)
 
@@ -80,12 +116,32 @@ produces its numbers.
 
 ## What is NOT in this checklist, and why
 
+*Re-checked against the tree on 2026-11-14. Three rows of this table were out
+of date and are corrected below; `mg_goal_directed` and most of the battery
+program have become runnable since it was written.*
+
 | | Why it is absent |
 |---|---|
 | the REINVENT4 baselines | they are not jobs and `submit.py` cannot run them. They live in the six `experiments/reinvent4_*` directories, are launched by `submit_reinvent.py` with REINVENT4's own config structure, and their molecules are scored by `evaluate_external_sample`. Each needs REINVENT4's Zenodo prior specialized onto our corpus and a wrapper exposing our scorer as its `ExternalProcess` component |
-| `mg_goal_directed` | its reward cannot be fitted: the largest glue target has 30 labelled compounds against a floor of about 100. See `experiments/surrogate_mg_optimization/instructions.md` and decide what it optimizes |
-| `protac_prior` | needs `protac_enumerated`, which upstream's generator did not finish building in three hours |
-| the battery program beyond `scratch_control` | PubChem-120K is not distributed and the oracle chain does not exist. `Batt-P30K.h5` **is** present — 183,771,012 bytes, 29,519 molecules with dipole labels, fetched 2026-10-19 — and what is missing is a script to extract `battp30k_dipole.smi` from it |
+| `protac_prior`, and therefore `protac_transfer/transfer_arm` and **all of `protac_goal_directed`** | `preprocess_enumerated` reads `data/datasets/protac_enumerated/protac_enumerated.smi`, which **does not exist** — that directory holds only `curated_parts.csv`. `download_data.py --source protac_splitter` fetches the Zenodo archive but no script extracts its `PROTAC SMILES` column. `transfer_arm` resumes from `prior_enumerated/checkpoints/model_restart_40.pth` and `rl_smarca2` starts from `transfer_arm/checkpoints/model_restart_20.pth`, so the whole chain is blocked at the root. `scratch_control` needs no prior and is unaffected |
+| `protac_selectivity`, all three `rl_selectivity` jobs | they name `data/surrogates/protac_delta_pdc50_oracle.pickle`, which is **not on disk and no `fit.sh` writes it**. The delta-pDC50 model is specified nowhere. **D5 below still lists this job; do not submit it** |
+| `battery_goal_directed`, all three `rl_nonf_lowdc` jobs | `score_components: ["battery_s7"]` with no `oracles:` block, and the six S7 scoring terms are unimplemented. It raises at startup by design and stays failing until they exist |
+
+**Two rows that used to be here are gone, because the work landed:**
+
+- **`mg_goal_directed` is runnable.** Its reward is no longer an unfittable
+  per-target regression: it is the chemotype-selectivity classifier at
+  `experiments/surrogate_mg_optimization/gspt1_selectivity.pickle`, which is on
+  disk, and all three `rl_gspt1` jobs point at it. Read that directory's
+  `PERFORMANCE.md` before quoting `success_rate` — the label is an annotation,
+  the operating point is per PUBLICATION and not per molecule, and
+  `success_threshold: 0.7` is a stated choice rather than a derivation.
+- **The battery program runs as far as `battery_conditional`.**
+  `scripts/battp30k-create-dataset.py` exists and
+  `data/datasets/battp30k/battp30k_dipole.smi` is built (29,519 molecules).
+  PubChem-120K is not needed: `battery_prior` trains on **Batt-SLM**
+  (`data/datasets/battslm/battslm.smi`, 115,714 molecules), and there is no
+  `prior_pubchem120k` job — D2 below names one that does not exist.
 
 ---
 
@@ -370,7 +426,7 @@ cat > $M/jobs/train/config.yaml <<EOF
 job_type: unconditional
 epochs: 1
 batch_size: 1000
-block_size: 100000
+block_size: 0
 sample_every: 1000
 n_samples: 10
 device: cuda
@@ -457,7 +513,7 @@ grows with its square. Preprocessing detects the percentile itself; a value
 set in the config wins, so a run stays reproducible.
 
 ```bash
-python scripts/scan_features.py --smi <your>.smi
+python scripts/scan_features.py --corpus <your>.smi   # or the .sdf
 ```
 
 That prints both the percentile and the observed maximum. On the drug-like set
@@ -587,7 +643,7 @@ replace the table.
 job that fits.** It changes the gradient estimate and therefore the training
 dynamics, and the values in use come from prior work. What follows finds the
 largest value that *fits*, which is the input to that conversation, not a
-licence to change it.
+license to change it.
 
 Memory grows with batch size and with `max_nodes` together: the model holds a
 `batch × max_nodes × max_nodes × n_edge_features` edge tensor and an action
@@ -845,7 +901,7 @@ bash experiments/surrogate_protac_evaluation/fit.sh
 ```
 
 The glue surrogates have their own script and it fits nothing: the largest glue
-target carries thirty labelled compounds against a floor of about a hundred.
+target carries thirty labeled compounds against a floor of about a hundred.
 Run it to reproduce the counts, then read
 `experiments/surrogate_mg_optimization/instructions.md` before deciding what
 `mg_goal_directed` optimizes:

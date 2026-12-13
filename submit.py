@@ -123,15 +123,18 @@ def render_slurm_script(params: dict) -> str:
 
 def write_slurm_script(params: dict) -> Path:
     """
-    Write the rendered script to the job's logs/ and to run.sbatch beside the
-    config, so the submitted script can be read or resubmitted by hand.
-    """
-    script = render_slurm_script(params)
-    job_dir = Path(params["job_dir"])
+    Write the rendered script to `run.sbatch` beside the config, so the
+    submitted script can be read or resubmitted by hand.
 
-    script_path = job_dir / "logs" / "submit.sh"
-    script_path.write_text(script)
-    (job_dir / "run.sbatch").write_text(script)
+    One file. It used to write a second copy to `logs/submit.sh` and submit
+    That one, which nothing else in the tree names: `run.sbatch` is what
+    CLAUDE.md's experiment layout, `.gitignore`, RUN.md's resubmission line and
+    `scripts/render-sbatch.py` all refer to. So after `render-sbatch.py --all`
+    the two files disagreed and `--slurm` submitted the stale one, beside a
+    docstring claiming there is no second source of truth.
+    """
+    script_path = Path(params["job_dir"]) / "run.sbatch"
+    script_path.write_text(render_slurm_script(params))
     return script_path
 
 

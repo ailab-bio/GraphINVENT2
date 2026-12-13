@@ -1,46 +1,50 @@
 * Read 1584 rows from data/surrogates/pooled_pdc50.tsv
+  augmented 'cell_line': 1581 rows duplicated with cell_line=unspecified, 3165 rows total
   one-hot columns: ['cell_line', 'ligase', 'poi']
-  feature width 2105: 2048 fingerprint (count) + 9 descriptors + 48 indicators
-* random split: 1267 train / 317 test
+  feature width 2106: 2048 fingerprint (count) + 9 descriptors + 49 indicators
+* Decomposing for a warhead_scaffold split (cached under tools/)
+* warhead_scaffold split: 2534 train / 631 test
 * Held-out performance
-  RMSE    : 0.487   (mean-prediction baseline 0.784)
-  Spearman: 0.778
-  margin over baseline: 0.296 [95% bootstrap 0.221, 0.378] over 294 held-out compounds in 317 rows (clustered on compound)
+  RMSE    : 0.550   (mean-prediction baseline 0.708)
+  Spearman: 0.628
+  margin over baseline: 0.159 [95% bootstrap 0.100, 0.220] over 246 held-out compounds in 631 rows (clustered on compound)
   beats the mean-prediction baseline: YES
-  R^2     : 0.613 against the mean-prediction baseline (the stated kill criterion); 0.609 against the test mean (sklearn r2_score)
-  MAE     : 0.343
+  R^2     : 0.398 against the mean-prediction baseline (the stated kill criterion); 0.381 against the test mean (sklearn r2_score)
+  MAE     : 0.429
 * Label noise floor: within-(compound, target) SD 0.384 against a total label SD of 0.776, over 315 (compound, target) group(s) measured more than once
   so R^2 for this label is capped at 0.755, not 1.0; read the held-out R^2 against that ceiling
-* 5-fold CV grouped by poi: 18 groups over 1584 rows, largest 344, median 21
-  this estimates the error for a target the model has NEVER seen; for an unseen POI the one-hot column is all zeros, so this estimate is honest and pessimistic
-  fold 1: n=  344  RMSE 0.673 (baseline 0.622)  R^2 -0.172  rho +0.251  (1 groups held out)
-  fold 2: n=  310  RMSE 0.700 (baseline 0.611)  R^2 -0.313  rho -0.112  (2 groups held out)
-  fold 3: n=  308  RMSE 1.011 (baseline 0.905)  R^2 -0.247  rho +0.564  (4 groups held out)
-  fold 4: n=  309  RMSE 0.775 (baseline 0.817)  R^2 +0.102  rho +0.028  (5 groups held out)
-  fold 5: n=  313  RMSE 1.036 (baseline 0.980)  R^2 -0.118  rho +0.025  (6 groups held out)
-  across folds: RMSE 0.839 (0.173)   margin -0.052 (0.058)   R^2 -0.150 (0.159)
-  folds beating the mean-prediction baseline: 1 of 5   <- a fold that does not beat its baseline is a FAILED FIT on that fold and is reported as one, not averaged away
-  the 0.755 label-noise ceiling is not the binding constraint here: a mean R^2 of -0.150 is below zero, so the fit does not beat predicting the training mean and explains none of the achievable variance
-  per group, pooled over the folds that held it out:
-    AR                     n=  344  RMSE 0.673  (its own label SD 0.613)
-    EGFR                   n=  300  RMSE 0.669  (its own label SD 0.574)
-    SMARCA2                n=  241  RMSE 1.125  (its own label SD 0.851)
-    BTK                    n=  189  RMSE 0.748  (its own label SD 0.628)
-    SMARCA4                n=  123  RMSE 1.306  (its own label SD 0.690)
-    KRAS                   n=   89  RMSE 0.514  (its own label SD 0.435)
-    IRAK4                  n=   86  RMSE 0.576  (its own label SD 0.524)
-    BCL2L1                 n=   53  RMSE 0.667  (its own label SD 0.431)
-    MAP4K1                 n=   34  RMSE 0.372  (its own label SD 0.377)
-    PTPN2                  n=   21  RMSE 0.443  (its own label SD 0.601)
-    PTPN1                  n=   21  RMSE 1.056  (its own label SD 0.653)
-    LCK                    n=   19  RMSE 0.796  (its own label SD 0.511)
-    BRD4                   n=   18  RMSE 1.528  (its own label SD 1.015)
-    KAT2A                  n=   13  RMSE 1.717  (its own label SD 0.743)
-    PARP1                  n=   12  RMSE 0.307  (its own label SD 0.269)
-    CDK4                   n=   10  RMSE 1.336  (its own label SD 0.878)
-    CDK6                   n=    9  RMSE 1.224  (its own label SD 0.513)
-    IRAK3                  n=    2  RMSE 0.625  (its own label SD 0.213)
-* Refitting on all 1584 rows for the shipped model; the error estimate above comes from the grouped folds, not from the single split
+* Decomposing for a warhead_scaffold split (cached under tools/)
+* 5-fold CV grouped by warhead_scaffold: 299 groups over 3165 rows, largest 274, median 4
+  this estimates the error on novel molecules for a target the model has seen, which is what the reward does
+  fold 1: n=  634  RMSE 0.653 (baseline 0.822)  R^2 +0.368  rho +0.677  (59 groups held out)
+  fold 2: n=  633  RMSE 0.548 (baseline 0.673)  R^2 +0.336  rho +0.576  (59 groups held out)
+  fold 3: n=  633  RMSE 0.627 (baseline 0.877)  R^2 +0.489  rho +0.584  (60 groups held out)
+  fold 4: n=  633  RMSE 0.538 (baseline 0.780)  R^2 +0.525  rho +0.695  (61 groups held out)
+  fold 5: n=  632  RMSE 0.487 (baseline 0.726)  R^2 +0.551  rho +0.656  (60 groups held out)
+  across folds: RMSE 0.571 (0.068)   margin 0.205 (0.056)   R^2 +0.454 (0.096)
+  folds beating the mean-prediction baseline: 5 of 5
+  against the 0.755 label-noise ceiling, that is 60% of the achievable variance
+  per poi, pooled over the folds that held it out:
+    AR                     n=  688  RMSE 0.603  label SD 0.612  R^2_within +0.031
+    EGFR                   n=  600  RMSE 0.492  label SD 0.574  R^2_within +0.264
+    SMARCA2                n=  482  RMSE 0.664  label SD 0.850  R^2_within +0.390
+    BTK                    n=  377  RMSE 0.517  label SD 0.628  R^2_within +0.322
+    SMARCA4                n=  246  RMSE 0.507  label SD 0.689  R^2_within +0.458
+    KRAS                   n=  178  RMSE 0.397  label SD 0.433  R^2_within +0.160
+    IRAK4                  n=  172  RMSE 0.469  label SD 0.523  R^2_within +0.196
+    BCL2L1                 n=  106  RMSE 0.308  label SD 0.429  R^2_within +0.486
+    MAP4K1                 n=   68  RMSE 0.341  label SD 0.375  R^2_within +0.169
+    PTPN1                  n=   42  RMSE 0.702  label SD 0.645  R^2_within -0.187  <- no better than this target's own mean
+    PTPN2                  n=   42  RMSE 0.703  label SD 0.594  R^2_within -0.401  <- no better than this target's own mean
+    LCK                    n=   38  RMSE 0.725  label SD 0.505  R^2_within -1.066  <- no better than this target's own mean
+    BRD4                   n=   36  RMSE 1.389  label SD 1.000  R^2_within -0.929  <- no better than this target's own mean
+    KAT2A                  n=   26  RMSE 0.866  label SD 0.728  R^2_within -0.417  <- no better than this target's own mean
+    PARP1                  n=   24  RMSE 0.240  label SD 0.263  R^2_within +0.170
+    CDK4                   n=   20  RMSE 1.160  label SD 0.855  R^2_within -0.841  <- no better than this target's own mean
+    CDK6                   n=   18  RMSE 0.650  label SD 0.498  R^2_within -0.707  <- no better than this target's own mean
+    IRAK3                  n=    2  RMSE 0.290  label SD 0.213  R^2_within -0.862  <- no better than this target's own mean
+  R^2 within target: median +0.095 over 18 targets, 8 of them no better than their own mean. A pooled R^2 can look healthy while a target sits at zero, so this line is the one to read before using the fit as a single-target reward.
+* Refitting on all 3165 rows for the shipped model; the error estimate above comes from the grouped folds, not from the single split
 * Wrote experiments/surrogate_protac_optimization/pooled/pdc50.pickle
 
 Use it by adding this to the 'oracles' block of a goal_directed config:

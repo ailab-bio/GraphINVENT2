@@ -38,6 +38,7 @@ Usage:
 import argparse
 import datetime
 import hashlib
+import importlib.util
 import json
 import sys
 import urllib.request
@@ -46,6 +47,22 @@ from typing import Dict, List, Optional, Tuple
 
 from rdkit import Chem, RDLogger
 from rdkit.Chem import Crippen, Descriptors
+
+# The curated raw-string -> canonical-symbol resolver, loaded from the sibling
+# script that owns it. Conditional classes and surrogate labels have to name the
+# same molecules -- `CLAUDE.md` asserts that a target's "conditional class and
+# its label set now mean the same thing" -- and they only do if both resolve
+# through this one map. Matching the raw `Target Symbol` string instead dropped
+# every alias spelling: measured on the committed PROTAC main table for the
+# AR,BTK,EGFR panel, 298 rows that the map resolves to one of those three were
+# discarded, 282 of them `AR-V7`, which is 6.2% of the AR class and a
+# recognizable chemotype rather than a random slice of it.
+# Loaded by path because the filename is not an identifier; the same pattern is
+# in `scripts/render-sbatch.py`.
+_LABELS_PATH = Path(__file__).resolve().parent / "tpddb-activity-labels.py"
+_labels_spec = importlib.util.spec_from_file_location("_tpddb_labels", _LABELS_PATH)
+_labels = importlib.util.module_from_spec(_labels_spec)
+_labels_spec.loader.exec_module(_labels)
 
 BASE_URL = "https://tpddb.idrblab.net/sites/files/tpd_download"
 
@@ -294,6 +311,17 @@ def main() -> int:
         ),
     )
     parser.add_argument(
+        "--target-map",
+        type=Path,
+        default=_labels.DEFAULT_TARGET_MAP,
+        help=(
+            "The curated raw-string -> canonical-symbol map that "
+            "--conditioning-classes is resolved through, so a conditional class "
+            "holds the same molecules as the surrogate label set for that "
+            "target. Read only when --conditioning-classes is given."
+        ),
+    )
+    parser.add_argument(
         "--output",
         type=Path,
         default=Path("data/datasets/tpddb_small/"),
@@ -362,12 +390,50 @@ def main() -> int:
         # condition vector a record of table order.
         kept = []
         n_multi = 0
+        target_map = _labels.load_target_map(args.target_map)
+        # Every requested class has to be a canonical symbol the map produces.
+        # Without this check a class name the map never emits -- a typo, or a
+        # raw spelling like `BCL-xL` where the canonical symbol is `BCL2L1` --
+        # selects nothing and reports an empty class rather than an error.
+        canonical = {
+            s.lower() for symbols, _kind in target_map.values() for s in symbols
+        }
+        missing_classes = [c for c in classes if c.lower() not in canonical]
+        if missing_classes:
+            print(
+                f"These conditioning classes are not canonical symbols in "
+                f"{args.target_map}: {missing_classes}.\n"
+                "The map resolves raw target strings onto canonical symbols, so "
+                "a class has to be named as one of those. Check the map's "
+                "second column for the spelling it emits.",
+                file=sys.stderr,
+            )
+            return 1
+        unmapped: Dict[str, int] = {}
         for record in curated:
-            symbols = {
-                t.strip().lower()
-                for t in record.get("target", "").replace(",", ";").split(";")
-                if t.strip()
-            }
+            raw = (record.get("target") or "").strip()
+            symbols: set = set()
+            if raw in target_map:
+                # An exact row wins, so the curated `/` composites
+                # (`AR/AR-V7`, `KRAS/CRAF`) resolve as written.
+                symbols = {s.lower() for s in target_map[raw][0]}
+            elif raw:
+                # Only a string with no row is decomposed on `;`, which is the
+                # map's own rule 3. A component with no row is counted and
+                # reported below rather than raising: the PROTAC main table
+                # annotates 348 distinct targets the map does not cover, none of
+                # which can be a panel class, so raising would make every
+                # conditional dataset unbuildable over targets nobody requested.
+                # Counting them keeps the exclusion auditable instead of silent.
+                for part in (p.strip() for p in raw.split(";")):
+                    if not part:
+                        continue
+                    if part not in target_map:
+                        unmapped[part] = unmapped.get(part, 0) + 1
+                        continue
+                    part_symbols, part_kind = target_map[part]
+                    if part_kind == "poi" and part_symbols:
+                        symbols |= {s.lower() for s in part_symbols}
             labels = {c.lower() for c in classes if symbols & aliases[c.lower()]}
             if len(labels) == 1:
                 record["label"] = labels.pop()
@@ -379,6 +445,16 @@ def main() -> int:
             f"{n_multi} dropped for carrying more than one.",
             flush=True,
         )
+        if unmapped:
+            total = sum(unmapped.values())
+            top = sorted(unmapped.items(), key=lambda kv: (-kv[1], kv[0]))[:10]
+            print(
+                f"  {len(unmapped)} target strings in {total} records are not in "
+                f"{args.target_map} and contributed no class: "
+                + ", ".join(f"{name} ({count})" for name, count in top)
+                + (", ..." if len(unmapped) > 10 else ""),
+                flush=True,
+            )
         if not kept:
             print(
                 f"No molecules annotated against any of {classes}.",

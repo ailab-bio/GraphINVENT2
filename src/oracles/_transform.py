@@ -32,9 +32,19 @@ def _clipped_linear(value: float, low: float, high: float) -> float:
 
     ``high`` may be numerically smaller than ``low``, which is how a
     "lower is better" quantity such as a docking energy is expressed.
+
+    A degenerate window raises. It used to return 1.0 at exactly ``low`` and 0.0
+    everywhere else, which is a step function with the step in the wrong place:
+    for a maximize objective every value ABOVE the target scored zero, so a
+    better oracle value scored worse. `step` is the transform for a threshold.
     """
     if high == low:
-        return 1.0 if value == low else 0.0
+        raise ValueError(
+            f"clipped_linear was given low == high == {low}. A ramp needs a "
+            "width; with none, every value but exactly that one scores zero, "
+            "which scores better molecules worse for a maximize objective. "
+            "Declare `transform: {type: step, threshold: ...}` instead."
+        )
     fraction = (value - low) / (high - low)
     return max(0.0, min(1.0, fraction))
 
@@ -47,9 +57,20 @@ def _sigmoid(value: float, low: float, high: float, k: float = 1.0) -> float:
     gradient signal outside the nominal window: a molecule slightly worse than
     *low* still scores above zero, so the agent is not left with a flat reward
     surface early in training when nothing yet reaches the target range.
+
+    A degenerate window raises, as it does for ``clipped_linear``. It used to
+    return a 0/1 indicator at ``low``, so the one transform chosen *because* it
+    keeps a gradient quietly became the one that has none -- the agent is then
+    told nothing about how far off it is, and the config that asked for a smooth
+    ramp reads as if it got one.
     """
     if high == low:
-        return 1.0 if value >= low else 0.0
+        raise ValueError(
+            f"sigmoid was given low == high == {low}. A ramp needs a width; "
+            "with none the transform degenerates into a 0/1 indicator at that "
+            "value, which is the opposite of the gradient a sigmoid is chosen "
+            "for. Declare `transform: {type: step, threshold: ...}` instead."
+        )
     midpoint = (low + high) / 2.0
     # Scale so that k=1 puts roughly the full transition inside [low, high].
     steepness = 10.0 * k / (high - low)
@@ -60,6 +81,46 @@ def _sigmoid(value: float, low: float, high: float, k: float = 1.0) -> float:
     if exponent < -700:
         return 1.0
     return 1.0 / (1.0 + math.exp(exponent))
+
+
+#: How far outside [0, 1] a value may stray before the undeclared-transform
+#: path treats it as a scale error rather than floating-point noise. A
+#: classifier probability can arrive as 1.0000000002; a pDC50 cannot.
+BOUNDS_TOLERANCE = 1e-6
+
+
+def _unscaled(value: float, name: str) -> float:
+    """
+    The no-transform path: assert the oracle really returns a desirability.
+
+    An absent ``transform`` means "this oracle already returns [0, 1]", and
+    nothing used to check that it did -- the value was clamped. Clamping a
+    regression output is the quiet failure this guards: a pDC50 oracle with no
+    transform scores every molecule above 1.0 as exactly 1.0, so the whole
+    potency range the campaign is supposed to climb collapses into a flat
+    reward surface with no gradient, and no error is raised at any point.
+
+    Raising here costs a configuration error at job start, which is where this
+    repository puts them, instead of a converged run that optimized nothing.
+    """
+    v = float(value)
+    if -BOUNDS_TOLERANCE <= v <= 1.0 + BOUNDS_TOLERANCE:
+        return max(0.0, min(1.0, v))
+    raise ValueError(
+        f"Oracle '{name}' declares no 'transform' and returned {v:.6g}, which "
+        "is outside [0, 1].\n"
+        "An absent transform asserts that the oracle already reports a "
+        "desirability. A raw regression output is not one, and clamping it "
+        "would score every value above 1.0 as exactly 1.0 -- a flat reward "
+        "surface, silently.\n"
+        "Declare the transform in this oracle's config block, e.g.\n"
+        "    transform:\n"
+        "      type: clipped_linear\n"
+        "      low: 5.0\n"
+        "      high: 10.0\n"
+        "or 'transform: {type: identity}' if the value really is a "
+        "desirability and clamping is what you want."
+    )
 
 
 def _step(value: float, threshold: float, above: bool = True) -> float:
@@ -75,16 +136,21 @@ def _step(value: float, threshold: float, above: bool = True) -> float:
     return 1.0 if value <= threshold else 0.0
 
 
-def build_transform(spec: Optional[dict]) -> Callable[[float], float]:
+def build_transform(
+    spec: Optional[dict], name: str = "<unnamed>"
+) -> Callable[[float], float]:
     """
     Build a raw-value -> [0, 1] callable from a configuration dict.
 
     Parameters
     ----------
     spec
-        ``None`` or ``{}`` yields the identity transform, clamped to [0, 1];
-        use it for oracles that already return a probability or a normalized
-        score.  Otherwise ``spec["type"]`` selects the transform:
+        ``None`` or ``{}`` asserts that the oracle already returns a value in
+        [0, 1] -- a classifier probability or an already-normalized score --
+        and a value outside that range RAISES, naming the oracle.  It does not
+        clamp: clamping a regression output turns every value above 1.0 into
+        exactly 1.0, which is a flat reward surface and not a desirability.
+        Otherwise ``spec["type"]`` selects the transform:
 
         ``clipped_linear``
             Requires ``low`` and ``high``.  Set ``high`` below ``low`` for
@@ -110,11 +176,13 @@ def build_transform(spec: Optional[dict]) -> Callable[[float], float]:
         unbounded quantity as a desirability.
     """
     if not spec:
-        return lambda v: max(0.0, min(1.0, float(v)))
+        return lambda v: _unscaled(v, name)
 
     kind = spec.get("type", "identity")
 
     if kind == "identity":
+        # Declared explicitly, so clamping is the stated intent and a value
+        # outside [0, 1] is not evidence of a forgotten transform.
         return lambda v: max(0.0, min(1.0, float(v)))
 
     if kind == "clipped_linear":

@@ -10,15 +10,15 @@ and DFT labels computed at wB97X-V/def2-TZVPPD/SMD(eps=18.5): a `dipole`
 energies. This writes the SMILES with the scalar labels a conditional job can
 condition on, as a tab-separated file whose first column is SMILES.
 
-**The dipole norm is the column that matters, and it is not the quantity the
-experiment conditions on.** `battery_conditional` conditions on dielectric
+The dipole norm is the column that matters, and it is not the quantity the
+experiment conditions on. `battery_conditional` conditions on dielectric
 constant, which the source work reaches *from* the dipole: a linear fit of
 permittivity against squared dipole moment below 4.0 Debye and an MLR ensemble
 predicting that coefficient above it, fitted on a 200-molecule experimental set
 (DC-200) that was never released. Section 2.5 of the supporting information
 gives the architecture and Figure S15 holds the fitted values as a raster plot,
 so the regression cannot be reconstructed from the paper alone. Until it exists,
-this script writes `dipole` and the other DFT labels and **no `dc` column**;
+this script writes `dipole` and the other DFT labels and no `dc` column;
 adding one by guessing at the regression would put a fabricated number in a
 training set.
 

@@ -11,8 +11,8 @@ Defines molecular graph representations used at each stage of the pipeline.
 import itertools
 import random
 from collections import namedtuple
-from copy import deepcopy
-from typing import Tuple, Union
+from copy import copy as shallow_copy
+from typing import Iterator, Tuple, Union
 
 import numpy as np
 import rdkit
@@ -100,11 +100,10 @@ class MolecularGraph:
         """
         Gets the molecule representation of the current `MolecularGraph`.
         """
-        if self.molecule is False:
-            pass
-        else:
-            self.molecule = self.graph_to_mol()
-
+        # No `if self.molecule is False` guard: `__init__` sets
+        # `self.molecule = None` whatever the subclass passed, so that branch
+        # was never taken, and `GenerationGraph` overrides this method anyway.
+        self.molecule = self.graph_to_mol()
         return self.molecule
 
     def get_smiles(self) -> str:
@@ -119,6 +118,38 @@ class MolecularGraph:
         except (ValueError, RuntimeError):
             smiles = None
         return smiles
+
+    def _orient_dative(
+        self, molecule: rdkit.Chem.RWMol, begin: int, end: int
+    ) -> Tuple[int, int]:
+        """
+        Points a dative bond from the donor at the metal, raising when it cannot.
+
+        The rule itself is `util.orient_dative_bond`, shared with both
+        generators. This is the preprocessing policy for an undecidable bond:
+        raise, because a curated corpus that contains one is a corpus error and
+        the structure should be fixed rather than dropped.
+        """
+        oriented = util.orient_dative_bond(
+            molecule, begin, end, self.constants.dative_acceptors
+        )
+        if oriented is None:
+            both = (
+                "both"
+                if molecule.GetAtomWithIdx(begin).GetSymbol()
+                in self.constants.dative_acceptors
+                else "neither"
+            )
+            raise ValueError(
+                "MolecularGraphError: a dative bond joins "
+                f"{molecule.GetAtomWithIdx(begin).GetSymbol()} and "
+                f"{molecule.GetAtomWithIdx(end).GetSymbol()}, of which "
+                f"{both} is a dative acceptor, so the bond's direction cannot "
+                "be recovered from the symmetric edge tensor.\n"
+                "Add the metal to `DATIVE_ACCEPTORS` in parameters/config.py, "
+                "or do not model this bond as dative."
+            )
+        return oriented
 
     def graph_to_mol(self) -> rdkit.Chem.Mol:
         """
@@ -154,12 +185,12 @@ class MolecularGraph:
                 for bond_idx2 in range(bond_idx1):
                     bond = row[bond_idx2]
                     if bond:  # if `bond_idx1` and `bond_idx2` are bonded
+                        begin, end = node_to_idx[bond_idx1], node_to_idx[bond_idx2]
+                        rdkit_bond_type = self.constants.int_to_bondtype[bond_type]
+                        if rdkit_bond_type == rdkit.Chem.BondType.DATIVE:
+                            begin, end = self._orient_dative(molecule, begin, end)
                         try:  # try adding the bond to `rdkit.Chem.Mol` object
-                            molecule.AddBond(
-                                node_to_idx[bond_idx1],
-                                node_to_idx[bond_idx2],
-                                self.constants.int_to_bondtype[bond_type],
-                            )
+                            molecule.AddBond(begin, end, rdkit_bond_type)
                         except (TypeError, RuntimeError, AttributeError):
                             # errors occur if the above `AddBond()` action tries
                             # to add multiple bonds to a node pair (should not
@@ -195,7 +226,7 @@ class MolecularGraph:
 
         A CIP code is a property *of the whole molecule*, not of an atom in
         isolation -- it depends on the neighbor ordering -- so it cannot be
-        written directly onto an atom.  Instead each stereocentre is given a
+        written directly onto an atom.  Instead each stereocenter is given a
         tetrahedral tag, RDKit is asked to recompute the CIP codes, and any
         center that came out with the wrong handedness is flipped.
         """
@@ -325,7 +356,35 @@ class MolecularGraph:
         for bond in molecule.GetBonds():
             i = bond.GetBeginAtomIdx()
             j = bond.GetEndAtomIdx()
-            bond_type = self.constants.bondtype_to_int[bond.GetBondType()]
+            try:
+                bond_type = self.constants.bondtype_to_int[bond.GetBondType()]
+            except KeyError:
+                # A bare KeyError here reads as `KeyError:
+                # rdkit.Chem.rdchem.BondType.DATIVE` and names neither the
+                # config key that turns the type on nor the types that are
+                # implemented, which is exactly what preprocessing a cage
+                # corpus without `use_dative_bonds` produced.
+                name = str(bond.GetBondType()).rsplit(".", 1)[-1]
+                implemented = ", ".join(
+                    str(key).rsplit(".", 1)[-1]
+                    for key in self.constants.bondtype_to_int
+                )
+                hint = {
+                    "DATIVE": "Set use_dative_bonds: true to model metal-ligand "
+                    "coordination as a fifth edge feature.",
+                    "AROMATIC": "Set use_aromatic_bonds: true, or let "
+                    "preprocessing kekulize by leaving it false.",
+                }.get(
+                    name,
+                    "This bond type has no edge feature and none of the config "
+                    "keys adds one.",
+                )
+                raise ValueError(
+                    f"A molecule carries a {name} bond, which this dataset's "
+                    f"edge features cannot encode.\n"
+                    f"Implemented bond types: {implemented}.\n"
+                    f"{hint}"
+                ) from None
             edge_features[i, j, bond_type] = 1
             edge_features[j, i, bond_type] = 1
 
@@ -694,7 +753,7 @@ class PreprocessingGraph(MolecularGraph):
                                  The indices are "corrected" for each one-hot encoded
                                  segment.
         """
-        fv_idc = util.get_feature_vector_indices()
+        fv_idc = util.get_feature_vector_indices(self.constants)
         idc = np.nonzero(self.node_features[node_idx])[0]
 
         # correct for the concatenation of the different segments of each node
@@ -743,8 +802,9 @@ class PreprocessingGraph(MolecularGraph):
                 f"{self.constants.max_n_nodes}, so it cannot be represented.\n"
                 "Either raise max_n_nodes in the config and preprocess again, or "
                 "remove the molecule from the split files. Run\n"
-                "    python scripts/scan_features.py --smi <your>.smi\n"
-                "to see the 99th-percentile and the observed maximum atom count."
+                "    python scripts/scan_features.py --corpus <your>.smi\n"
+                "(or the .sdf) to see the 99th-percentile and the observed "
+                "maximum atom count."
             )
 
         # int8, matching the HDF5 storage dtype: these are one-hot arrays, and
@@ -814,8 +874,14 @@ class PreprocessingGraph(MolecularGraph):
         Returns the number of subgraphs in the graph's decoding route, which is
         how many subgraphs would be formed in the process of deleting the last
         atom/bond in the molecule stepwise until only a single atom is left.
-        Note that this is simply the number of edges plus two, since each action
-        adds an edge, plus we have the initial and final actions.
+        This is the number of edges plus two: each action adds an edge, and the
+        initial and final actions add one each.
+
+        `DataProcessor.get_n_subgraphs` computes the same quantity straight off
+        the `rdkit.Chem.Mol`, rather than building every `PreprocessingGraph` in
+        the corpus twice to ask it, and the HDF5 datasets are allocated from
+        that. Change what counts as a decoding action here and that has to
+        change with it.
 
         Returns:
         -------
@@ -824,47 +890,62 @@ class PreprocessingGraph(MolecularGraph):
         """
         return int(self.get_n_edges() + 2)
 
-    def get_decoding_route_state(self, subgraph_idx: int) -> Tuple[list, np.ndarray]:
+    def _working_copy(self) -> "PreprocessingGraph":
         """
-        Starting from the specified graph, returns the state (subgraph and
-        decoding action probabilities) indicated by `subgraph_idx` along the decoding route.
+        A copy of this graph whose feature arrays can be truncated freely.
 
-        Args:
-        ----
-            subgraph_idx (int) : Index of subgraph along decoding route.
-
-        Returns:
-        -------
-            decoding_graph (list)      : Graph representation, structured as [X, E].
-            action_probs (np.ndarray) : Contains the decoding action probabilities, structured as
-                                         a concatenation of flattened (f_add, f_conn,
-                                         f_term).
+        A shallow copy with the two arrays replaced, rather than a `deepcopy`:
+        `self.constants` is a namedtuple holding the atom-type and bond-type
+        vocabularies, and deep-copying it rebuilt every one of those lists and
+        dicts -- including the RDKit `BondType` keys of `bondtype_to_int` -- for
+        a graph that only ever reads them. `_desired_cip` is given its own dict
+        because `features_to_atom` writes into it.
         """
-        molecular_graph = deepcopy(self)
+        copied = shallow_copy(self)
+        copied.node_features = self.node_features.copy()
+        copied.edge_features = self.edge_features.copy()
+        copied._desired_cip = dict(self._desired_cip)
+        return copied
 
-        if subgraph_idx != 0:
-            # find which subgraph is indicated by the index by progressively
-            # truncating the input molecular graph
-            for _ in range(1, subgraph_idx):
-                molecular_graph.truncate_graph()
+    def get_decoding_route(self) -> Iterator[Tuple[list, np.ndarray]]:
+        """
+        Yields every state along this graph's decoding route, in order.
 
-            # get the action probabilities before the last truncation (since action probabilities says how to get
-            # to the next graph, need to truncate once more after obtaining action probabilities)
+        State 0 is the finished molecule paired with the terminate action. State
+        *i* is the molecule after *i* truncations, paired with the action
+        probabilities that lead *out of* state *i - 1* -- the action distribution
+        says how to get to the next graph, so it is read before the truncation
+        that produces the state it is yielded with.
+
+        One pass, where the caller used to ask for each state by index. Asking
+        by index meant copying the full graph and re-truncating it from the top
+        every time, so a route of length L cost L copies and L(L-1)/2
+        truncations to produce L states. At the 108 heavy atoms of this
+        project's largest program that is about 6,000 truncations per molecule
+        and nobody noticed; a 300-atom coordination cage with 460 bonds has a
+        route of 462 states and cost about 107,000, each scanning a 300-element
+        column once per bond type, plus 462 deep copies of a padded
+        360 KB adjacency tensor. This loop does L truncations and one copy.
+
+        Yields:
+        ------
+            decoding_graph (list)     : Graph representation, structured as [X, E].
+            action_probs (np.ndarray) : Flattened (f_add, f_conn, f_term).
+        """
+        molecular_graph = self._working_copy()
+
+        # The arrays are truncated in place, so each state is handed out as a
+        # copy; otherwise every yielded state would alias the same two arrays
+        # and the caller would collect L references to the final, empty graph.
+        action_probs = molecular_graph.get_final_action_probs()
+        nodes, edges = molecular_graph.get_graph_state()
+        yield [nodes.copy(), edges.copy()], action_probs
+
+        for _ in range(1, self.get_decoding_route_length()):
             action_probs = molecular_graph.get_action_probs()
             molecular_graph.truncate_graph()
-            X, E = molecular_graph.get_graph_state()
-
-        elif subgraph_idx == 0:
-            # return the first subgraph
-            action_probs = molecular_graph.get_final_action_probs()
-            X, E = molecular_graph.get_graph_state()
-
-        else:
-            raise ValueError("`subgraph_idx` not a valid value.")
-
-        decoding_graph = [X, E]
-
-        return decoding_graph, action_probs
+            nodes, edges = molecular_graph.get_graph_state()
+            yield [nodes.copy(), edges.copy()], action_probs
 
 
 class TrainingGraph(MolecularGraph):

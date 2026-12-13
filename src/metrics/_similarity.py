@@ -20,6 +20,7 @@ def compute_test_set_similarity(
     condition_filter: Optional[dict[str, dict[str, float]]] = None,
     test_conditions: Optional[list[dict[str, float]]] = None,
     max_refs: Optional[int] = None,
+    isomeric: bool,
 ) -> dict:
     """
     Compute nearest-neighbor Tanimoto similarity between generated molecules
@@ -56,6 +57,17 @@ def compute_test_set_similarity(
         Cap on the number of test-set molecules used as references.  If the
         filtered test set is larger, a deterministic subsample is taken.
         ``None`` (default) uses all references.
+    isomeric : bool
+        Whether to keep stereochemistry when canonicalizing both sides.  It
+        must match the chemistry the model can express, and it has no default
+        for the reason `_core.canonical_smiles` carries one: this module used
+        RDKit's isomeric default on both sides, so with ``use_chirality:
+        false`` the generated molecules were flat while the test split was not,
+        and ``exact_rediscovery_count`` -- which is a set intersection of the
+        two canonical lists -- could only ever be 0.  On TPD-DB, where 64% of
+        PROTACs carry stereochemistry, that zero would have been read as a
+        result: it is the natural implementation of the active holdout's
+        "scored by structural match".
 
     Returns
     -------
@@ -122,7 +134,7 @@ def compute_test_set_similarity(
         try:
             fp = morgan(mol, fp_radius, fp_bits)
             gen_fps.append(fp)
-            gen_canonical.append(Chem.MolToSmiles(mol))
+            gen_canonical.append(Chem.MolToSmiles(mol, isomericSmiles=isomeric))
         except Exception:
             n_invalid_gen += 1
 
@@ -154,7 +166,7 @@ def compute_test_set_similarity(
             continue
         test_fps.append(fp)
         test_indices.append(idx)
-        test_canonical.append(Chem.MolToSmiles(mol))
+        test_canonical.append(Chem.MolToSmiles(mol, isomericSmiles=isomeric))
 
     # Apply condition filter if provided
     if condition_filter and test_conditions is not None:

@@ -53,13 +53,13 @@ class Analyzer:
 
     The Analyzer is used in two contexts:
 
-    1. **During training** (pass all four constructor args): after each epoch,
+    1. During training (pass all four constructor args): after each epoch,
        `evaluate_model()` computes NLL on the validation and training sets,
        NLL on the freshly generated molecules, and the UC-JSD between the
        training and generated distributions.  All scalars are written to
        TensorBoard and to `validation.log`.
 
-    2. **During preprocessing** (no constructor args needed): `evaluate_training_set()`
+    2. During preprocessing (no constructor args needed): `evaluate_training_set()`
        computes summary statistics (property histograms, scaffold counts, etc.)
        for the training set molecules; these are saved alongside the HDF5 data
        and used as the reference distribution during evaluation.
@@ -78,7 +78,6 @@ class Analyzer:
         start_time: Union[time.time, None] = None,
         create_tensorboard: bool = False,
     ) -> None:
-
         self.valid_dataloader = valid_dataloader
         self.train_dataloader = train_dataloader
         self.start_time = start_time
@@ -178,6 +177,7 @@ class Analyzer:
         generated_graphs: list,
         loglikelihoods: torch.Tensor,
         generation_batch_idx: int,
+        index_offset: int,
     ) -> None:
         """
         Write one batch of generated graphs to disk as the aligned
@@ -199,7 +199,28 @@ class Analyzer:
         ----
             generated_graphs (list)    : Contains `GenerationGraph`s.
             loglikelihoods (torch.Tensor) : Final NLL of each graph.
-            generation_batch_idx (int) : Index of this batch in the sample.
+            generation_batch_idx (int) : Index of this batch in the sample,
+                                         used only to label the output files.
+            index_offset (int)         : Number of graphs already emitted before
+                                         this batch, i.e. the index of its first
+                                         graph in the whole generated set. Passed
+                                         in rather than derived from
+                                         `generation_batch_idx`, because batches
+                                         do not all hold the same number of
+                                         graphs: a batch can come back larger
+                                         than `batch_size` (30 and 32 observed
+                                         from a batch_size of 20) and the last
+                                         one is truncated to land exactly on
+                                         `n_samples`. Multiplying the batch index
+                                         by this batch's length therefore gave a
+                                         different answer from the running count
+                                         as soon as two batches differed in size,
+                                         so `.valid` indices collided across
+                                         batches -- breaking their alignment with
+                                         `.smi` and making
+                                         `_run.requested_per_molecule` score
+                                         molecules against a condition that was
+                                         never requested of them.
         """
         epoch_key = util.get_last_epoch()
 
@@ -214,9 +235,7 @@ class Analyzer:
             epoch=epoch_key,
             write=True,
             label=label,
-            # Every batch holds the same number of graphs, so this is the
-            # index of its first graph in the whole generated set.
-            index_offset=generation_batch_idx * len(generated_graphs),
+            index_offset=index_offset,
         )
 
     def evaluate_generated_graphs_rl(
@@ -305,17 +324,6 @@ class Analyzer:
             prop_dict[(epoch_key, k)] = v
 
         # Compute extended metrics (novelty, SA score, success rate) for agent batch
-        _extra_cols = [
-            "novelty",
-            "sa_score_mean",
-            "sa_score_median",
-        ]
-        _extra_cols += [
-            "internal_diversity",
-            "mean_internal_similarity",
-            "max_internal_similarity",
-            "internal_diversity_successful",
-        ]
         if is_agent:
             ext = self._compute_extended_metrics(
                 generated_graphs=generated_graphs,
@@ -330,8 +338,6 @@ class Analyzer:
                     prop_dict[(epoch_key, _comp_key)] = float(
                         comp_tensor.float().mean().item()
                     )
-                    if _comp_key not in _extra_cols:
-                        _extra_cols.append(_comp_key)
 
         # The per-step series goes to TensorBoard, which CLAUDE.md names as the
         # place to watch a run, rather than to logs/generation.log, which is
@@ -433,35 +439,56 @@ class Analyzer:
             up until the count of the number of nodes with `n_edges_to_bin`
             edges. Also returns the average number of edges per node.
             """
-            # initialize and populate histogram (last bin is for # num edges >
-            # `n_edges_to_bin`)
-            n_edges_histogram = torch.zeros(n_edges_to_bin, device=constants.device)
+            # One reduction per molecule over its whole edge tensor, rather
+            # than one per (node, bond type) pair. A node's degree is the sum
+            # of its row across neighbors and bond types, which the array
+            # library does in a single call; the old form made
+            # `n_nodes * n_edge_features` single-element reductions per
+            # molecule, each with an `int()` that forces a host sync and a
+            # `try`/`except TypeError` used to tell torch from numpy. Over a
+            # 100,000-molecule training set at 40 nodes that is about 16
+            # million of them, and this runs on every preprocessing group and
+            # on every generated sample. Measured at `max_n_nodes: 34` it was
+            # 1.66 s of a 13.25 s preprocess for 637 molecules; at 108 nodes
+            # and a million molecules it would be hours.
+            degrees: list = []
             for molecular_graph in molecular_graphs:
                 edges = molecular_graph.edge_features
-                for node_idx in range(molecular_graph.n_nodes):
-                    n_edges = 0
-                    for bond_type in range(constants.n_edge_features):
-                        try:
-                            n_edges += int(torch.sum(edges[node_idx, :, bond_type]))
-                        except TypeError:  # if edges is `np.ndarray`
-                            n_edges += int(np.sum(edges[node_idx, :, bond_type]))
-                    if n_edges == 0:
-                        # an isolated node has no bond to bin; `n_edges - 1`
-                        # would index -1, i.e. the ">= n_edges_to_bin" bin
-                        continue
-                    if n_edges > n_edges_to_bin:
-                        n_edges = n_edges_to_bin
+                n_nodes = molecular_graph.n_nodes
+                if isinstance(edges, torch.Tensor):
+                    per_node = edges[:n_nodes].sum(dim=(1, 2)).to(torch.long)
+                else:
+                    per_node = torch.from_numpy(
+                        np.asarray(edges[:n_nodes]).sum(axis=(1, 2)).astype(np.int64)
+                    )
+                degrees.append(per_node.to(constants.device))
 
-                    n_edges_histogram[n_edges - 1] += 1
+            n_edges_histogram = torch.zeros(n_edges_to_bin, device=constants.device)
+            if degrees:
+                all_degrees = torch.cat(degrees)
+                # An isolated node has no bond to bin, and a node with more
+                # edges than `n_edges_to_bin` goes in the last bin.
+                all_degrees = all_degrees[all_degrees > 0].clamp(max=n_edges_to_bin)
+                if all_degrees.numel():
+                    n_edges_histogram += torch.bincount(
+                        all_degrees - 1, minlength=n_edges_to_bin
+                    ).to(n_edges_histogram.dtype)
 
-            # compute average number of edges per node
-            sum_n_edges = 0
-            for n_edges, count in enumerate(n_edges_histogram, start=1):
-                sum_n_edges += n_edges * count
-
-            try:
-                avg_n_edges = sum_n_edges / torch.sum(n_edges_histogram, dim=0)
-            except ValueError:
+            # The average follows the histogram rather than the raw degrees, so
+            # it inherits the same clamp at `n_edges_to_bin` the bins do.
+            total = torch.sum(n_edges_histogram, dim=0)
+            if total > 0:
+                bins = torch.arange(
+                    1,
+                    n_edges_to_bin + 1,
+                    device=constants.device,
+                    dtype=n_edges_histogram.dtype,
+                )
+                avg_n_edges = torch.sum(bins * n_edges_histogram) / total
+            else:
+                # An `except ValueError` used to sit here, which torch never
+                # raises: the division produced nan and was reported as a
+                # measurement.
                 avg_n_edges = 0
 
             return n_edges_histogram, avg_n_edges
@@ -516,14 +543,18 @@ class Analyzer:
             else:
                 nodes_hist = np.zeros(constants.n_node_features)
 
-            # loop over all the node feature matrices of the input `TrainingGraph`s
+            # loop over all the node feature matrices of the input
+            # `TrainingGraph`s. The torch-or-numpy decision is made once from
+            # the first graph above, rather than per molecule by catching a
+            # TypeError from `torch.sum` on an ndarray.
             for molecular_graph in molecular_graphs:
-                try:
-                    nodes_hist += torch.sum(molecular_graph.node_features, dim=0)
-                except TypeError:
-                    nodes_hist += np.sum(molecular_graph.node_features, axis=0)
+                features = molecular_graph.node_features
+                if isinstance(features, torch.Tensor):
+                    nodes_hist += torch.sum(features, dim=0)
+                else:
+                    nodes_hist += np.sum(features, axis=0)
 
-            idc = util.get_feature_vector_indices()  # **note: "idc" == "indices"
+            idc = util.get_feature_vector_indices()  # "idc" means "indices"
 
             # split up `nodes_hist` into atom types hist, formal charge hist, etc
             atom_type_histogram = nodes_hist[: idc[0]]
@@ -561,13 +592,21 @@ class Analyzer:
                 constants.n_edge_features, device=constants.device
             )
 
+            # One reduction per molecule across all bond types at once, rather
+            # than one per bond type with a `try`/`except TypeError` inside the
+            # loop to tell a torch tensor from a numpy array.
+            n_edge_features = constants.n_edge_features
             for molecular_graph in molecular_graphs:
                 edges = molecular_graph.edge_features
-                for edge in range(constants.n_edge_features):
-                    try:  # `GenerationGraph`s
-                        edge_feature_hist[edge] += torch.sum(edges[:, :, edge]) / 2
-                    except TypeError:  # `PreprocessingGraph`s
-                        edge_feature_hist[edge] += np.sum(edges[:, :, edge]) / 2
+                if isinstance(edges, torch.Tensor):
+                    per_type = edges.sum(dim=(0, 1))
+                else:
+                    per_type = torch.from_numpy(
+                        np.asarray(np.sum(edges, axis=(0, 1)))
+                    ).to(constants.device)
+                edge_feature_hist += (
+                    per_type[:n_edge_features].to(edge_feature_hist.dtype) / 2
+                )
             return edge_feature_hist
 
         def _get_fraction_unique(molecular_graphs: list) -> float:
@@ -836,9 +875,20 @@ class Analyzer:
 
         Softmax = torch.nn.Softmax(dim=1)
         n_samples = min(100000, constants.n_samples)  # n graphs to evaluate
-        likelihoods = torch.zeros(
-            n_samples * (constants.max_n_nodes + 5), device=constants.device
-        )
+        # Collected per batch and concatenated, rather than written into a
+        # worst-case buffer of `n_samples * (max_n_nodes + 5)` zeros. Only about
+        # `n_samples` of those slots were ever written -- the rest stayed 0.0 and
+        # were returned as if they were per-action likelihoods, and there were
+        # gaps inside the written region too, because NaN rows are dropped from
+        # each batch while the write offset advanced by a full `batch_size`.
+        # `uc_jsd` treats this tensor element by element as a probability mass
+        # function, so those zeros became mass that the sampled distribution had
+        # and the reference distributions did not: the divergence picked up
+        # roughly 0.33 of its 1.099 maximum from padding alone, which made the
+        # reported value a function of `n_samples`, `batch_size` and
+        # `max_n_nodes` rather than of the model, and not comparable between
+        # datasets. `avg_final_likelihood` below is a sum and so was unaffected.
+        chunks: list = []
         n_structures = torch.zeros(1, device=constants.device)
 
         # `batch` contains constants.n_samples subgraphs during validation
@@ -884,14 +934,16 @@ class Analyzer:
             # i.e. nan -- the model score was silently unusable whenever any
             # single action underflowed.
             likelihood = -1 * torch.log(likelihood.clamp(min=1e-12))
-            start_idx = idx * constants.batch_size
-            end_idx = idx * constants.batch_size + len(likelihood)
-            likelihoods[start_idx:end_idx] = likelihood
+            chunks.append(likelihood)
 
             # in computing the number of structures, important to use
             # `target_output` and not `renormalized_target_output` (unnormalized
             # means the sum is number of subgraphs)
             n_structures += torch.sum(target_output[:, -1]).unsqueeze(dim=0)
+
+        likelihoods = (
+            torch.cat(chunks) if chunks else torch.zeros(0, device=constants.device)
+        )
 
         # A per-molecule average is undefined when the evaluated slice happens
         # to contain no completed molecule (possible on small datasets, since
@@ -1115,14 +1167,32 @@ class Analyzer:
 
     def _load_training_smiles(self) -> set:
         """
-        Reads the training set SMILES file and returns a set of SMILES strings.
+        The reference corpora `novelty` is measured against, as one set.
+
+        Every training split in the checkpoint's lineage, which is what
+        CLAUDE.md defines novelty over and what `constants.novelty_reference_sets`
+        resolves. This read `constants.training_set` -- one split -- while
+        `src/metrics/_run.py` read the resolved lineage, so the novelty a
+        maintainer watched in TensorBoard during a campaign was measured
+        against a strictly smaller corpus than the novelty in `metrics.json`,
+        and was therefore the flattering one. Every goal-directed campaign
+        resumes from a prior or a transfer arm, so the lineage always holds
+        more than one corpus and the two never agreed.
+
+        The pure function that computes novelty was never the bug; which list
+        each caller handed it was. One resolver, read in both places.
+
         Result is cached after the first call.
         """
         if hasattr(self, "_training_smiles_cache"):
             return self._training_smiles_cache
-        path = constants.training_set
+        paths = getattr(constants, "novelty_reference_sets", None) or [
+            constants.training_set
+        ]
         smiles_set = set()
-        if os.path.exists(path):
+        for path in paths:
+            if not os.path.exists(path):
+                continue
             with open(path) as fh:
                 for line in fh:
                     parts = line.strip().split()
@@ -1189,17 +1259,39 @@ class Analyzer:
             "internal_diversity": core["internal_diversity"],
         }
 
-        # mean and max internal similarity are not part of the core table, so
-        # they come from the one implementation that does define them.
         valid_smiles = [s for s in all_smiles if s is not None]
+
+        # `mean_internal_similarity` is `1 - internal_diversity` by
+        # construction, so it is derived rather than recomputed. It used to come
+        # from a second pairwise pass over `sorted(set(valid_smiles))` -- the RAW
+        # string set -- while `internal_diversity` above comes from the core
+        # table's CANONICAL unique set, so the two numbers logged side by side in
+        # the same TensorBoard row were over slightly different sets of
+        # molecules and did not sum to 1.
+        diversity = result["internal_diversity"]
+        result["mean_internal_similarity"] = (
+            1.0 - diversity if diversity is not None else float("nan")
+        )
+
+        # `max_internal_similarity` is the one quantity here that the core table
+        # does not define, so it still needs its own pass. It is a TensorBoard
+        # diagnostic only and reaches no metrics.json.
         if len(valid_smiles) >= 2:
-            div = compute_internal_diversity(
-                sorted(set(valid_smiles)), max_mols=DIVERSITY_MAX_MOLECULES
+            from metrics._core import canonical_smiles
+
+            unique_canonical = sorted(
+                {s for s in canonical_smiles(valid_smiles, isomeric=False) if s}
             )
-            result["mean_internal_similarity"] = div["mean_internal_similarity"]
-            result["max_internal_similarity"] = div["max_internal_similarity"]
+            result["max_internal_similarity"] = (
+                compute_internal_diversity(
+                    unique_canonical,
+                    max_mols=DIVERSITY_MAX_MOLECULES,
+                    seed=int(getattr(constants, "seed", 0) or 0),
+                )["max_internal_similarity"]
+                if len(unique_canonical) >= 2
+                else float("nan")
+            )
         else:
-            result["mean_internal_similarity"] = float("nan")
             result["max_internal_similarity"] = float("nan")
 
         if include_expensive and reference_smiles is not None:
@@ -1251,6 +1343,11 @@ class Analyzer:
                 condition_filter=cond_filter,
                 test_conditions=test_cond_list,
                 max_refs=max_refs,
+                # The chemistry the graph representation can express. Without
+                # it both sides took RDKit's isomeric default, so a flat
+                # generated molecule could never equal a stereo-bearing
+                # reference and `exact_rediscovery_count` was structurally 0.
+                isomeric=bool(constants.use_chirality),
             )
             result["sim_mean"] = sim["mean_similarity"]
             result["sim_median"] = sim["median_similarity"]
@@ -1262,93 +1359,6 @@ class Analyzer:
             result["exact_rediscovery_count"] = sim["exact_rediscovery_count"]
 
         return result
-
-    def evaluate_checkpoint_molecules(
-        self,
-        generated_graphs: list,
-        validity_tensor,
-        scores,
-        component_scores: dict,
-        oracle_count: int,
-        csv_path: str,
-    ) -> None:
-        """
-        Runs the full evaluation suite for a budget-capped RL checkpoint and writes
-        one row to oracle_eval.csv.
-
-        Args:
-            generated_graphs : list of GenerationGraph objects.
-            validity_tensor  : binary torch.Tensor (1=valid, 0=invalid).
-            scores           : 1-D final score tensor.
-            component_scores : dict mapping score component name -> score tensor.
-            oracle_count     : oracle call milestone this checkpoint corresponds to.
-            csv_path         : path to oracle_eval.csv.
-        """
-        # Load test set SMILES for FCD / rediscovery rate
-        test_smiles = []
-        if os.path.exists(constants.test_set):
-            with open(constants.test_set) as fh:
-                for line in fh:
-                    parts = line.strip().split()
-                    if not parts:
-                        continue
-                    smi = parts[0]
-                    if smi.upper() != "SMILES":
-                        test_smiles.append(smi)
-
-        ext = self._compute_extended_metrics(
-            generated_graphs=generated_graphs,
-            validity_tensor=validity_tensor,
-            scores=scores,
-            include_expensive=True,
-            reference_smiles=test_smiles if test_smiles else None,
-        )
-
-        # Basic validity / uniqueness rates
-        n = len(generated_graphs)
-        n_valid = int(validity_tensor.sum().item())
-        all_smiles = [g.get_smiles() for g in generated_graphs]
-        # Only count SMILES for molecules where validity_tensor[i] == 1.
-        # Using get_smiles() alone can miss the edge case where validity_tensor
-        # and get_smiles() disagree (different sanitization code paths).
-        unique_valid = {
-            all_smiles[i]
-            for i in range(n)
-            if validity_tensor[i] == 1 and all_smiles[i] is not None
-        }
-        n_unique = len(unique_valid)
-        fraction_valid = n_valid / n if n > 0 else 0.0
-        fraction_unique = n_unique / n_valid if n_valid > 0 else 0.0
-
-        row = {
-            "oracle_count": oracle_count,
-            "fraction_valid": round(fraction_valid, 5),
-            "fraction_unique": round(fraction_unique, 5),
-            "novelty": round(ext.get("novelty", float("nan")), 5),
-            "sa_score_mean": round(ext.get("sa_score_mean", float("nan")), 5),
-            "sa_score_median": round(ext.get("sa_score_median", float("nan")), 5),
-            "sa_score_std": round(ext.get("sa_score_std", float("nan")), 5),
-            "success_rate": round(ext.get("success_rate", float("nan")), 5),
-            "diversity": round(ext.get("diversity", float("nan")), 5),
-            "fcd": ext.get("fcd"),
-            "rediscovery_rate": ext.get("rediscovery_rate"),
-        }
-        for comp_name, comp_tensor in component_scores.items():
-            row[f"score_{comp_name}_mean"] = round(
-                float(comp_tensor.float().mean().item()), 5
-            )
-
-        write_header = not os.path.exists(csv_path)
-        with open(csv_path, "a") as fh:
-            if write_header:
-                fh.write(",".join(row.keys()) + "\n")
-            vals = []
-            for v in row.values():
-                if v is None or (isinstance(v, float) and v != v):
-                    vals.append("NA")
-                else:
-                    vals.append(str(v))
-            fh.write(",".join(vals) + "\n")
 
     # ------------------------------------------------------------------
     # Progress plot

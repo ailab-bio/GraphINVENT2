@@ -1,10 +1,9 @@
 repos:
-  - repo: https://github.com/psf/black
-    rev: 26.3.1
-    hooks:
-      - id: black
-        args: [--line-length=88, --target-version=py39]
-
+  # No formatter hook. Formatting is `ruff format`, run by hand -- see
+  # CONTRIBUTING.md. A formatter that rewrites files during `git commit`
+  # aborts the commit and leaves its own fixes unstaged, and re-running the
+  # commit then stashes those fixes, reformats the stale staged blobs and
+  # fails to restore the stash. The `ruff` hook below only fixes lint rules.
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.15.8
     hooks:

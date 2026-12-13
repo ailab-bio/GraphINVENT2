@@ -29,7 +29,11 @@ if str(_GRAPHINVENT) not in sys.path:
 RDLogger.DisableLog("rdApp.*")
 
 
-def _make_constants(use_chirality: bool = False, max_n_nodes: int = 30):
+def _make_constants(
+    use_chirality: bool = False,
+    max_n_nodes: int = 30,
+    use_dative_bonds: bool = False,
+):
     """
     Minimal constants namedtuple covering the vocabulary these molecules need.
 
@@ -37,6 +41,8 @@ def _make_constants(use_chirality: bool = False, max_n_nodes: int = 30):
     no job directory.
     """
     atom_types = ["C", "N", "O", "S", "Cl", "F"]
+    if use_dative_bonds:
+        atom_types = sorted(atom_types + ["Fe", "Zn"])
     formal_charge = [-1, 0, 1]
     imp_H = [0, 1, 2, 3]
     chirality = ["None", "R", "S"]
@@ -53,6 +59,8 @@ def _make_constants(use_chirality: bool = False, max_n_nodes: int = 30):
         BondType.TRIPLE: 2,
         BondType.AROMATIC: 3,
     }
+    if use_dative_bonds:
+        bondtype_to_int[BondType.DATIVE] = len(bondtype_to_int)
     n_edge_features = len(bondtype_to_int)
 
     dim_f_add = [max_n_nodes, n_atom_types, n_formal_charge, n_imp_H]
@@ -76,6 +84,10 @@ def _make_constants(use_chirality: bool = False, max_n_nodes: int = 30):
         "int_to_bondtype": {v: k for k, v in bondtype_to_int.items()},
         "max_n_nodes": max_n_nodes,
         "use_aromatic_bonds": True,
+        "use_dative_bonds": use_dative_bonds,
+        "dative_acceptors": frozenset(
+            {"Fe", "Co", "Ni", "Zn", "Cu", "Mn", "Ru", "Pd", "Pt", "Ga"}
+        ),
         "use_canon": True,
         "use_chirality": use_chirality,
         "use_explicit_H": False,
@@ -167,7 +179,7 @@ class TestChiralityRoundTrip:
             "O[C@@H]1C[C@H](N)CN1C(=O)C",
         ],
     )
-    def test_stereocentres_are_preserved(self, chiral_constants, smiles):
+    def test_stereocenters_are_preserved(self, chiral_constants, smiles):
         result = _roundtrip(chiral_constants, smiles)
         assert Chem.CanonSmiles(result) == Chem.CanonSmiles(smiles)
 
@@ -262,7 +274,7 @@ class TestHDF5RoundTrip:
                     "dataset_dir": str(dataset_dir),
                     "smiles_file": str(dataset_dir / "molecules.smi"),
                     "batch_size": 100,
-                    # 17 of these 30 molecules carry a stereocentre. Without
+                    # 17 of these 30 molecules carry a stereocenter. Without
                     # this the representation cannot express one, so the round
                     # trip would be lossless only because both sides were
                     # flattened, which is not what this test claims to check.
@@ -289,16 +301,18 @@ class TestHDF5RoundTrip:
                 "job_dir": str(dataset_dir),
             }
         )
-        from MolecularGraph import GenerationGraph
-
         # Identical subgraphs are merged within a group and their action counts
         # added, so the terminate bit also marks partial subgraphs that happen
         # to equal another molecule's finished graph. Those decode to nothing,
         # which is why only the molecules that do decode are collected.
-        with h5py.File(split_dir / "train.h5", "r") as f:
-            complete = f["action_probs"][:, -1] > 0
-            nodes = f["nodes"][:][complete]
-            edges = f["edges"][:][complete]
+        from BlockDatasetLoader import HDFDataset
+        from MolecularGraph import GenerationGraph
+
+        dataset = HDFDataset(str(split_dir / "train.h5"))
+        all_nodes, all_edges, all_action_probs = dataset[:]
+        complete = (all_action_probs[:, -1] > 0).numpy()
+        nodes = all_nodes.numpy()[complete]
+        edges = all_edges.numpy()[complete]
 
         decoded = set()
         for node_features, edge_features in zip(nodes, edges):
@@ -345,6 +359,98 @@ class TestHDF5RoundTrip:
             "the HDF5 round trip"
         )
 
+        # Every row is a row something wrote. `preprocess` writes each group at
+        # the number of rows already written, while `get_subgraphs` flushes only
+        # on a molecule boundary and so returns a group slightly larger than
+        # `batch_size`. Writing at the loop's multiple of `batch_size` instead
+        # made each group overwrite the previous one's tail, and
+        # `resize_datasets` then trimmed to the count of rows produced rather
+        # than to the last row written -- so every split lost subgraphs off the
+        # end of each group and gained a contiguous tail of rows nothing ever
+        # wrote. The model trained on those as an empty graph with an all-zero
+        # target, and `get_validation_likelihood` adds -log(1e-12) = 27.63 to
+        # the NLL sum for each of them while counting nothing toward
+        # `n_structures`, so `nll_train`, `nll_validation` and `nll_test` were
+        # inflated too. Measured on the committed dev_zinc split before the
+        # fix: 221 of 18,527 train rows, 42 of 2,367 validation and 16 of 2,381
+        # test. Nothing raised, and the round-trip assertion above passes
+        # either way, because the molecules that DID get written still decode.
+        # --- the sparse store must reproduce the corpus exactly -----------
+        #
+        # `edges` and the action probabilities are stored as ragged entry
+        # tables with one offset per row, appended group by group, and the
+        # action counts of identical subgraphs are merged within a group. None
+        # of that is visible in a single row: an offset that drifts by one at a
+        # group boundary, or a count added to the wrong row, produces a file
+        # that reads back cleanly and trains on subtly wrong targets. So this
+        # compares the WHOLE split against the decoding routes recomputed from
+        # the corpus -- every subgraph present, none extra, and the merged
+        # action counts equal key for key.
+        import numpy as np
+        import parameters.load as load
+        from BlockDatasetLoader import HDFDataset
+        from MolecularGraph import PreprocessingGraph
+
+        expected: dict = {}
+        corpus = config.split_file(str(split_dir), "train")
+        for mol in load.molecules(corpus):
+            if mol is None:
+                continue
+            graph = PreprocessingGraph(constants=job_constants, molecule=mol)
+            for (route_nodes, route_edges), action_probs in graph.get_decoding_route():
+                key = (route_nodes.tobytes(), route_edges.tobytes())
+                if key in expected:
+                    expected[key] = expected[key] + action_probs
+                else:
+                    expected[key] = action_probs.astype(np.int64)
+
+        stored_nodes, stored_edges, stored_apd = HDFDataset(
+            str(split_dir / "train.h5")
+        )[:]
+        stored: dict = {}
+        for row in range(len(stored_nodes)):
+            key = (
+                stored_nodes[row].numpy().astype(np.int8).tobytes(),
+                stored_edges[row].numpy().astype(np.int8).tobytes(),
+            )
+            counts = stored_apd[row].numpy().astype(np.int64)
+            stored[key] = stored.get(key, 0) + counts
+
+        assert not set(stored) - set(expected), (
+            f"{len(set(stored) - set(expected))} subgraphs in train.h5 do not "
+            "appear in any decoding route of the corpus"
+        )
+        assert not set(expected) - set(stored), (
+            f"{len(set(expected) - set(stored))} subgraphs of the corpus are "
+            "missing from train.h5"
+        )
+        differing = [
+            key for key in expected if not np.array_equal(expected[key], stored[key])
+        ]
+        assert not differing, (
+            f"{len(differing)} subgraphs carry different merged action counts "
+            "in train.h5 than their decoding routes produce"
+        )
+
+        for split in ("train", "valid", "test"):
+            # An all-zero action probability vector is exactly a row with no
+            # stored entries, so the offsets answer this directly: consecutive
+            # equal offsets mean the writer never wrote that row.
+            with h5py.File(split_dir / f"{split}.h5", "r") as f:
+                offsets = f["action_probs_offset"][:]
+                n_rows = f["nodes"].shape[0]
+            assert len(offsets) == n_rows + 1, (
+                f"{split}.h5 has {n_rows} rows but {len(offsets)} action "
+                "probability offsets; there must be exactly one more offset "
+                "than there are rows"
+            )
+            n_blank = int((offsets[1:] == offsets[:-1]).sum())
+            assert n_blank == 0, (
+                f"{n_blank} of {n_rows} rows of {split}.h5 carry an "
+                "all-zero action probability vector, so they are rows the "
+                "writer never wrote"
+            )
+
 
 class TestDecodingRoute:
     @pytest.mark.parametrize("smiles", ["CCO", "c1ccccc1", "CC(=O)Oc1ccccc1C(=O)O"])
@@ -367,6 +473,165 @@ class TestDecodingRoute:
         graph = PreprocessingGraph(
             constants=constants, molecule=Chem.MolFromSmiles("CCO")
         )
-        _, action_probs = graph.get_decoding_route_state(subgraph_idx=0)
+        _, action_probs = next(iter(graph.get_decoding_route()))
         assert action_probs[-1] == 1
         assert action_probs[:-1].sum() == 0
+
+
+class TestDativeBonds:
+    """
+    A dative metal-ligand bond is DIRECTIONAL and the stored edge tensor is not,
+    so the direction has to be reconstructed from the elements. These guard that
+    reconstruction, in all three places that do it.
+
+    The failure they catch is silent and was real: `MolecularGraph.graph_to_mol`
+    oriented the bond and the two generators' own `_graph_to_mol` did not, so
+    every generated metal complex whose metal happened to carry the lower atom
+    index came back with its coordination reversed. `BondType.DATIVE`
+    contributes valence to the atom it points AT, so a reversed bond makes the
+    ligand hypervalent and the metal electron-poor, sanitizes without complaint,
+    and is a different molecule. Nothing raises and no metric notices.
+    """
+
+    @staticmethod
+    def _constants(max_n_nodes: int = 12):
+        return _make_constants(use_dative_bonds=True, max_n_nodes=max_n_nodes)
+
+    @staticmethod
+    def _one_hot(constants, symbol, charge=0, n_h=0):
+        import torch
+
+        vector = torch.zeros(constants.n_node_features)
+        vector[constants.atom_types.index(symbol)] = 1
+        vector[len(constants.atom_types) + constants.formal_charge.index(charge)] = 1
+        offset = len(constants.atom_types) + len(constants.formal_charge)
+        vector[offset + constants.imp_H.index(n_h)] = 1
+        return vector
+
+    def _reconstruct(self, constants, donor_idx, metal_idx):
+        """
+        Build a three-atom graph by hand and reconstruct it through
+        `MolecularGraph.graph_to_mol`, with the metal at the requested index.
+        """
+        import torch
+        from MolecularGraph import GenerationGraph
+
+        nodes = torch.zeros(constants.max_n_nodes, constants.n_node_features)
+        edges = torch.zeros(
+            constants.max_n_nodes, constants.max_n_nodes, constants.n_edge_features
+        )
+        single = constants.bondtype_to_int[BondType.SINGLE]
+        dative = constants.bondtype_to_int[BondType.DATIVE]
+        carbon = 3 - donor_idx - metal_idx  # the remaining index of {0, 1, 2}
+
+        nodes[carbon] = self._one_hot(constants, "C", 0, 3)
+        nodes[donor_idx] = self._one_hot(constants, "N", 0, 0)
+        nodes[metal_idx] = self._one_hot(constants, "Fe", 0, 0)
+        edges[carbon, donor_idx, single] = 1
+        edges[donor_idx, carbon, single] = 1
+        edges[donor_idx, metal_idx, dative] = 1
+        edges[metal_idx, donor_idx, dative] = 1
+
+        graph = GenerationGraph(
+            constants=constants,
+            molecule=None,
+            node_features=nodes,
+            edge_features=edges,
+        )
+        graph.n_nodes = 3
+        return graph.graph_to_mol()
+
+    @pytest.mark.parametrize("donor_idx,metal_idx", [(0, 1), (1, 0), (0, 2), (2, 0)])
+    def test_direction_is_donor_to_metal_whatever_the_atom_order(
+        self, donor_idx, metal_idx
+    ):
+        """
+        The edge tensor is symmetric, so the atom indices carry no information
+        about direction; the reconstruction has to read it off the elements.
+        Both orders are tested because the bug only showed in one of them.
+        """
+        constants = self._constants()
+        molecule = self._reconstruct(constants, donor_idx, metal_idx)
+        dative = [
+            (bond.GetBeginAtom().GetSymbol(), bond.GetEndAtom().GetSymbol())
+            for bond in molecule.GetBonds()
+            if bond.GetBondType() == BondType.DATIVE
+        ]
+        assert dative == [("N", "Fe")], (
+            f"with donor at {donor_idx} and metal at {metal_idx} the dative bond "
+            f"came back as {dative}; it must always point from the donor at the "
+            "metal, because that is the direction RDKit assigns valence by"
+        )
+
+    def test_undecidable_dative_bond_raises_in_preprocessing(self):
+        """
+        A dative bond between two non-metals has no recoverable direction.
+        Preprocessing raises on one, because a curated corpus containing it is a
+        corpus error; the generators count it invalid instead, which is the
+        policy difference `util.orient_dative_bond` exists to allow.
+        """
+        import torch
+        from MolecularGraph import GenerationGraph
+
+        constants = self._constants()
+        nodes = torch.zeros(constants.max_n_nodes, constants.n_node_features)
+        edges = torch.zeros(
+            constants.max_n_nodes, constants.max_n_nodes, constants.n_edge_features
+        )
+        dative = constants.bondtype_to_int[BondType.DATIVE]
+        nodes[0] = self._one_hot(constants, "C", 0, 3)
+        nodes[1] = self._one_hot(constants, "N", 0, 0)
+        edges[0, 1, dative] = 1
+        edges[1, 0, dative] = 1
+
+        graph = GenerationGraph(
+            constants=constants,
+            molecule=None,
+            node_features=nodes,
+            edge_features=edges,
+        )
+        graph.n_nodes = 2
+        with pytest.raises(ValueError, match="direction cannot be recovered"):
+            graph.graph_to_mol()
+
+    def test_preprocessing_graph_round_trips_a_metal_complex(self):
+        """
+        SMILES is not the input format for a metal complex -- see
+        `parameters.load` -- so the molecule is built directly and decomposed,
+        and every state of its decoding route must reconstruct.
+        """
+        # Zn plus two pyridines is 13 heavy atoms.
+        constants = self._constants(max_n_nodes=20)
+        from MolecularGraph import PreprocessingGraph
+
+        editable = Chem.RWMol()
+        metal = editable.AddAtom(Chem.Atom("Zn"))
+        for _ in range(2):
+            pyridine = Chem.MolFromSmiles("c1ccncc1")
+            offset = editable.GetNumAtoms()
+            editable.InsertMol(pyridine)
+            donor = next(
+                a.GetIdx()
+                for a in pyridine.GetAtoms()
+                if a.GetSymbol() == "N" and a.GetIsAromatic()
+            )
+            editable.AddBond(offset + donor, metal, BondType.DATIVE)
+        molecule = editable.GetMol()
+        flags = Chem.SanitizeFlags.SANITIZE_ALL ^ Chem.SanitizeFlags.SANITIZE_KEKULIZE
+        assert (
+            Chem.SanitizeMol(molecule, sanitizeOps=flags, catchErrors=True)
+            == Chem.SanitizeFlags.SANITIZE_NONE
+        )
+
+        graph = PreprocessingGraph(constants=constants, molecule=molecule)
+        states = list(graph.get_decoding_route())
+        assert len(states) == graph.get_decoding_route_length()
+
+        # The full graph is state 0, and it must still carry both dative bonds.
+        dative_channel = constants.bondtype_to_int[BondType.DATIVE]
+        (_, first_edges), _ = states[0]
+        assert int(first_edges[:, :, dative_channel].sum()) // 2 == 2, (
+            "the two metal-ligand bonds did not survive into the stored edge "
+            "tensor, which is the failure that reduced a cage corpus to "
+            "disconnected ligands"
+        )

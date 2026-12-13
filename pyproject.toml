@@ -60,7 +60,7 @@ docking = ["vina", "meeko"]
 # pip install -e ".[dev]"  — linting / type checking during development
 # pytest-timeout with a default: a metric that stops terminating used to
 # hang the suite at 100% CPU with no error rather than failing.
-dev = ["black", "ruff", "mypy", "pytest", "pytest-timeout", "pre-commit"]
+dev = ["ruff", "mypy", "pytest", "pytest-timeout", "pre-commit"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -74,10 +74,6 @@ where = ["src"]
 # Tool configuration
 # ---------------------------------------------------------------------------
 
-[tool.black]
-line-length = 88
-target-version = ["py313"]
-
 [tool.ruff]
 line-length = 88
 target-version = "py313"
@@ -85,7 +81,7 @@ target-version = "py313"
 [tool.ruff.lint]
 select = ["E", "F", "W", "I"]   # pycodestyle errors/warnings, pyflakes, isort
 ignore = [
-    "E501",   # line too long — black handles this
+    "E501",   # line too long — `ruff format` handles this
 ]
 
 [tool.ruff.lint.per-file-ignores]
