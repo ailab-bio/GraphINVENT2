@@ -18,7 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parent
 # path containing spaces, so the source directories go on the path here.
 sys.path[:0] = [str(REPO_ROOT / "src"), str(REPO_ROOT / "src" / "graphinvent")]
 
-from parameters import config  # noqa: E402
+from parameters import config
 
 TEMPLATE = REPO_ROOT / "config" / "slurm.sh.template"
 

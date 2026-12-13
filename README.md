@@ -121,7 +121,6 @@ baseline and the cross-seed aggregator. Each prints what it did and writes its o
 
 ```bash
 pytest                                      # the test suite
-ruff check . && ruff format --check .
 python scripts/check-experiments.py         # every job config resolves, every input exists
 python scripts/estimate-walltime.py         # the derived walltime and memory per job
 python manuscript/check-manuscript.py       # the manuscript's mechanical checks

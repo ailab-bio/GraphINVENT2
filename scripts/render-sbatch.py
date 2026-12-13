@@ -28,9 +28,9 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(REPO_ROOT / "src"), str(REPO_ROOT / "src" / "graphinvent")]
 
-import importlib.util  # noqa: E402
+import importlib.util
 
-from parameters import config  # noqa: E402
+from parameters import config
 
 _spec = importlib.util.spec_from_file_location("_submit", REPO_ROOT / "submit.py")
 _submit = importlib.util.module_from_spec(_spec)

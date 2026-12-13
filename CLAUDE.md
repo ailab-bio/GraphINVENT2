@@ -1316,10 +1316,15 @@ changes the reported sample efficiency.
 
 ## Hard constraints
 
-- **Run from the repo root with `python submit.py`.** The editable install writes a `.pth` file that
-  does not survive a repository path containing spaces, so console entry points and
-  `from metrics import ...` fail. Moving the repository to a path without spaces would remove this
-  constraint; until then, do not rely on the installed entry point.
+- **Run from the repo root with `python submit.py`.** Every entry point prepends `src/` and
+  `src/graphinvent/` to `sys.path`, and **both are load-bearing.** The modules under
+  `src/graphinvent/` import each other by bare name — 69 statements across 12 files — so that
+  directory is on the path or they do not resolve. And `container/graphinvent.def` builds with
+  `--no-install-project`, deliberately, because the repository is bind-mounted: inside the image,
+  which is the default on a cluster, the project is not installed and there is no `.pth` to supply
+  `src/` either. Do not rely on the installed entry point. The repository moved out of a path
+  containing spaces on 2026-12-13, which fixed the editable install on the laptop; that removes
+  neither reason above, so the `sys.path` inserts stay.
 - **`[Xe]` is not a molecule.** Invalid graphs must not be written to `.smi` as `[Xe]`, because RDKit
   parses that as valid xenon and it silently inflates validity. Write nothing and record the index.
 - **Generated-file line alignment.** `.smi`, `.likelihood` and `.valid` line up by line number, with
@@ -1337,12 +1342,10 @@ Verified by running the code on 2026-10-25 and reconciled against it on
 2026-11-14 at 174 tests. Re-run on 2026-12-12 after the sparse storage change,
 the SDF corpus path, `use_dative_bonds` and a `/code-review max` pass whose
 findings were fixed, and again on 2026-12-13 after the Berzelius defaults, the
-conditional panel rebuild and the container: **192 tests pass**, `ruff check` is
-clean, `check-manuscript.py` passes 32 of 32, and `check-experiments.py` reports
-its known 133. `ruff format --check` is **not** clean and has not been since
-black was removed: 8 files would be reformatted, and `ruff` is unpinned in the
-dev extra, so pin it before reformatting anything or the diff is whichever
-version a machine happened to install.
+conditional panel rebuild and the container: **192 tests pass**,
+`check-manuscript.py` passes 32 of 32, and `check-experiments.py` reports its
+known 133. **ruff was removed on 2026-12-13** and nothing replaces it: no
+formatter and no linter is enforced.
 
 That review pass fixed one defect worth naming here, because it had nothing to
 do with the diff that prompted it and it discarded whole jobs:

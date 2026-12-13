@@ -36,7 +36,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(REPO / "src")]
 
-from metrics import _json as metrics_json  # noqa: E402
+from metrics import _json as metrics_json
 
 SEED_SUFFIX = re.compile(r"_(?:seed|s)(\d+)$")
 

@@ -280,7 +280,7 @@ uv sync --frozen --extra metrics --extra surrogates   # everything from uv.lock
 #   uv pip install --index-url https://download.pytorch.org/whl/cu130 "torch>=2.11"
 
 uv pip install -e .                # the project itself, editable
-uv pip install -e ".[dev]"         # ruff, pytest, pytest-timeout: needed to run the suite
+uv pip install -e ".[dev]"         # pytest, pytest-timeout: needed to run the suite
 bash tools/install.sh              # PROTAC-Splitter, RetroTAC and the MCF data
 ```
 

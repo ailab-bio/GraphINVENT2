@@ -55,14 +55,14 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(REPO_ROOT / "src"), str(REPO_ROOT / "src" / "graphinvent")]
 
-from metrics import _components  # noqa: E402
-from metrics._budget import compute_set_level_metrics, top100  # noqa: E402
-from metrics._conditions import (  # noqa: E402
+from metrics import _components
+from metrics._budget import compute_set_level_metrics, top100
+from metrics._conditions import (
     compute_continuous_condition_metrics,
     condition_mae,
 )
-from metrics._core import canonical_smiles, compute_core_metrics  # noqa: E402
-from metrics._unconditional import (  # noqa: E402
+from metrics._core import canonical_smiles, compute_core_metrics
+from metrics._unconditional import (
     FCD_MIN_MOLECULES,
     _compute_fcd,
 )

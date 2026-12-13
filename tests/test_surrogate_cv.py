@@ -37,7 +37,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "src"))
 sys.path.insert(0, str(REPO / "scripts"))
 
-from oracles._surrogate import SklearnOracle  # noqa: E402
+from oracles._surrogate import SklearnOracle
 
 # train-surrogate.py is not importable by name, because of the hyphen.
 _spec = importlib.util.spec_from_file_location(

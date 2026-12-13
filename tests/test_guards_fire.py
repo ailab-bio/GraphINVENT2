@@ -27,7 +27,7 @@ for _p in (_REPO / "src/graphinvent", _REPO / "src"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from parameters import config  # noqa: E402
+from parameters import config
 
 # A minimal preprocessing.yaml: a dataset's recorded feature vocabulary.
 VOCABULARY = {

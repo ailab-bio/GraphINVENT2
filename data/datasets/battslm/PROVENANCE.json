@@ -34,7 +34,7 @@
       "tanimoto_to_fp_holdout": 29484
     }
   },
-  "regenerate_with": "python scripts/battslm-create-dataset.py --output /Users/rocom/Library/Mobile Documents/com~apple~CloudDocs/Documents/GitHub/GraphINVENT2/data/datasets/battslm/",
+  "regenerate_with": "python scripts/battslm-create-dataset.py --output data/datasets/battslm/",
   "selection": {
     "n_malformed": 42,
     "n_molecules": 115714,

@@ -57,10 +57,10 @@ metrics = ["fcd==1.2.2"]
 # extra does not install; see RUN.md for the conda-forge route.
 docking = ["vina", "meeko"]
 
-# pip install -e ".[dev]"  — linting / type checking during development
+# pip install -e ".[dev]"  — type checking and the test suite during development
 # pytest-timeout with a default: a metric that stops terminating used to
 # hang the suite at 100% CPU with no error rather than failing.
-dev = ["ruff", "mypy", "pytest", "pytest-timeout", "pre-commit"]
+dev = ["mypy", "pytest", "pytest-timeout", "pre-commit"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -73,19 +73,6 @@ where = ["src"]
 # ---------------------------------------------------------------------------
 # Tool configuration
 # ---------------------------------------------------------------------------
-
-[tool.ruff]
-line-length = 88
-target-version = "py313"
-
-[tool.ruff.lint]
-select = ["E", "F", "W", "I"]   # pycodestyle errors/warnings, pyflakes, isort
-ignore = [
-    "E501",   # line too long — `ruff format` handles this
-]
-
-[tool.ruff.lint.per-file-ignores]
-"tests/*.py" = ["E402"]  # tests manipulate sys.path before importing bare graphinvent modules
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
