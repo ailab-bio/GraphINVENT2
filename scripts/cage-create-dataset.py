@@ -1,16 +1,24 @@
 """
 Build the two coordination-cage corpora.
 
-`--source mcd` writes the prior corpus: the metal-free macrocycles and organic
-cages of the Macrocycles and Cages Database, which are already solvent-stripped,
-disorder-free and geometry-optimized, so nothing here re-does that curation.
+BOTH CORPORA COME FROM THE CRYSTALLOGRAPHY OPEN DATABASE, which is public
+domain. They used to come from the Macrocycles and Cages Database and from a CSD
+subset, and both routes were dropped on 2026-12-14: CCDC's licence terms state
+that the data must not be used within the architecture of AI systems, including
+for training, without a separate written licence, and training a generative
+prior is squarely that. See `data/datasets/cage_moc/MINING.md`.
 
-`--source moc` writes the task corpus: metal-organic cages, read from a
-directory of CIF or MOL2 files the user supplies. There is no download for this
-one. The 1,839-structure MOC set of Li et al. (Chem. Sci. 2022, 13, 13507,
-10.1039/d2sc03171j) is a CSD subset distributed as refcodes, and CCDC's Access
-Structures permits retrieving depositions individually but not in bulk, so the
-structures are obtained outside this script and pointed at with `--input-dir`.
+`--source organic` writes the prior corpus: metal-free macrocycles and organic
+cages, read from a directory of CIFs.
+
+`--source moc` writes the task corpus: metal-organic cages, from the same kind
+of directory, with the metal-ligand bonds inferred below.
+
+Populate either directory with `scripts/cod-fetch-cages.py`, which queries COD's
+REST API and downloads candidate CIFs. COD is smaller than the CSD and thinner
+on metal-organics, because many groups deposit only at CCDC, so expect a smaller
+corpus than the CSD subset would have given. That is coverage traded for a
+licence that permits the work.
 
 The metal-ligand bonds are inferred here, from coordinates, and that is the
 whole point of this script. No CIF-to-SDF converter writes them: Open Babel's
@@ -26,11 +34,9 @@ attributed to action-space size.
 """
 
 import argparse
-import io
 import math
 import re
 import sys
-import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -45,8 +51,6 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 # Recorded for provenance only; `scripts/download_data.py` is what fetches it,
 # and it pins this same commit.
-MCD_COMMIT = "e1612989a86ad14d16b58a537e256e7a015c7994"
-MCD_URL = f"https://github.com/siyuanyang11/MCD/raw/{MCD_COMMIT}/MCD_240611.zip"
 
 # Elements treated as cage vertices. Restricted to the metals that actually
 # appear in coordination-cage chemistry rather than to every metal, because the
@@ -88,9 +92,9 @@ ALLOWED_COORDINATION = {
 
 # --- crystallographic CIF reading ------------------------------------------
 #
-# MCD ships 7,939 small-molecule CIFs and nothing in the dependency set reads
-# one: RDKit's `MolFromMmcifFile` is for macromolecular mmCIF, and Open Babel is
-# not a dependency here. They are Open Babel 2.4.1 output in space group P 1
+# Nothing in the dependency set reads a small-molecule CIF: RDKit's
+# `MolFromMmcifFile` is for macromolecular mmCIF, and Open Babel is not a
+# dependency here. COD depositions are typically space group P 1
 # with a single `x,y,z` symmetry operation, so the asymmetric unit is already
 # the full cell contents and no symmetry expansion is needed -- which is what
 # makes reading them directly tractable.
@@ -152,7 +156,7 @@ COVALENT_RADII = {
 BOND_TOLERANCE = 0.45
 
 # A component smaller than this is a counterion or a stray atom, not a
-# macrocycle. MCD's smallest listed species is a 12-crown-4 at 12 heavy atoms.
+# macrocycle. 12 is a 12-crown-4, the smallest species worth keeping.
 MIN_COMPONENT_ATOMS = 12
 
 # Bond ORDERS are perceived by RDKit's xyz2mol implementation, which searches
@@ -343,8 +347,9 @@ def formula_counts(formula: str) -> dict:
     """
     Element counts of a formula string, ignoring any trailing charge.
 
-    `CalcMolFormula` writes a charge as a `+2` or `-` suffix and MCD's metadata
-    writes neutral formulas, so the suffix is stripped before comparison. It has
+    `CalcMolFormula` writes a charge as a `+2` or `-` suffix while a deposited
+    `_chemical_formula_sum` is written neutral, so the suffix is stripped before
+    comparison. It has
     to be stripped as a unit: deleting the sign alone turns `...S2+2` into
     `...S22` and the comparison then fails on a molecule that was right.
     """
@@ -428,64 +433,6 @@ def read_cif_molecule(text: str, expected_formulas: list) -> Chem.Mol:
     return mol
 
 
-def read_mcd_metadata(archive: zipfile.ZipFile) -> dict:
-    """
-    The species list per structure, out of the `data.xlsx` the archive ships.
-
-    Parsed with the standard library because `openpyxl` is not a dependency and
-    adding one to read a single sheet of 7,939 rows is not worth it: an .xlsx is
-    a zip of XML, the sheet holds only inline numbers and shared-string indices,
-    and the two columns needed are `Structure` and `molecules`.
-    """
-    with archive.open("data.xlsx") as handle:
-        book = zipfile.ZipFile(io.BytesIO(handle.read()))
-    shared = [
-        "".join(re.findall(r"<t[^>]*>(.*?)</t>", chunk, re.S))
-        for chunk in re.findall(
-            r"<si>(.*?)</si>",
-            book.read("xl/sharedStrings.xml").decode("utf-8", "replace"),
-            re.S,
-        )
-    ]
-    sheet = book.read("xl/worksheets/sheet1.xml").decode("utf-8", "replace")
-
-    def row_values(row: str) -> list:
-        values = []
-        for cell in re.finditer(r"<c\b([^>]*)(?:/>|>(.*?)</c>)", row, re.S):
-            attributes, body = cell.group(1), cell.group(2) or ""
-            value = re.search(r"<v>(.*?)</v>", body, re.S)
-            text = value.group(1) if value else ""
-            if 't="s"' in attributes and text:
-                text = shared[int(text)]
-            values.append(text)
-        return values
-
-    rows = re.findall(r"<row[^>]*>(.*?)</row>", sheet, re.S)
-    header = row_values(rows[0])
-    structure_at = header.index("Structure")
-    molecules_at = header.index("molecules")
-    metadata = {}
-    for row in rows[1:]:
-        values = row_values(row)
-        if len(values) > molecules_at and values[structure_at]:
-            metadata[values[structure_at]] = [
-                formula_counts(part) for part in values[molecules_at].split()
-            ]
-    return metadata
-
-
-# The two tables above are indexed by the same metals and are edited by hand,
-# so a desync is a silent miscount of coordination numbers.
-assert set(CAGE_METALS) == set(ALLOWED_COORDINATION), (
-    "CAGE_METALS and ALLOWED_COORDINATION must name the same metals; "
-    f"mismatch: {set(CAGE_METALS) ^ set(ALLOWED_COORDINATION)}"
-)
-# `DATIVE_ACCEPTORS` in src/graphinvent/parameters/config.py has to agree with
-# CAGE_METALS too, and cannot be asserted here because this script is
-# deliberately standalone. A metal this script bonds and that list omits raises
-# in `MolecularGraph._orient_dative` at reconstruction, naming both.
-
-
 def read_structure(path: Path) -> Chem.Mol:
     """
     Parse one CIF or MOL2 without sanitization, so the metals survive.
@@ -512,7 +459,7 @@ def read_structure(path: Path) -> Chem.Mol:
             "organic bond ORDERS have to be perceived before the metal-ligand "
             "bonds can be added, and `rdDetermineBonds` -- the only perception "
             "available here -- cannot run on a structure containing metals. "
-            "(The `mcd` path parses CIFs because those structures are "
+            "(The `organic` path parses CIFs because those structures are "
             "metal-free.)\n"
             "Export the cleaned structure as MOL2 or SDF instead: both carry an "
             "explicit connection table, PyMOL and Mercury both write them, and "
@@ -558,7 +505,8 @@ def add_dative_bonds(mol: Chem.Mol, path: Path) -> tuple:
         raise ValueError(
             f"{path} contains none of the cage metals {sorted(CAGE_METALS)}.\n"
             "A metal-organic cage must have metal vertices; this is either an "
-            "organic cage, which belongs in the `mcd` corpus, or the wrong file."
+            "organic cage, which belongs in the `organic` corpus, or the "
+            "wrong file."
         )
 
     added = 0
@@ -807,74 +755,88 @@ def build_moc(input_dir: Path, output: Path) -> None:
             print(f"    {name}: {why}")
 
 
-def build_mcd(archive: Path, output: Path) -> None:
+def read_cif_formula(text: str) -> list:
     """
-    Convert the MCD archive into the metal-free prior corpus.
+    The deposited formula of a CIF, as a one-element list for `read_cif_molecule`.
 
-    MCD is 7,939 small-molecule CIFs of macrocycles and organic cages. It is
-    Not counterion-free, contrary to what this repository assumed before the
-    archive was read: 1,965 of the cells hold two to five distinct species, and
-    `read_cif_molecule` takes the largest connected component and checks its
-    formula against the species the archive's own metadata lists.
+    COD carries `_chemical_formula_sum`, usually space separated as
+    `'C20 H24 N4'`. `formula_counts` scans element-number pairs with a regex and
+    ignores the spaces, so the string goes through unmodified. Returning a list
+    keeps the quality gate that `read_cif_molecule` applies -- a component whose
+    formula matches the deposited one cannot have been reached by bonding the
+    wrong atoms together -- which the MCD path got from a metadata spreadsheet
+    and which would otherwise have been lost when that path was dropped.
+
+    An empty list when the key is absent, which disables the gate for that
+    structure rather than rejecting it.
     """
-    if not archive.exists():
+    match = re.search(
+        r"_chemical_formula_sum\s+(?:'([^']*)'|\"([^\"]*)\"|(\S+))", text
+    )
+    if not match:
+        return []
+    formula = next(g for g in match.groups() if g is not None)
+    return [formula] if formula.strip() else []
+
+
+def build_organic(input_dir: Path, output: Path) -> None:
+    """
+    Convert a directory of metal-free CIFs into the prior corpus.
+
+    A structure carrying a cage metal is rejected rather than kept: this corpus
+    is the metal-free prior, and what it can and cannot teach depends on that --
+    large rings, convergent binding sites and enclosed volume, and nothing at
+    all about a coordination environment.
+
+    Counterions and co-crystallized species are expected. `read_cif_molecule`
+    takes the largest connected component of the cell and checks its formula
+    against the deposited one.
+    """
+    if not input_dir.is_dir():
         raise ValueError(
-            f"{archive} does not exist.\n"
-            "Fetch it first:  python scripts/download_data.py --source mcd"
+            f"{input_dir} is not a directory.\n"
+            "Populate it first:  python scripts/cod-fetch-cages.py --organic "
+            f"--output {input_dir}"
         )
+    paths = sorted(p for p in input_dir.iterdir() if p.suffix.lower() == ".cif")
+    if not paths:
+        raise ValueError(f"{input_dir} holds no .cif files.")
+    print(f"* Reading {len(paths)} CIFs from {input_dir}.", flush=True)
 
-    with zipfile.ZipFile(archive) as handle:
-        metadata = read_mcd_metadata(handle)
-        names = sorted(n for n in handle.namelist() if n.lower().endswith(".cif"))
-        if not names:
-            raise ValueError(
-                f"{archive} holds no .cif entries.\n"
-                "Either the archive layout changed or this is the wrong file."
-            )
-        print(f"* Reading {len(names)} CIFs from {archive.name}.", flush=True)
-
-        rows, rejected = [], {}
-        for name in names:
-            stem = Path(name).stem
-            try:
-                text = handle.read(name).decode("utf-8", "replace")
-                mol = read_cif_molecule(text, metadata.get(stem, []))
-                if any(a.GetSymbol() in CAGE_METALS for a in mol.GetAtoms()):
-                    # MCD is a metal-free resource and this corpus is the
-                    # metal-free prior; a metal here means the archive is not
-                    # what it claims.
-                    raise ValueError(
-                        f"{stem} carries a cage metal; MCD is the metal-free prior."
-                    )
-                rows.append((strip_hydrogens(mol, stem), stem))
-            except (ValueError, RuntimeError, KeyError) as exc:
-                reason = str(exc).splitlines()[0]
-                rejected.setdefault(reason[:70], []).append(stem)
+    rows, rejected = [], {}
+    for path in paths:
+        stem = path.stem
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            mol = read_cif_molecule(text, read_cif_formula(text))
+            if any(a.GetSymbol() in CAGE_METALS for a in mol.GetAtoms()):
+                raise ValueError(
+                    f"{stem} carries a cage metal; this is the metal-free prior."
+                )
+            rows.append((strip_hydrogens(mol, stem), stem))
+        except (ValueError, RuntimeError, KeyError) as exc:
+            reason = str(exc).splitlines()[0]
+            rejected.setdefault(reason[:70], []).append(stem)
 
     if not rows:
-        raise ValueError(f"Every structure in {archive} was rejected.")
+        raise ValueError(f"Every structure in {input_dir} was rejected.")
 
     rows = write_sdf(rows, output, ())
     report_sizes(rows)
     n_rejected = sum(len(v) for v in rejected.values())
-    print(f"* Rejected {n_rejected} of {len(names)}:")
+    print(f"* Rejected {n_rejected} of {len(paths)}:")
     for reason, stems in sorted(rejected.items(), key=lambda kv: -len(kv[1])):
         print(f"    {len(stems):5d}  {reason}  (e.g. {', '.join(stems[:3])})")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", choices=("mcd", "moc"), required=True)
+    parser.add_argument("--source", choices=("organic", "moc"), required=True)
     parser.add_argument(
         "--input-dir",
         type=Path,
-        help="Directory of cage structure files. Required for --source moc.",
-    )
-    parser.add_argument(
-        "--archive",
-        type=Path,
-        default=REPO_ROOT / "data/raw/mcd/MCD_240611.zip",
-        help="The downloaded MCD archive. Used by --source mcd.",
+        required=True,
+        help="Directory of cage structure files, from scripts/cod-fetch-cages.py.",
     )
     parser.add_argument(
         "--output",
@@ -885,11 +847,9 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.source == "moc":
-        if args.input_dir is None:
-            parser.error("--source moc requires --input-dir")
         build_moc(args.input_dir, args.output)
     else:
-        build_mcd(args.archive, args.output)
+        build_organic(args.input_dir, args.output)
 
 
 if __name__ == "__main__":

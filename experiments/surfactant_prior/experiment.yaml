@@ -53,31 +53,52 @@ split_type: scaffold
 
 # property_window_rate for the surfactant prior.
 #
-# THE LOWER BOUNDS ARE DEFINITIONAL AND THE UPPER BOUNDS ARE PROVISIONAL, and
-# the asymmetry is deliberate rather than an oversight.
+# MEASURED AGAINST EIGHT REFERENCE SURFACTANTS, 2026-12-14, after the first
+# version of this block rejected three of them. That version set floors on logP
+# and on `hba` and called them "definitional"; both claims were false, and the
+# window scored 0.625 over the eight rather than 1.000:
 #
-# What this metric is for here is catching a model that drifts off
-# surfactant-like chemistry, and the drift that matters is DOWNWARD: an
-# autoregressive model that collapses toward short fragments. A window with
-# upper bounds only scores that exact failure as perfect -- CLAUDE.md records a
-# toy run of single-atom fragments scoring 1.0 against the inherited Ro5
-# default. So the floors are what the metric rests on, and they are definitional
-# rather than fitted: a molecule with logP below 1.0 and a molecular weight
-# below 150 Da has no apolar chain worth the name and is not an amphiphile,
-# whatever else it is.
+#   * `hba: 1.0` EXCLUDED THE WHOLE CATIONIC FAMILY. A quaternary ammonium head
+#     group has ZERO hydrogen-bond acceptors by RDKit's count -- the N+ is not
+#     one -- so CTAB and DTAB both failed a bound that was supposed to be
+#     definitional of an amphiphile.
+#   * `logp: 1.0` EXCLUDED THE ALKYL POLYGLUCOSIDES. Octyl glucoside is 0.16:
+#     sugar-based nonionics are a major commercial class and are genuinely
+#     hydrophilic overall, so there is no floor on whole-molecule logP that a
+#     surfactant must clear.
 #
-# The ceilings are set wide on purpose and are NOT a measurement. They exist so
-# the window is a window; they are not evidence, and `property_window_rate`
-# should not be reported as a result for this experiment until they are
-# re-derived. **Re-derive all twelve numbers** as the 1st to 99th percentile
-# over a seeded 20,000-molecule subsample of the corpus, which is the procedure
-# mg_prior used and recorded, and replace this whole block.
+# The reference set: SDS, sodium laurate and SDBS (anionic), CTAB and DTAB
+# (cationic), C12E8 and octyl glucoside (nonionic), cocamidopropyl betaine
+# (zwitterionic). All eight are inside the window below.
+#
+# **The molecular-weight floor is the only definitional bound**, and it is what
+# the metric rests on. The drift that matters is DOWNWARD -- an autoregressive
+# model collapsing toward short fragments -- and a window with upper bounds only
+# scores that exact failure as perfect; CLAUDE.md records a toy run of
+# single-atom fragments scoring 1.0 against the inherited Ro5 default. 150 Da
+# rejects methane and benzene and admits every reference surfactant.
+#
+# **The logP ceiling is this campaign's reward-hacking detector and is now
+# derived rather than guessed.** pCMC rises with chain length, so the cheapest
+# hack is an ever-longer alkyl chain. Measured: the reference set tops out at
+# CTAB 6.17, a plausible C18 alkyl sulfate is 5.72, a C22 is 7.29, a C30 alkyl
+# sulfate is 10.41 and a C40 alkane is 15.85. A ceiling of 8.0 therefore keeps
+# every real surfactant with 1.8 of margin and rejects the hack region. The
+# first version's 12.0 let the C30 sulfate through, which is the molecule the
+# detector exists to catch.
+#
+# Still to re-derive from the corpus once it exists, as the 1st to 99th
+# percentile over a seeded 20,000-molecule subsample -- the procedure mg_prior
+# used and recorded. Eight reference molecules bound the window; they do not
+# describe the corpus.
 #
 # The Rule of 5 default is not merely unmeasured here, it is wrong in kind: a
 # C16 surfactant has a logP well outside Ro5 by design, and the rule describes
 # oral bioavailability for a drug. A detergent is not one.
 property_window:
   mol_weight: [150.0, 900.0]
-  logp: [1.0, 12.0]
-  hba: [1.0, 20.0]
+  # No logP floor: see the alkyl polyglucosides above. The ceiling is the detector.
+  logp: [null, 8.0]
+  # No hba floor: a quaternary ammonium head group has none.
+  hba: [0.0, 20.0]
   hbd: [0.0, 10.0]

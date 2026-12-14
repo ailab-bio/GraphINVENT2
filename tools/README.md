@@ -415,62 +415,50 @@ code and is recorded here rather than installed.
 
 ---
 
-## MCD, the Macrocycle and Cage Database — required for the cage prior
+## COD, the Crystallography Open Database — required for both cage corpora
 
-**What it is.** 7,939 small-molecule crystal structures of macrocycles and
-organic cages, as CIF, plus a `data.xlsx` of per-structure metadata. The base
-corpus for `cage_prior`.
+| | |
+|---|---|
+| What | 535,080 experimental crystal structures: organic, inorganic and metal-organic, excluding biopolymers |
+| Needed by | `scripts/cod-fetch-cages.py`, which feeds `scripts/cage-create-dataset.py`. Nothing else |
+| Source | `https://www.crystallography.net/cod/`, REST API at `result.php?format=json&...` |
+| License | **Public domain.** "All data on this site have been placed in the public domain by the contributors." Acknowledge the original depositors regardless |
+| Install | No install. `python scripts/cod-fetch-cages.py --metal --output data/raw/cod_moc` |
+| Required? | Required for the cage program; unused by the other four |
 
-**Who needs it.**
-`scripts/cage-create-dataset.py --source mcd --output data/datasets/cage_mcd/cage_mcd.sdf`
-(`--output` is required). Nothing else reaches for it.
+**It replaced MCD and the CSD MOC subset on 2026-12-14, on licensing grounds.**
+MCD was a derived collection of CSD depositions — its entries are CSD refcodes —
+and CCDC's licence terms state the data must not be used within the architecture
+of AI systems, **including for training**, without a separate written licence.
+That ruled out MCD, the 26,860-entry GNN expansion and the 1,839-structure CSD
+MOC subset together. COD's public-domain dedication carries no such restriction.
+`data/datasets/cage_moc/MINING.md` records the reasoning and the alternatives.
 
-**Source.** `https://github.com/siyuanyang11/MCD`, file `MCD_240611.zip`,
-pinned at commit `e1612989a86ad14d16b58a537e256e7a015c7994` (2024-11-09, the
-commit that added the archive), 59,645,184 bytes, sha256 beginning
-`2cc075da9cf33efa`. Served through GitHub's LFS media host, so the `/raw/` URL
-302-redirects. Pinned to a commit rather than `main` for the reason the
-Batt-SLM pin exists, and the pinned URL was verified to serve byte-identical
-content; the manifest at `data/raw/mcd/MANIFEST.json` carries the full digest
-and the retrieval date.
+**Two things to know before running the fetcher.**
 
-**Install.** `python scripts/download_data.py --source mcd`. Required for the
-cage program, unused by the other three.
+**COD silently ignores a volume bound in the query string.** `volmin=8000`
+returns the unfiltered element match — measured, rows from 24 to 459,764 Å³.
+`vmin` is recognized and returns nothing; `vol_min` and `volmin`+`volmax` error.
+So the fetcher filters the rows it gets back, every one of which carries `vol`.
+Do not reintroduce a server-side bound without checking that it bites.
 
-**License.** Not stated in the repository. It is a derived collection of CSD
-depositions; treat the structures as the depositors' and cite the MCD paper.
-**Resolve this before anything from the cage prior is published.**
+**The payload is large and the service rate-limits.** With no server-side
+filter, each metal query returns the whole element match: one Fe/N/C response
+was **39 MB**, so a ten-metal sweep moves a few hundred megabytes of COD's
+bandwidth. Two of the first seven probes were refused outright. The fetcher
+sleeps between requests and retries with backoff; use `--count-only` while
+deciding and run the sweep once.
 
-**What reading it settled, against what this repository assumed.** Three
-things, all of which were wrong before 2026-12-12:
+**What it fetches is candidates, not cages.** COD has no "is a cage" field, so
+the queries select on elements and cell volume, which also catches MOFs,
+coordination polymers and large organometallics — in the metal case, the great
+majority. The cage test is `cage-create-dataset.py`: one connected component, at
+least two metal vertices, each at a coordination number its element supports.
+Expect to discard most of the download.
 
-- **It is not counterion-free.** 1,965 of the 7,939 cells hold two to five
-  distinct chemical species. The builder takes the largest connected component
-  of the cell and checks its molecular formula against the species list in
-  `data.xlsx`, which is the quality gate on the whole conversion.
-- **Nothing in the dependency set reads a small-molecule CIF.** RDKit's
-  `MolFromMmcifFile` is for macromolecular mmCIF and Open Babel is not a
-  dependency, so `scripts/cage-create-dataset.py` parses these directly. It can,
-  because they are space group P 1 with a single `x,y,z` operation, so the
-  listed sites are the whole cell and no symmetry expansion is needed. Bond
-  orders are perceived by `rdDetermineBonds` with a finite iteration cap; its
-  default of unlimited does not terminate on a few hundred-atom macrocycles.
-- **A third of it is duplicates, and it is far smaller than a coordination
-  cage.** 2,377 of the 7,395 converted structures (32.1%) are the same molecule
-  as another, because a crystal database holds polymorphs and redeterminations;
-  the largest duplicate group is 367 copies of one compound. Deduplicating on
-  canonical SMILES at splitting leaves **5,018 unique molecules**, which is the
-  number the prior actually trains on. Those run 12 to 356 heavy atoms, median
-  60, 99th percentile 176, against 172 to 384 for the 23 cages, so **60
-  molecules, 1.20%, reach the cage corpus's minimum.** See the cage paragraphs
-  under [Hyperparameters] in `CLAUDE.md`; this is the number that makes the
-  transfer claim an open question rather than a premise.
-
-**Yield.** 7,395 of 7,939 (93.1%). Of the 544 rejected, 477 are
-`DetermineBondOrders` exceeding its iteration cap and the rest are charge or
-valence failures. The rejection is **not size-biased** — kept structures have a
-median 322 atoms per cell against 334 for rejected ones — so the corpus is an
-unbiased 93% sample rather than the easy 93%.
+**Coverage is thinner than the CSD's**, because many groups deposit only at
+CCDC. Expect materially fewer cages than the CSD subset's 1,839. That is
+coverage traded for a licence that permits the work.
 
 ## Benchmark activity classifiers — required for three of the five benchmark tasks
 

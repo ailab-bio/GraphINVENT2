@@ -43,20 +43,24 @@ checkpoint_oracle_counts: [1000, 5000]
 # drifted off surfactant-like chemistry.
 #
 # READ THE NOTE IN surfactant_prior/experiment.yaml BEFORE QUOTING IT. The
-# floors are definitional, the ceilings are provisional and not a measurement,
-# and all twelve numbers are to be re-derived as the 1st to 99th percentile of
-# the corpus once it exists.
+# molecular-weight floor is the only definitional bound; the logP ceiling is the
+# reward-hacking detector and is derived from eight reference surfactants; and
+# every number is still to be re-derived from the corpus once it exists.
 #
-# This window is also this campaign's named reward-hacking detector for the
-# predictable hack. pCMC rises with chain length, so the cheapest way to score
-# well is to grow an ever-longer alkyl chain, which is a real surfactant
-# property and not a real surfactant -- a C40 chain is a wax. The molecular
-# weight and logP ceilings are what make that visible, which is why a
-# non-binding ceiling would be worse than useless here.
+# THE logP CEILING IS THIS CAMPAIGN'S DETECTOR FOR THE PREDICTABLE HACK. pCMC
+# rises with chain length, so the cheapest way to score well is to grow an
+# ever-longer alkyl chain -- a real surfactant property and not a real
+# surfactant, since a C40 chain is a wax with no CMC worth predicting. Measured:
+# the reference set tops out at CTAB 6.17, a C30 alkyl sulfate is 10.41 and a
+# C40 alkane is 15.85, so 8.0 keeps every real surfactant and rejects the hack
+# region. This block carried a ceiling of 12.0 until 2026-12-14, which let the
+# C30 sulfate through -- the exact molecule the detector exists to catch -- and
+# floors on logP and `hba` that excluded the cationic family and the alkyl
+# polyglucosides, scoring 0.625 over the eight references rather than 1.000.
 property_window:
   mol_weight: [150.0, 900.0]
-  logp: [1.0, 12.0]
-  hba: [1.0, 20.0]
+  logp: [null, 8.0]
+  hba: [0.0, 20.0]
   hbd: [0.0, 10.0]
 
 # THE ORACLE IS AN IN-HOUSE MODEL THAT IS NOT IN THIS REPOSITORY.

@@ -11,8 +11,8 @@ disagree; `[UNVERIFIED]` inferred from one site. An unmarked entry is one I was 
 
 ## Programs and corpora
 
-**Program** — one of the three design domains the project runs end to end: PROTAC, molecular glue
-(MG), battery solvent. A program fixes its corpora, its `max_n_nodes`, its triage stack and its
+**Program** — one of the five design domains the project runs end to end: PROTAC, molecular glue
+(MG), battery solvent, coordination cage, surfactant. A program fixes its corpora, its `max_n_nodes`, its triage stack and its
 starting-checkpoint convention. A documentation and directory-naming concept, not a config key.
 `[AMBIGUOUS]` also used in the ordinary sense of "this running program" at
 `src/graphinvent/Workflow.py:2138`.
@@ -31,6 +31,11 @@ whole-molecule level, no RetroTAC.
 generate-then-verify workflow. No protein, no target axis, no activity label; its objective is
 molecular properties alone.
 → `experiments/battery_goal_directed/instructions.md`
+
+**Surfactant** — the amphiphile program, added 2026-12-14. Optimized toward an in-house pCMC model.
+The only program whose corpus is expected to carry charged head groups, so the only one whose
+`formal_charge` vocabulary should contain −1 and +1.
+→ CLAUDE.md § The surfactant program
 
 **Base corpus / task corpus** — the pair a transfer experiment spans: the large corpus the prior is
 trained on, and the smaller domain corpus it is fine-tuned onto. PROTAC's pair is
@@ -508,6 +513,24 @@ learned the distribution rather than memorized it.
 
 ---
 
+**PMO (Practical Molecular Optimization)** — the sample-efficiency benchmark of Gao et al. (2022,
+arXiv:2206.12411): a fixed budget of 10,000 oracle calls, scored by area under the top-10 mean
+against calls spent. `benchmark_sample_efficiency` follows its protocol, and `oracle_budget` and
+`auc_top10` are those two quantities in this repository's vocabulary.
+→ CLAUDE.md § The external baseline
+
+**GuacaMol** — the benchmark suite of Brown et al. (2019), two of whose goal-directed objectives are
+used as benchmark tasks. Its objectives need no trained model, so they are exactly reproducible; it
+runs in its own interpreter because it requires `rdkit-pypi`, a different RDKit distribution from
+this project's.
+→ `tools/README.md` § GuacaMol
+
+**MPO task** — a GuacaMol multi-property objective: several terms combined into one score. The
+combination is taken **upstream**, by GuacaMol, so the task arrives as a single oracle rather than as
+several `score_components` — Deco Hop is an arithmetic mean while `score_type: continuous`
+multiplies, and handing over its terms would compute a different number under the same name.
+→ CLAUDE.md § The external baseline
+
 ## Statistics and fitting
 
 **Group kind** — what a grouped split or grouped k-fold holds out: `scaffold`, `warhead_scaffold`,
@@ -575,6 +598,28 @@ measurement of anything.
 
 **Degrader** — a molecule that works by inducing degradation of a target protein rather than by
 inhibiting it. Covers both PROTACs and molecular glues.
+
+**Amphiphile / surfactant** — a molecule with a polar head group and an apolar tail, which is what
+makes it adsorb at an interface and self-assemble into micelles. The two words are used
+interchangeably here. Note that this is a *structural* property the repository does not currently
+compute: the `amphiphilicity` stage of the surfactant triage stack raises `MissingStage` because
+choosing a minimum chain length and a head-group set is a scientific decision.
+→ `src/metrics/_filters.py` (`_SURFACTANT_STAGE_BLOCKERS`)
+
+**CMC / pCMC** — the critical micelle concentration, the concentration above which a surfactant
+forms micelles, and its negative base-10 logarithm in mol/L. A **higher pCMC is a lower CMC** and a
+more surface-active molecule, so the surfactant objective maximizes pCMC. It rises with chain
+length, which is why chain growth is that campaign's predictable reward hack.
+→ `experiments/surfactant_goal_directed/instructions.md`
+
+**Head group / tail** — the polar and apolar halves of an amphiphile. The head group carries the
+charge in an ionic surfactant and is what `formal_charge` has to be able to represent.
+
+**Counterion** — the spectator ion paired with an ionic surfactant in its salt form: `[Na+]` with
+dodecyl sulfate, `[Br-]` with cetyltrimethylammonium. Stripped by
+`scripts/surfactant-create-dataset.py`, which keeps the charge on the surface-active ion rather than
+neutralizing it, since the counterion is not what adsorbs at the interface.
+→ `scripts/surfactant-create-dataset.py` (`COUNTERIONS`, `strip_counterions`)
 
 **POI (protein of interest)** — the target protein to be degraded. Also the column name of the
 canonical target symbol in every label table, and the key naming the target-binding fragment in a
@@ -699,7 +744,8 @@ through a published regression, the Lewis-basicity measure, and the chelation pr
   `oracles.guacamol_bridge`, PubChem-120K, RSE_Atlas, MolGlue-DB,
   DC-200 / DN-218 / VISC-664 / MP-4K. Each appears in CLAUDE.md § Status as specified-but-absent or
   unobtainable; a glossary entry would read as a description of something that exists.
-- **Specific target symbols** (SMARCA2, AR, KRAS, GSPT1, VAV1, CK1α, IKZF, RBM39, BTK, EGFR) and
+- **Specific target symbols** (SMARCA2, AR, KRAS, GSPT1, VAV1, CK1α, IKZF, RBM39, BTK, EGFR, and
+  the benchmark's DRD2, JNK3 and GSK3β) and
   specific reference ligands (thalidomide, VH032, nutlin-3a, LCL161) — these are data, not
   vocabulary. The authoritative lists are CLAUDE.md § What one experiment is,
   `data/surrogates/target_symbol_map.tsv` and `tools/data/e3_binder_cores.smarts`.

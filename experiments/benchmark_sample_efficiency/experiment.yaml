@@ -57,8 +57,25 @@ split_type: scaffold
 #
 # Lower bounds are included on purpose. The inherited default has upper bounds
 # only, which scores a model collapsing toward single-atom fragments as
-# perfect -- and a reward-hacked optimization run is precisely where that
-# failure shows up, so the metric has to be able to see it.
+# perfect, so the floors are what let the metric see that failure at all.
+#
+# BUT DO NOT READ A FALLING property_window_rate HERE AS REWARD HACKING, and
+# this is the one place in the repository where that reading is wrong. The
+# window describes ZINC250k, which is the PRIOR's corpus, while the five tasks
+# deliberately push away from it -- `sitagliptin_mpo` literally rewards
+# DISsimilarity to a reference molecule, and the three classifiers reward
+# activity, not drug-likeness. Measured 2026-12-14 against the tasks' own
+# reference molecules: the Deco Hop query molecule falls outside on `logp` and
+# clozapine, a textbook DRD2 antagonist, falls outside on `rotatable_bonds`.
+# A campaign that succeeds on these tasks is therefore EXPECTED to score lower
+# here than the prior does.
+#
+# So this metric is a distribution-shift readout for the benchmark and not a
+# detector. The detectors are `top100_scaffold_count`,
+# `top100_internal_diversity` and `quality_filtered_top10_mean`, which is what
+# ../../instructions.md names. The surfactant program is the opposite case --
+# there the window IS the named detector, because its logP ceiling catches the
+# chain-length hack.
 property_window:
   mol_weight: [186.3, 482.4]
   logp: [-1.5, 5.1]

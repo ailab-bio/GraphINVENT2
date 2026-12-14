@@ -424,7 +424,9 @@ def _validate(params: dict, config_path: Path) -> None:
             "drug_like is structural alerts then sa_score < 4.5; bifunctional "
             "moves the SA gate to the decomposed warhead and gates the whole "
             "molecule on RetroTAC; battery_solvent is the solvent property "
-            "funnel."
+            "funnel; coordination_cage gates on assembly, cavity and "
+            "per-ligand SA; surfactant is whole-molecule SA then "
+            "amphiphilicity."
         )
     # The two keys describe the same dataset and a disagreement between them
     # means one of the two metric families is computed for the wrong chemistry.

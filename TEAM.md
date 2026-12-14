@@ -21,10 +21,14 @@ one split set, one prior.
 | PROTAC | bifunctional degraders | `protac_enumerated` (1,298,401, **not built**), `tpddb_protac` (21,407), `tpddb_protac_cond` | |
 | MG | molecular glues | `zinc250k` (249,455), `tpddb_glue` (5,210), `tpddb_glue_cond` | |
 | battery | electrolyte solvents | `battslm` (115,714), `battp30k` (29,519) | |
-| cage | metal-organic coordination cages | `cage_mcd` (5,018 unique), `cage_moc` (23, **not downloaded**) | |
+| cage | metal-organic coordination cages | **both corpora dropped 2026-12-14 over CSD licensing; rebuilding from the public-domain COD** | |
+| surfactant | amphiphiles: anionic, cationic and nonionic | `surfactant` (**in-house, not on disk**) | |
 
 PROTAC is the largest program and the only one with six experiments; cage is the smallest in data
-and the largest in unknowns. Neither is a half-time assignment.
+and the largest in unknowns. Neither is a half-time assignment. Surfactant is the newest and the
+smallest in scope -- two experiments -- and is blocked on two inputs the maintainer is supplying: the
+corpus and the pCMC model. It is the right first assignment for someone joining, because the shape of
+the work is visible and nothing can be run wrong until those arrive.
 
 ### The fifth assignment: the external baselines, one person
 
@@ -33,7 +37,7 @@ and the largest in unknowns. Neither is a half-time assignment.
 | `evaluate_external_sample`, the `reinvent4_benchmark` and `saturn_benchmark` experiments, the Saturn scoring patch, and the `benchmark_sample_efficiency` oracles | |
 
 This is one person and not a pair, and it is not part of any program — it *is* a program of its own
-now. As of 2026-12-14 the external comparison no longer runs inside the four application
+now. As of 2026-12-14 the external comparison no longer runs inside the five application
 experiments: it is one experiment, `benchmark_sample_efficiency`, on five standard optimization
 tasks (DRD2, JNK3, GSK3β, Sitagliptin MPO, Deco Hop), and the programs carry virtual screening
 alone. That trade cut eight mirrored arms to two and made the comparison readable against published
@@ -106,12 +110,21 @@ job raises or has no input; the blocker is named so nobody rediscovers it.
 
 ### cage — three experiments, 0 jobs
 
-Nothing exists yet: no `cage_prior`, `cage_transfer` or `cage_goal_directed` directory. The prior
-corpus is built (`scripts/cage-create-dataset.py --source mcd`, 7,395 structures, 5,018 unique) and
-the 23 cages must be downloaded by hand. Before the transfer arm is worth running, `cage_prior` has
-to report its heavy-atom distribution against the cage corpus: 1.20% of MCD reaches the cages'
-172-atom minimum, so the prior currently learns to stop at about 59 atoms. This is the program
-where the result may be that the approach does not work, which is a reportable result.
+Nothing exists yet: no `cage_prior`, `cage_transfer` or `cage_goal_directed` directory, and as of
+2026-12-14 **no corpus of either kind either.** Both were CSD-derived and were dropped on licensing
+grounds — CCDC's terms forbid using the data to train — and 95 MB of it was deleted from disk. The
+replacement route is the public-domain COD: `scripts/cod-fetch-cages.py` fetches candidates and
+`scripts/cage-create-dataset.py --source organic|moc` converts them. **Nobody has run it, so the
+first question this program has to answer is how many discrete cages COD actually yields**, which
+decides whether the program is viable at all. Expect materially fewer than the CSD would have given.
+
+Two things carry over regardless. Before the transfer arm is worth running, `cage_prior` must
+report its heavy-atom distribution against the cage corpus's — on the old corpus only 1.20% reached
+the cages' 172-atom minimum and the prior learned to stop at about 59 atoms, and nothing about COD
+makes large macrocycles more common. And `cage_goal_directed` has no oracle: see TODO 112–115, where
+the conclusion is that cage-affinity labels do not exist in quantity and the data-rich alternative
+is guest design against a fixed cage. This is the program where the result may be that the approach
+does not work, which is a reportable result.
 
 ## 3. What a finished experiment looks like
 

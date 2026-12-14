@@ -1,8 +1,23 @@
 # cage_moc — provenance
 
-The 23 metal-organic coordination cages that form the **task corpus** of the cage
-program. **No structure files are on disk yet.** This file records where they
-come from, because recovering them needs a human and a browser.
+> **SUPERSEDED 2026-12-14. DO NOT WORK FROM THE RETRIEVAL ROUTE BELOW.**
+> Every structure here is retrieved from CCDC Access Structures, and CCDC's
+> licence terms state that the data must not be used within the architecture of
+> AI systems, **including for training**, without a separate written licence.
+> The task corpus is being rebuilt from the public-domain Crystallography Open
+> Database instead: `scripts/cod-fetch-cages.py --metal`, then
+> `scripts/cage-create-dataset.py --source moc`. See `MINING.md`.
+>
+> **This file is kept for two reasons**, neither of which is retrieval. The
+> twelve DOIs identify the papers, and a paper's own chemistry — the ligand
+> drawn in its scheme — is a fact rather than a deposition, so they remain the
+> starting point for the `stk` construction route in `MINING.md`. And the
+> post-mortem at the end explains why a naive CIF-to-SDF conversion produces
+> nothing usable, which applies to COD structures exactly as it did to these.
+
+The 23 metal-organic coordination cages that were to form the **task corpus** of
+the cage program. **No structure files are on disk and none will be retrieved
+this way.** This file records where they came from.
 
 ## Why this is not scripted
 

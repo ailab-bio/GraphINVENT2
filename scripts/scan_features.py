@@ -15,7 +15,7 @@ same vocabulary before transfer learning.
 Usage:
     python scan_features.py --corpus path/to/file.smi [more ...]
     python scan_features.py --corpus train.smi valid.smi test.smi
-    python scan_features.py --corpus data/datasets/cage_mcd/cage_mcd.sdf
+    python scan_features.py --corpus data/datasets/cage_organic/cage_organic.sdf
 """
 
 import argparse

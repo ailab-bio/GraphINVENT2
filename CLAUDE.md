@@ -280,10 +280,16 @@ stage and its prior trains directly on Batt-SLM. Cage has three: prior, transfer
 prior and goal_directed, the smallest program here, with **no transfer experiment** for battery's
 reason — prior and downstream share one corpus — and no conditional experiment unless the in-house
 corpus turns out to carry pCMC values for enough molecules to condition on.
-`benchmark_sample_efficiency` is the twentieth and belongs to no program. Four surrogate
-directories sit beside them, one per program except surfactant, whose oracle is supplied rather than
-fitted here, plus five tutorial experiments and the two external baseline directories that mirror
-the benchmark.
+`benchmark_sample_efficiency` is the twentieth and belongs to no program.
+
+**Fifteen of those twenty exist on disk**, and the gap is cage's three plus the two
+`conditional_esm2`. Four surrogate directories sit beside them, and they are **not** one per
+program: they are `surrogate_{protac,mg}_{optimization,evaluation}`, two apiece for the two programs
+whose oracles this repository fits. Battery has none because its oracle is unwritten, cage has none,
+and surfactant has none because its pCMC model is supplied rather than fitted here. Five tutorial
+experiments and the two external baseline directories that mirror the benchmark complete the
+directory. This paragraph said "one per program except surfactant" until 2026-12-14, which
+miscounted in both directions.
 
 **Five programs, five starting conventions, each for a stated reason.** This is not an
 inconsistency to tidy up; write it down in each `instructions.md`.
@@ -293,7 +299,7 @@ inconsistency to tidy up; write it down in each `instructions.md`.
 | PROTAC | `protac_transfer/transfer_arm` | the synthetic library's 1,298,401 recombinations buy a better starting point than the 21,407 real degraders alone, and `protac_goal_directed` additionally runs a scratch-vs-transfer comparison on all three targets, so both checkpoints are built and `scratch_control` stays the control rather than the starting point. Seed 1 is the designated checkpoint; the seed 2 and 3 arms exist for Table 2's interval |
 | MG | `mg_transfer/transfer_arm` | ZINC250k is too far from glue chemistry to use directly. Measured: of `tpddb_glue`'s 2,538 Murcko scaffolds, 10 appear in a 25,000-molecule ZINC sample, median maximum ECFP4 Tanimoto 0.287, nothing above 0.6 |
 | battery | `battery_prior/prior_battslm` | prior and downstream share one corpus, so there is no transfer step to start from |
-| cage | `cage_transfer/transfer_arm` | 23 metal-organic cages cannot train a model of any kind, so the prior learns macrocyclic and cage topology from 5,018 metal-free MCD molecules and the transfer arm supplies the coordination chemistry. This is the widest base-to-task ratio in the project, 5,018 to 23, and the from-scratch control is expected to fail outright rather than merely do worse — which is the result, not a defect. **It does not learn that topology at the right size**; see below |
+| cage | `cage_transfer/transfer_arm` | metal-organic cages are too few to train a model of any kind, so the prior learns macrocyclic and cage topology from metal-free structures and the transfer arm supplies the coordination chemistry. This is the widest base-to-task ratio in the project and the from-scratch control is expected to fail outright rather than merely do worse — which is the result, not a defect. **Both corpora were dropped on 2026-12-14 over CSD licensing and are being rebuilt from the public-domain COD**, so the ratio is unknown; it does not learn that topology at the right size, see below |
 | surfactant | `surfactant_prior/prior_surfactant` | prior and downstream share one corpus, as for battery, so there is no transfer step to start from |
 
 **Every goal-directed experiment carries exactly one baseline arm, virtual screening.** The
@@ -397,30 +403,34 @@ a coordination environment, and whatever the transfer arm achieves on dative bon
 binding sites, enclosed volume — carrying over to cages that happen to have metal vertices, not a
 claim that the prior knew anything about iron.
 
-**Three counts, and only the last one is the corpus.** The MCD archive holds 7,939 CIFs;
-`scripts/cage-create-dataset.py` converts **7,395** of them (93.1%, and the 544 rejections are not
-size-biased — kept structures median 322 atoms per cell against 334 for rejected ones); and **32.1%
-of those are the same molecule as another**, because a crystal database holds polymorphs and
-redeterminations, with the largest duplicate group at **367 copies of one compound**. Deduplication
-happens at splitting, on canonical SMILES, so the prior trains on **5,018 unique molecules**. Quote
-that number, not 7,939.
+**BOTH CAGE CORPORA WERE DROPPED ON 2026-12-14 AND NEITHER NUMBER BELOW IS CURRENT.** The prior
+trained on MCD, a derived collection of CSD depositions whose entries are CSD refcodes, and the task
+corpus was to come from CCDC Access Structures. CCDC's licence terms state that the data must not be
+used within the architecture of AI systems, **including for training**, without a separate written
+licence, so every CSD-derived route is out: MCD, the 26,860-entry GNN expansion, and the
+1,839-structure CSD MOC subset alike. The 95 MB of CSD-derived data has been deleted from disk.
+**Both corpora now come from the Crystallography Open Database**, which is public domain;
+`scripts/cod-fetch-cages.py` fetches candidates and `scripts/cage-create-dataset.py --source organic`
+and `--source moc` convert them. `data/datasets/cage_moc/MINING.md` records the reasoning, the
+alternatives considered and the Jelfs Cage Database as a second candidate for the prior.
 
-**And the size gap is worse than the chemistry gap.** Measured on the deduplicated corpus,
-2026-12-12: MCD runs 12 to 356 heavy atoms with a **median of 60** and a 99th percentile of 176,
-while the 23 cages run 172 to 384. **Only 60 of 5,018 MCD molecules — 1.20% — reach the cage
-corpus's 172-atom minimum.** So the prior is trained almost entirely on molecules a third to a
-quarter of a cage's size, and the most important thing an autoregressive graph model learns from a
-corpus is when to stop: this prior learns to terminate at about 59 atoms. The transfer arm has to
-overturn that from 23 examples, which is a different and harder problem than carrying topology
-across a chemistry boundary.
+**What is not yet known, and must be measured before this section can be rewritten:** how many
+discrete cages COD actually yields. COD is smaller than the CSD and thinner on metal-organics, since
+many groups deposit only at CCDC, so expect materially fewer than 1,839. Until the fetch and
+conversion have run, the cage program has **no corpus of either kind** and no number here should be
+quoted.
 
-This paragraph said the prior learns cage topology "at the right size" until 2026-12-12, which was
-an assumption about MCD made before the archive was read and is false. Three things follow, and
-none of them is settled: the transfer arm's failure mode to watch is a model that generates
-60-atom macrocycles rather than one that generates bad cages; restricting the prior to MCD's large
-tail is not an option at 60 molecules; and whether the prior is worth training at all is now an
-open question rather than a premise, so `cage_prior` should report its heavy-atom distribution
-against the cage corpus's before the transfer arm is run.
+**The structural problem the old corpus had is likely to survive the change, so it is kept on
+record.** Measured on the deduplicated MCD corpus, 2026-12-12: it ran 12 to 356 heavy atoms with a
+median of 60 and a 99th percentile of 176, while the 23 cages run 172 to 384 — **only 60 of 5,018,
+1.20%, reached the cage corpus's 172-atom minimum**. A model learns from a corpus above all when to
+stop, and that prior learned to terminate at about 59 atoms. Nothing about COD makes large
+macrocycles more common, so the replacement prior should be measured the same way before it is
+trained, and `cage_prior` should report its heavy-atom distribution against the cage corpus's. The
+three consequences recorded in 2026-12-12 stand: the failure mode to watch is a model generating
+60-atom macrocycles rather than bad cages; restricting the prior to its large tail was not an option
+at 60 molecules; and whether the prior is worth training at all is an open question rather than a
+premise.
 
 **Three targets per program, not one**, chosen to span data volumes rather than to maximize them,
 and the same three carry both the conditional panel and the goal-directed campaigns wherever the
@@ -562,8 +572,17 @@ comparable quantity.
 Five job types. These names are the only accepted values; there are no aliases.
 
 A job type is a distinct top-level entry point into the code, which is why the list is five and not
-three or seven: the five are the dispatch keys in `main.py` and the five evaluation functions in
-`src/metrics/_run.py`. A variation that reuses an entry point is configuration, not a job type.
+three or seven: the five are the dispatch keys in `main.py`. A variation that reuses an entry point
+is configuration, not a job type.
+
+**The evaluation functions are four, not five, and the mapping is not one to one.** This paragraph
+claimed five until 2026-12-14. `src/metrics/_run.py` holds `evaluate_generation`,
+`evaluate_goal_directed`, `evaluate_training` and `evaluate_model_scoring`: `unconditional` and
+`conditional` share `evaluate_training`, because a training job reports efficiency and curves and
+the two differ only in what the model conditions on; `generate` splits across two of them by
+`sample_mode`, since `generate` computes the core table and `evaluate` computes NLL and UC-JSD; and
+`preprocess` has none, because it writes no metrics. So the dispatch keys are the five and the
+evaluation functions are a different count, which is why only the first half of that claim held.
 
 | job_type | Purpose | Needs | Produces |
 |---|---|---|---|
@@ -1547,9 +1566,13 @@ up.** Everything this document specifies about the eighteen experiments, the
 three starting conventions, the target trios, the pooled ensemble oracles, the
 active holdout, the third triage stack, the five benchmark tasks and the two
 conditioning representations
-is a decision, not a description. What exists is the twelve-experiment skeleton
-it replaced, with the battery program restructured and the corpora curated. The
-list under *Not yet built* below is the gap, and it is the work queue.
+is a decision, not a description. What exists is a **fifteen-experiment**
+skeleton -- PROTAC 5, MG 4, battery 3, surfactant 2 and the benchmark -- with
+the battery program restructured and the corpora curated. It said twelve until
+2026-12-14 and the number had moved twice since. What is missing against the
+twenty above is cage's three experiments, which have no directories at all, and
+the two `conditional_esm2`. The list under *Not yet built* below is the gap, and
+it is the work queue.
 
 **The container is written and has never been built.**
 `container/graphinvent.def` builds the image from `uv.lock` and bakes in the
