@@ -1,0 +1,26 @@
+job_type: preprocess
+# NOT ON DISK. Built by:
+#   python scripts/surfactant-create-dataset.py --input <the in-house file> \
+#       --output data/datasets/surfactant
+# That script strips counterions and KEEPS the charge, because a surfactant
+# corpus is largely salts and the surface-active species is one ion: sodium
+# dodecyl sulfate is `CCCCCCCCCCCCOS(=O)(=O)[O-].[Na+]` and what adsorbs at the
+# interface is the dodecyl sulfate anion. It does NOT enforce charge
+# neutrality -- `formal_charge` is derived from the corpus, so a corpus of
+# anionic and cationic head groups yields a vocabulary containing -1 and +1.
+smiles_file: data/datasets/surfactant/surfactant.smi
+dataset_dir: surfactant
+# 0 means derive from the corpus; see experiment.yaml for why it is not guessed
+# and for the instruction to pin it once the corpus exists.
+max_n_nodes: 0
+train_frac: 0.8
+valid_frac: 0.1
+batch_size: 1000
+# WALLTIME AND MEMORY NOT DERIVED: the corpus does not exist, so there is no
+# molecule count to apply RUN.md's procedure to. Re-run
+# scripts/estimate-walltime.py once it is built. See RUN.md "The walltime
+# estimation procedure".
+slurm:
+  time: "02:00:00"
+  memory: 19G
+  gpus: 0

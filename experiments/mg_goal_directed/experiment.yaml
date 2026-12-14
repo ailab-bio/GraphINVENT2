@@ -58,3 +58,48 @@ property_window:
 # classifier saw, both classes, so "outside the domain" means the fit has no
 # nearby chemistry in either direction.
 surrogate_training_set: data/surrogates/glue_gspt1_selectivity.tsv
+
+# THE RL SCHEDULE AND THE BUDGET, SET ONCE FOR EVERY CAMPAIGN HERE.
+#
+# These eight keys were restated identically in every rl_* job of this
+# experiment. They are a property of the schedule rather than of a campaign, so
+# they live at the experiment layer; a campaign differs by its oracle, its
+# success definition, its sigma and its seed, and by nothing here.
+#
+# `rl_steps` and `rl_batch_size` are set rather than inherited because
+# check-experiments.py requires a goal_directed job to name them: a value
+# inherited from config/defaults.yaml is a number nobody chose.
+#
+# THE BUDGET IS THE STOPPING RULE. Reinforcement learning can be run
+# indefinitely and the extra steps buy less and less, so these campaigns do not
+# train to convergence and do not early-stop on a plateau: a run stops at a
+# fixed number of oracle calls and the comparison is made at 1,000, 5,000 and
+# 10,000. Those three are nested points on ONE trajectory, reached by
+# checkpointing as the counter crosses each, which is what a budget curve means
+# and costs one run instead of three. An oracle call is one UNIQUE molecule
+# scored by the complete oracle set, not one per component; cache hits are free
+# and are not counted.
+#
+# The samplers in this experiment inherit these too and read none of them:
+# `rl_*` is applied only on the goal_directed path, `score_type` is read only by
+# ScoringFunction, which Workflow constructs on the RL paths alone, and all
+# three `use_tensorboard` reads are in training_phase and the two RL setups.
+# Verified 2026-12-14 rather than assumed.
+rl_steps: 200
+rl_batch_size: 256
+accumulation_steps: 1
+n_samples: 2000
+score_type: continuous
+use_tensorboard: true
+oracle_budget: 10000
+checkpoint_oracle_counts: [1000, 5000]
+
+# The drug-like triage stack: MCF and PAINS structural alerts, then
+# sa_score < 4.5 on the whole molecule. DECLARED rather than inherited, and that
+# is the point of the key: a behavior-selecting value must never fall through to
+# a default. `drug_like` happens to be both the default and the right stack for
+# a glue -- glues are drug-sized, so SA behaves at the whole-molecule level and
+# there is no decomposition -- so inheriting it was correct and silent, which is
+# the combination the key exists to rule out. Named here since 2026-12-14; the
+# four mg_* experiments were the only result experiments still inheriting it.
+triage_stack: drug_like

@@ -1,0 +1,110 @@
+# GSK3-BETA ACTIVITY (Li et al. 2018; artifact from Jin et al. 2020)
+#
+# A random forest over ECFP4, fitted on ExCAPE-DB GSK3-beta data, and the
+# best-supported of the three classifiers by label count. Written `gsk3b` here
+# and `GSK3-beta` in prose; the upstream artifact is named `gsk3.pkl` and the
+# upstream task `gsk3`, so tools/install.sh renames it on download and records
+# that it did.
+#
+# One of five tasks in this repository's only external-baseline comparison; see
+# ../../instructions.md and ../../experiment.yaml for why the comparison lives
+# here rather than inside the four application programs.
+job_type: goal_directed
+# The shared ZINC250k prior. mg_prior trains the same corpus at the same
+# max_n_nodes under the same split, so this is one prior used twice rather than
+# a prior crossing a domain boundary; experiment.yaml says why that is allowed
+# here and nowhere else. Architecture keys come from the checkpoint and cannot
+# be overridden.
+pretrained_model_path: experiments/mg_prior/jobs/prior_zinc/checkpoints/model_restart_40.pth
+# The RL schedule uses its own keys. Setting `epochs` or `sample_every` here is
+# rejected: a learning step is not an epoch.
+# sigma 20 for an activity objective, per CLAUDE.md's fixed RL settings.
+sigma: 20
+score_components: ["gsk3b_activity"]
+success_threshold: 0.5
+success_definition: "predicted GSK3-beta activity probability >= 0.5 from the vendored random forest, over unique valid molecules. 0.5 is the threshold Jin et al. (2020) use to call a molecule active"
+# The per-step trajectory is written to TensorBoard and nowhere else. The
+# budget curve and the diversity-collapse figure are drawn from it, so this
+# must stay true for any run that is reported.
+device: cuda
+# WALLTIME AND MEMORY DERIVED, NOT MEASURED ON THE CLUSTER, and derived by
+# SCALING rather than by scripts/estimate-walltime.py, which cannot size a job
+# whose dataset is not preprocessed yet. From the equivalent PROTAC campaign
+# (protac_goal_directed/jobs/rl_bcl2l1: same 200 steps, same rl_batch_size 256,
+# same two forward passes per step, 8.07 h before the 1.5x margin), scaled by
+# max_n_nodes 54 against 108:
+#   8.07 h x (54 / 108) = 4.04 h x 1.5 -> 6 h
+# The scaling is LINEAR IN NODE COUNT, which is conservative: the decode is
+# linear in nodes but the message passing inside it is quadratic, so the true
+# cost at half the nodes is below half. No decomposition term, since this
+# dataset is not bifunctional. Re-run estimate-walltime.py once zinc250k is
+# preprocessed and replace these two numbers with what it reports, then with
+# what was observed.
+slurm:
+  time: "06:00:00"
+  memory: 16G
+  gpus: 1
+
+# THE BUDGET IS THE STOPPING RULE, and here it is also the benchmark's
+# definition. PMO fixes 10,000 oracle calls and scores area under the top-10
+# mean against calls spent; `oracle_budget` and `auc_top10` are those two
+# things. The budget binds well before `rl_steps: 200` does -- at 256
+# molecules a step it is reached inside roughly 40 to 50 steps -- so the step
+# count is an upper bound and not the schedule. An oracle call is one UNIQUE
+# molecule scored; cache hits are free and are not counted, which is what makes
+# the comparison against a tool with its own cache meaningful.
+# The virtual screening baseline, which `vs_delta_top10_at_*` is computed from.
+# A generative method that does not beat a random draw at matched budget has
+# demonstrated nothing, and that test applies to the external tools too: all
+# three arms are scored against the same screen.
+#
+# The file does not exist until the screen is run, and until then these keys
+# record a categorized null naming the command rather than failing the job:
+#   python scripts/screen-library.py experiments/benchmark_sample_efficiency/jobs/rl_gsk3b_seed3 --library <library.smi>
+# The library is a matched-size uniform random sample from this dataset's train
+# and validation splits. Unlike the surrogate programs, none of it is scored
+# in-sample: these five oracles were fitted elsewhere, on ExCAPE-DB or on
+# nothing at all, so the screen and the generator are both out-of-sample and
+# the comparison needs no caveat about which fraction overlaps.
+screening_baseline_results: experiments/benchmark_sample_efficiency/jobs/rl_gsk3b_seed3/results/screening_train.json
+
+# THE ACTIVE HOLDOUT IS DELIBERATELY NOT APPLIED HERE, and this is the one
+# place in the repository where that is correct. CLAUDE.md removes known
+# actives from training sets built from labeled data, so that rediscovering a
+# training molecule does not count as a discovery. ZINC250k carries no
+# annotations, but it certainly contains molecules these three classifiers
+# would call active. Filtering them out would give this experiment a prior no
+# other method on the leaderboard has, and the comparison would then measure
+# the corpus rather than the method. Every arm starts from the standard corpus;
+# `near_duplicate_rate` and `novelty` against the training splits are what make
+# memorization visible, and they are reported for all three arms.
+
+# ---------------------------------------------------------------------------
+# The task. This is the only block that differs between the five campaigns.
+oracles:
+  gsk3b_activity:
+    type: sklearn
+    path: tools/pmo-oracles/gsk3b.pkl
+    output: proba
+    direction: maximize
+    # ECFP4, binary, 2048 bits. Same featurization as jnk3 and the
+    # same correction to the secondary literature; see rl_jnk3.
+    radius: 2
+    n_bits: 2048
+    use_counts: false
+    # NO TRANSFORM, and that is an assertion rather than an omission: the
+    # oracle returns predict_proba()[:, 1], which is already a desirability in
+    # [0, 1]. Since 2026-11-15 a value outside [0, 1] from an oracle with no
+    # declared transform raises rather than clamping, so if the pickle is ever
+    # swapped for a regressor the job stops instead of flattening the reward.
+
+# `top100_outside_domain_rate` needs the set the oracle was fitted on. See
+# experiment.yaml: not on disk for any of the five, so the key is a categorized
+# null. It is left unset rather than pointed at a placeholder.
+
+# SEED 3 OF 3. In a goal_directed job the seed controls the optimization
+# TRAJECTORY, not a resampling of a finished checkpoint, so the three seeds are
+# three separate training runs and whether they converge on the same chemistry
+# is a result rather than noise. `scripts/aggregate-seeds.py` groups on the
+# _seed<N> suffix.
+seed: 3

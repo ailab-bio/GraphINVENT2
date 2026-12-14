@@ -197,7 +197,7 @@ logits. The only model architecture here.
 **Action / action probabilities** — generation is autoregressive over three action kinds: `add`
 (append an atom and bond it), `connect` (bond two atoms already present), `terminate`. The model
 emits one flat distribution over all of them, split in code into `f_add`, `f_conn`, `f_term`.
-→ `src/graphinvent/GraphGenerator.py:1-16,580-630`
+→ `src/graphinvent/GraphGenerator.py:1-16,620-703`
 
 **`max_n_nodes`** — the heavy-atom cap on a graph, set from the dataset's 99th-percentile heavy-atom
 count rather than chosen. The config key is `max_n_nodes` (`config/defaults.yaml:58`). CLAUDE.md
@@ -695,7 +695,8 @@ through a published regression, the Lewis-basicity measure, and the chelation pr
   `decoding_route`, `sample_conditions`, `oracle_budget`. Documented at their point of definition in
   `config/defaults.yaml`; they are parameters, not vocabulary.
 - **Terms with no referent in the code** — ESM-2 and `conditioning.source` beyond `smiles_file`,
-  REINVENT4's `r4_*` keys, `evaluate_external_sample`, PubChem-120K, RSE_Atlas, MolGlue-DB,
+  the `r4_*` and `s_*` external-comparison keys, `evaluate_external_sample`,
+  `oracles.guacamol_bridge`, PubChem-120K, RSE_Atlas, MolGlue-DB,
   DC-200 / DN-218 / VISC-664 / MP-4K. Each appears in CLAUDE.md § Status as specified-but-absent or
   unobtainable; a glossary entry would read as a description of something that exists.
 - **Specific target symbols** (SMARCA2, AR, KRAS, GSPT1, VAV1, CK1α, IKZF, RBM39, BTK, EGFR) and

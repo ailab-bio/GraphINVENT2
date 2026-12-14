@@ -1,0 +1,117 @@
+# DECO HOP (GuacaMol)
+#
+# SCAFFOLD-CONSTRAINED DECORATION: keep the scaffold, replace what hangs off
+# it. Chosen as the second GuacaMol task because it is the one where a
+# graph-based generator has a structural reason to differ from a SMILES-based
+# one -- the objective is stated as substructure presence and absence, which is
+# a graph property, and a SMILES model has to express it through a string. If
+# the central claim of this repository is worth anything, this is a task where
+# it should show, and if it does not show here it probably does not exist.
+#
+# Its pharmacophore term uses RDKit's PHCO fingerprint, which is slower than an
+# ECFP by enough to matter over 10,000 calls; the oracle cache absorbs that,
+# since a cache hit is free and is not counted against the budget.
+#
+# One of five tasks in this repository's only external-baseline comparison; see
+# ../../instructions.md and ../../experiment.yaml for why the comparison lives
+# here rather than inside the four application programs.
+job_type: goal_directed
+# The shared ZINC250k prior. mg_prior trains the same corpus at the same
+# max_n_nodes under the same split, so this is one prior used twice rather than
+# a prior crossing a domain boundary; experiment.yaml says why that is allowed
+# here and nowhere else. Architecture keys come from the checkpoint and cannot
+# be overridden.
+pretrained_model_path: experiments/mg_prior/jobs/prior_zinc/checkpoints/model_restart_40.pth
+# The RL schedule uses its own keys. Setting `epochs` or `sample_every` here is
+# rejected: a learning step is not an epoch.
+# sigma 10 for a property-shaping objective, per CLAUDE.md's fixed RL settings.
+sigma: 10
+score_components: ["deco_hop"]
+success_threshold: 0.9
+success_definition: "GuacaMol Deco Hop objective >= 0.9, over unique valid molecules. THIS THRESHOLD IS A STATED CONVENTION AND NOT A DERIVATION, and it is set high on purpose: the objective is an ARITHMETIC mean of four terms, three of which are satisfiable outright, so its floor is high and a threshold below about 0.8 would be met by molecules that changed nothing. auc_top10 is the comparable quantity"
+# The per-step trajectory is written to TensorBoard and nowhere else. The
+# budget curve and the diversity-collapse figure are drawn from it, so this
+# must stay true for any run that is reported.
+device: cuda
+# WALLTIME AND MEMORY DERIVED, NOT MEASURED ON THE CLUSTER, and derived by
+# SCALING rather than by scripts/estimate-walltime.py, which cannot size a job
+# whose dataset is not preprocessed yet. From the equivalent PROTAC campaign
+# (protac_goal_directed/jobs/rl_bcl2l1: same 200 steps, same rl_batch_size 256,
+# same two forward passes per step, 8.07 h before the 1.5x margin), scaled by
+# max_n_nodes 54 against 108:
+#   8.07 h x (54 / 108) = 4.04 h x 1.5 -> 6 h
+# The scaling is LINEAR IN NODE COUNT, which is conservative: the decode is
+# linear in nodes but the message passing inside it is quadratic, so the true
+# cost at half the nodes is below half. No decomposition term, since this
+# dataset is not bifunctional. Re-run estimate-walltime.py once zinc250k is
+# preprocessed and replace these two numbers with what it reports, then with
+# what was observed.
+slurm:
+  time: "06:00:00"
+  memory: 16G
+  gpus: 1
+
+# THE BUDGET IS THE STOPPING RULE, and here it is also the benchmark's
+# definition. PMO fixes 10,000 oracle calls and scores area under the top-10
+# mean against calls spent; `oracle_budget` and `auc_top10` are those two
+# things. The budget binds well before `rl_steps: 200` does -- at 256
+# molecules a step it is reached inside roughly 40 to 50 steps -- so the step
+# count is an upper bound and not the schedule. An oracle call is one UNIQUE
+# molecule scored; cache hits are free and are not counted, which is what makes
+# the comparison against a tool with its own cache meaningful.
+# The virtual screening baseline, which `vs_delta_top10_at_*` is computed from.
+# A generative method that does not beat a random draw at matched budget has
+# demonstrated nothing, and that test applies to the external tools too: all
+# three arms are scored against the same screen.
+#
+# The file does not exist until the screen is run, and until then these keys
+# record a categorized null naming the command rather than failing the job:
+#   python scripts/screen-library.py experiments/benchmark_sample_efficiency/jobs/rl_deco_hop_seed3 --library <library.smi>
+# The library is a matched-size uniform random sample from this dataset's train
+# and validation splits. Unlike the surrogate programs, none of it is scored
+# in-sample: these five oracles were fitted elsewhere, on ExCAPE-DB or on
+# nothing at all, so the screen and the generator are both out-of-sample and
+# the comparison needs no caveat about which fraction overlaps.
+screening_baseline_results: experiments/benchmark_sample_efficiency/jobs/rl_deco_hop_seed3/results/screening_train.json
+
+# THE ACTIVE HOLDOUT IS DELIBERATELY NOT APPLIED HERE, and this is the one
+# place in the repository where that is correct. CLAUDE.md removes known
+# actives from training sets built from labeled data, so that rediscovering a
+# training molecule does not count as a discovery. ZINC250k carries no
+# annotations, but it certainly contains molecules these three classifiers
+# would call active. Filtering them out would give this experiment a prior no
+# other method on the leaderboard has, and the comparison would then measure
+# the corpus rather than the method. Every arm starts from the standard corpus;
+# `near_duplicate_rate` and `novelty` against the training splits are what make
+# memorization visible, and they are reported for all three arms.
+
+# ---------------------------------------------------------------------------
+# The task. This is the only block that differs between the five campaigns.
+oracles:
+  deco_hop:
+    type: python
+    # ONE ORACLE RETURNING THE BENCHMARK'S OWN COMPOSITE. This is the task that
+    # forces the design: GuacaMol composes Deco Hop as an ARITHMETIC mean of a
+    # pharmacophore-fingerprint (PHCO) Tanimoto to the query under a clipped
+    # modifier, two SMARTS terms rewarding the ABSENCE of the original
+    # decorations, and one rewarding the PRESENCE of the original scaffold.
+    # Our `score_type: continuous` multiplies its components. Handing those
+    # four terms to our aggregator would compute a geometric mean and call it
+    # Deco Hop, and the two differ most exactly where one term is near zero --
+    # which is every molecule early in a run. So the mean is taken upstream,
+    # by GuacaMol, and arrives here as a single number.
+    target: "oracles.guacamol_bridge:score"
+    kwargs:
+      benchmark: deco_hop
+    direction: maximize
+
+# `top100_outside_domain_rate` needs the set the oracle was fitted on. See
+# experiment.yaml: not on disk for any of the five, so the key is a categorized
+# null. It is left unset rather than pointed at a placeholder.
+
+# SEED 3 OF 3. In a goal_directed job the seed controls the optimization
+# TRAJECTORY, not a resampling of a finished checkpoint, so the three seeds are
+# three separate training runs and whether they converge on the same chemistry
+# is a result rather than noise. `scripts/aggregate-seeds.py` groups on the
+# _seed<N> suffix.
+seed: 3

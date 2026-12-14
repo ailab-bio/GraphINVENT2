@@ -11,8 +11,8 @@ needs one of them it points rather than repeating, so a number is defined in exa
 
 ## 1. The assignment
 
-Four programs. A pair owns a program end to end: its corpora, its priors, its downstream
-experiments, its baselines and its numbers. Nobody owns a job type across programs, because the
+Five programs, since surfactant was added on 2026-12-14. A pair owns a program end to end: its
+corpora, its priors, its downstream experiments, its baselines and its numbers. Nobody owns a job type across programs, because the
 unit that has to be internally consistent is the program — one `max_n_nodes`, one atom vocabulary,
 one split set, one prior.
 
@@ -30,14 +30,21 @@ and the largest in unknowns. Neither is a half-time assignment.
 
 | Scope | Owner |
 |---|---|
-| `evaluate_external_sample`, the `reinvent4_*` and `saturn_*` experiments, and the Saturn scoring patch | |
+| `evaluate_external_sample`, the `reinvent4_benchmark` and `saturn_benchmark` experiments, the Saturn scoring patch, and the `benchmark_sample_efficiency` oracles | |
 
-This is one person and not a pair, and it is not part of any program. It cuts across all four:
-every goal-directed experiment specifies a REINVENT4 arm and a Saturn arm, and **not one of them
-can run today** — §5 lists what is missing. It is the largest single piece of unwritten work in the
-repository. Built once, it serves every program; left unbuilt, every program reports a
-goal-directed result with an empty baseline column. Whoever takes it should read §5 before anything
-else and should not start by picking a program.
+This is one person and not a pair, and it is not part of any program — it *is* a program of its own
+now. As of 2026-12-14 the external comparison no longer runs inside the four application
+experiments: it is one experiment, `benchmark_sample_efficiency`, on five standard optimization
+tasks (DRD2, JNK3, GSK3β, Sitagliptin MPO, Deco Hop), and the programs carry virtual screening
+alone. That trade cut eight mirrored arms to two and made the comparison readable against published
+work, at the cost of no longer reporting an external baseline on any program's own oracle — which
+was never a good comparison anyway, since a gap measured on a surrogate with within-target R² of
++0.390 says as much about the surrogate as about the method.
+
+**None of it can run today** and §5 lists what is missing. Whoever takes it should start with the
+three vendored classifier pickles, not with the tools: they gate three of the five tasks, they are
+scikit-learn artifacts from about 2019, and nothing has yet checked whether they load. Read §5 and
+`tools/README.md` before anything else, and do not start by picking a program.
 
 ### The cluster
 
@@ -150,7 +157,8 @@ plus one line of reranking reaches the same `class_selectivity_margin`, the cond
 nothing. It needs `baseline_results_dir` pointing at the unconditional sample; without it those
 keys are null and the conditional numbers can be reported but not falsified.
 
-**Layer 2, virtual screening.** Implemented and runs for all four goal-directed experiments. It is
+**Layer 2, virtual screening.** Implemented, and the ONLY baseline any program carries. It runs for
+every goal-directed experiment. It is
 not a job type: `scripts/screen-library.py <rl_job_dir> --library <name>` draws uniformly at
 random, scores through the same `CachedOracle` the RL job uses, and writes
 `results/screening_<library>.json`; point that job's `screening_baseline_results` at the file and
@@ -158,22 +166,32 @@ the metrics layer computes the `vs_*` keys. `vs_delta_top10_at_<budget>` is the 
 generative method that does not beat a random draw at matched budget has not demonstrated
 anything, so this layer is a gate, not a courtesy.
 
-**Layer 3, the external baselines — specified, and not runnable.** Two, because they answer
-different questions. **REINVENT4** asks whether a graph-based model matches a SMILES-based one at
-the same task, and has a prior arm and a goal-directed arm. **Saturn** asks whether it matches a
-model built for sample efficiency, which is the sharper question for any claim indexed on an
-oracle budget — and every budget metric here is. Saturn has no prior arm: asking the
-distribution-matching question of two SMILES models measures their implementations.
+**Layer 3, the external baselines — specified, and not runnable. And they live in ONE experiment,
+not in the programs.** `benchmark_sample_efficiency` holds five standard tasks at three seeds, and
+`reinvent4_benchmark` and `saturn_benchmark` mirror it. **REINVENT4** asks whether a graph-based
+model matches a SMILES-based one at the same task. **Saturn** asks whether it matches a model built
+for sample efficiency, which is the sharper question for any claim indexed on an oracle budget —
+and every budget metric here is. Neither has a prior arm: distribution matching is already reported
+as `fcd` against the test split and needs no second model.
+
+**Do not look for an external arm inside a program.** Until 2026-12-14 every goal-directed
+experiment specified both, eight arms in total, each against that program's own surrogate. If you
+find a config or a document that still says so, it is stale — report it.
 
 What is missing, in dependency order, is the whole of it:
 
+- **The five oracles.** Three are vendored pickles that `tools/install.sh` downloads to
+  `tools/pmo-oracles/` and then verifies; **that verification has run on no machine**, so whether
+  they unpickle under scikit-learn 1.6 is unknown, and the dangerous outcome is not a crash but a
+  mis-restored ensemble returning plausible probabilities. Two are GuacaMol objectives needing
+  `oracles.guacamol_bridge`, which does not exist, so those jobs fail at construction — correctly.
 - `evaluate_external_sample` is **not implemented**. Both baselines are scored by this
   repository's own metric functions, because a baseline scored by other code is not a comparison.
   Its one difference from `evaluate_generation` is load-bearing: novelty's reference corpora
   cannot be found by walking a checkpoint lineage when there is no checkpoint, so they are passed
   explicitly and asserted equal to those of the arm being compared against.
-- No `experiments/reinvent4_*` or `experiments/saturn_*` directory exists, and no
-  `submit_reinvent.py`. REINVENT4 is launched outside `submit.py` with its own config structure.
+- No `experiments/reinvent4_benchmark` or `experiments/saturn_benchmark` directory exists, and no
+  launcher. Both are launched outside `submit.py` with their own config structure.
 - Saturn needs a patch. `oracles/utils.py::construct_oracle_component` is a hard-coded name chain
   with no generic subprocess component, so our oracle cannot plug in. That patch lives here as a
   tracked diff applied at the pinned commit. Reimplementing our objective in Saturn's own
@@ -187,8 +205,10 @@ reported; matched molecular size constraints, which matters most for PROTAC mass
 oracle cache so the call counts mean the same thing. A comparison failing any one of them does not
 go in the paper.
 
-Whoever picks this up builds it once for all four programs. It is the largest single piece of
-unwritten work in the repository and it blocks a baseline arm in every goal-directed experiment.
+Whoever picks this up builds it once, for `benchmark_sample_efficiency` alone. It is the largest
+single piece of unwritten work in the repository, and since 2026-12-14 it blocks nothing in any
+program: the external comparison left the programs for that one experiment, and every program's
+baseline column is virtual screening, which is implemented.
 
 ## 6. Things that will trip you up
 

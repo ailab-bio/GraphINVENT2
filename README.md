@@ -19,11 +19,38 @@ The rest answer different questions, and you need none of them to run a job:
 | **[CLAUDE.md](CLAUDE.md)** | the specification. What the system is, what it guarantees, what every job type and every metric means |
 | **[GLOSSARY.md](GLOSSARY.md)** | the vocabulary. Every domain term, from PROTAC and E3 ligase to dative bond and triage stack |
 | **[manuscript/experiment-plan.md](manuscript/experiment-plan.md)** | the science. What we are running and why |
-| **[CONTRIBUTING.md](CONTRIBUTING.md)** | the conventions. Code style, what the hooks do, and what to run before you commit |
+| **[CONTRIBUTING.md](CONTRIBUTING.md)** | the conventions. Code style and what to run before you commit. Nothing runs automatically on `git commit`: there is no formatter, no linter and no hook |
 | **[tools/README.md](tools/README.md)** | the external dependencies. What each is, which metrics need it, its pin, and what records null without it |
 
 The walkthroughs in **[tutorials/](tutorials/)** are one per job type, each runnable end to end on a
 laptop CPU in a few minutes.
+
+## What is being optimized
+
+Five **programs**, each one chemistry with its own corpus, its own size regime and its own oracle.
+A program is never a starting point for another: the atom vocabularies and `max_n_nodes` differ, and
+a shared prior would impose one domain's geometry on another.
+
+| Program | Molecules | Optimized toward | Triage stack | State |
+|---|---|---|---|---|
+| PROTAC | bifunctional degraders, 108 heavy atoms | predicted pDC50, per target | `bifunctional` | five campaigns, oracle fitted |
+| molecular glue | glues, 54 | GSPT1-selectivity classifier | `drug_like` | one campaign, oracle fitted |
+| battery | electrolyte solvents, 16 | permittivity, donor number | `battery_solvent` | **no oracle**; the labels are not in the public release |
+| surfactant | amphiphiles, size derived from the corpus | in-house pCMC model | `surfactant` | **corpus and model both pending** |
+| coordination cage | M4L6 cages, 400 | — | `coordination_cage` | **no experiment directories yet**; corpora built |
+
+**Read the State column before quoting a number.** Only PROTAC and molecular glue have an oracle on
+disk, and `CLAUDE.md` § Status is the authority on what exists versus what is specified — this table
+is an index, not a claim that any of it has run.
+
+Each program's `instructions.md` states what it claims, in what order its jobs run, and what it looks
+like when it has gone wrong. **Virtual screening is every program's only baseline**: a generative
+method that does not beat a random draw at matched oracle budget has demonstrated nothing.
+
+The comparison against **REINVENT4 and Saturn** is not inside any program. It is one experiment,
+`benchmark_sample_efficiency`, on five standard tasks — DRD2, JNK3, GSK3β, Sitagliptin MPO and Deco
+Hop — following the PMO protocol of 10,000 oracle calls scored by `auc_top10`. A comparison on a
+bespoke surrogate measures the surrogate.
 
 ## Install
 
@@ -36,12 +63,12 @@ dependency.
 apptainer build graphinvent.sif container/graphinvent.def
 ```
 
-One command on a login node, and it also installs PROTAC-Splitter, RetroTAC and REINVENT4 and
-downloads the RetroTAC ensemble, so a compute node needs no network. Then set `slurm.container` to
-the `.sif` and every submitted job runs inside it. The image is built per machine and is never
-committed or copied between clusters: which torch wheel is correct inside it depends on the
-architecture it was built on. `container/graphinvent.def` says what is in it and why; `RUN.md` Step 3
-is the procedure.
+One command on a login node. It also installs PROTAC-Splitter, RetroTAC, REINVENT4 and GuacaMol in
+their own interpreters and downloads the RetroTAC ensemble and the three benchmark classifiers, so a
+compute node needs no network. Then set `slurm.container` to the `.sif` and every submitted job runs
+inside it. The image is built per machine and is never committed or copied between clusters: which
+torch wheel is correct inside it depends on the architecture it was built on.
+`container/graphinvent.def` says what is in it and why; `RUN.md` Step 3 is the procedure.
 
 **On a laptop, a native environment**, because Apptainer does not run on macOS and a container cannot
 reach MPS:
@@ -54,7 +81,7 @@ uv venv --python 3.13 .venv
 source .venv/bin/activate
 uv sync --frozen --extra metrics --extra surrogates
 uv pip install -e . -e ".[dev]"
-bash tools/install.sh              # PROTAC-Splitter, RetroTAC, REINVENT4 and the MCF data
+bash tools/install.sh              # PROTAC-Splitter, RetroTAC, REINVENT4, GuacaMol, MCF data
 ```
 
 This is also the fallback if a cluster refuses an unprivileged image build. On Linux aarch64 the
@@ -111,6 +138,7 @@ ran with.
 python scripts/download_data.py                       # all sources, checksummed, idempotent
 python scripts/zinc-create-dataset.py --output data/datasets/zinc250k
 python scripts/tpddb-create-dataset.py --modality protac --output data/datasets/tpddb_protac
+python scripts/surfactant-create-dataset.py --input <in-house file> --output data/datasets/surfactant
 ```
 
 Raw downloads are not committed; their manifests are, so every number is traceable to a dated

@@ -1,0 +1,17 @@
+# Samples the best agent of the pCMC campaign. THIS is the job that produces the
+# reported generation-quality numbers; nothing is reported from the training
+# job. The budget metrics come from the trajectory instead, because that is what
+# spending an oracle budget means.
+job_type: generate
+sample_mode: generate
+dataset_dir: surfactant
+pretrained_model_path: experiments/surfactant_goal_directed/jobs/rl_pcmc/checkpoints/best_agent.pth
+n_samples: 10000
+batch_size: 500
+device: cuda
+seed: 1
+# WALLTIME NOT DERIVED; see the campaign config. Placeholder, not a derivation.
+slurm:
+  time: "01:00:00"
+  memory: 19G
+  gpus: 1

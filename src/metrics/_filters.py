@@ -257,6 +257,45 @@ TRIAGE_STAGES = {
         "enclosed_cavity",
         "ligand_synthesizability",
     ),
+    # No structural-alert stage, for the reason the battery stack has none: MCF
+    # and PAINS encode assay-interference and mammalian-toxicity liabilities for
+    # a compound that will enter an animal, and a detergent is not one.
+    #
+    # SA score DOES apply at the whole-molecule level here, unlike the
+    # bifunctional and cage stacks, and it is first. A surfactant is small and
+    # structurally simple -- a head group on an alkyl chain -- so SA behaves on
+    # it the way it behaves on a drug-like molecule, and none of the reasons to
+    # move the gate elsewhere apply. It runs before `amphiphilicity` because it
+    # is the cheap screen of the two, which is the same ordering the battery and
+    # cage stacks use: run what is computable, then stop loudly.
+    "surfactant": (
+        "synthesizability",
+        "amphiphilicity",
+    ),
+}
+
+# The one surfactant stage that cannot be computed, and why. It is raised rather
+# than skipped, for the reason the battery blockers are: a surfactant
+# `_filtered` number must be a categorized null and never a number produced by
+# the drug-like stack.
+#
+# amphiphilicity is the DEFINING property of a surfactant and the repository has
+# no criterion for it. Writing one means fixing two numbers -- how long an
+# apolar chain has to be, and which head groups count -- and both are the
+# maintainer's scientific choice rather than something to infer. The shape of
+# what is needed: a minimum contiguous apolar chain length, and a list of polar
+# head-group SMARTS covering at least the anionic (sulfate, sulfonate,
+# carboxylate, phosphate), cationic (quaternary ammonium) and nonionic
+# (oligo-ethoxylate, polyol) families, since the in-house corpus is expected to
+# span all three. Once those are declared this becomes a few lines here and the
+# entry below is deleted.
+_SURFACTANT_STAGE_BLOCKERS = {
+    "amphiphilicity": (
+        "the gate needs a declared minimum apolar chain length and a declared "
+        "set of polar head-group SMARTS; neither is in this repository, and "
+        "choosing them is a scientific decision rather than an implementation "
+        "detail"
+    ),
 }
 
 # The two battery property stages that cannot be computed, and why. They are
@@ -495,6 +534,31 @@ def triage(
             f"implemented -- {blocked}. Every battery `_filtered` metric is "
             "null until they are, rather than a number produced by another "
             "dataset's stack.",
+            rates,
+        )
+    elif stack == "surfactant":
+        # The one computable stage, and it is whole-molecule SA score: a
+        # surfactant is a head group on an alkyl chain, so SA behaves here the
+        # way it does on a drug-like molecule and none of the reasons the
+        # bifunctional and cage stacks move the gate apply.
+        reached = len(kept)
+        survivors = []
+        for smi in kept:
+            mol = Chem.MolFromSmiles(smi)
+            if mol is not None and sa_score(mol) < QUALITY_SA_MAX:
+                survivors.append(smi)
+        kept = record("synthesizability", survivors, reached)
+
+        blocked = "; ".join(
+            f"{stage}: {reason}"
+            for stage, reason in _SURFACTANT_STAGE_BLOCKERS.items()
+        )
+        raise MissingStage(
+            "the surfactant triage stack stops after synthesizability, because "
+            f"{len(_SURFACTANT_STAGE_BLOCKERS)} of its stages is not "
+            f"implemented -- {blocked}. Every surfactant `_filtered` metric is "
+            "null until it is, rather than a number produced by the drug-like "
+            "stack, which would gate a detergent on MCF and PAINS.",
             rates,
         )
     else:

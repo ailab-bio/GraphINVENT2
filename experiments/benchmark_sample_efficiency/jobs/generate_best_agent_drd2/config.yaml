@@ -1,0 +1,55 @@
+# Samples the best agent of the drd2 campaign.
+# THIS is the job that produces drd2's reported generation-quality
+# numbers; nothing is reported from the training job itself. The budget metrics
+# -- auc_top10 and the top-10 means at 1k, 5k and 10k -- come from the
+# trajectory instead, because that is what spending a budget means.
+job_type: generate
+sample_mode: generate
+pretrained_model_path: experiments/benchmark_sample_efficiency/jobs/rl_drd2/checkpoints/best_agent.pth
+n_samples: 10000
+batch_size: 500
+device: cuda
+# WALLTIME AND MEMORY DERIVED, NOT MEASURED ON THE CLUSTER. From the equivalent
+# PROTAC sampler (0.42 h for 10,000 molecules at max_n_nodes 108, before the
+# 1.5x margin), scaled linearly by 54 against 108 and with no decomposition
+# term, the figure is 0.21 h x 1.5 = 0.32 h. Rounded up to the one-hour floor.
+slurm:
+  time: "01:00:00"
+  memory: 16G
+  gpus: 1
+
+# ---------------------------------------------------------------------------
+# The oracle is restated because a generate job inherits experiment.yaml and NOT
+# the rl job's config, and experiment.yaml declares no oracle block -- the five
+# tasks share none, so there is nothing common to inherit.
+#
+# `score_components` is deliberately NOT restated. It is read only by
+# `ScoringFunction`, which `Workflow` constructs on the goal_directed and
+# constrained_rl paths alone, so it is inert in a generate job and naming it
+# here would be a parameter that does nothing. Verified 2026-12-14 rather than
+# assumed, because the default is ["QED"] and a reader could reasonably fear
+# this job scores the sample on QED; it does not score it on anything through
+# that path.
+oracles:
+  drd2_activity:
+    type: sklearn
+    path: tools/pmo-oracles/drd2.pkl
+    output: proba
+    direction: maximize
+    # FCFP6 COUNTS, NOT ECFP4, AND NOT ECFP6 EITHER. The 2017
+    # scoring code is `GetMorganFingerprint(mol, 3, useCounts=True,
+    # useFeatures=True)` folded modulo 2048, which is a *feature*
+    # fingerprint: pharmacophoric atom invariants, not connectivity
+    # ones. `use_features` exists in SklearnOracle for this one model
+    # and no other. Getting any of the three wrong yields a working
+    # job whose scores are noise, which is why they are stated here
+    # and verified by tools/install.sh rather than assumed.
+    radius: 3
+    n_bits: 2048
+    use_counts: true
+    use_features: true
+    # NO TRANSFORM, and that is an assertion rather than an omission: the
+    # oracle returns predict_proba()[:, 1], which is already a desirability in
+    # [0, 1]. Since 2026-11-15 a value outside [0, 1] from an oracle with no
+    # declared transform raises rather than clamping, so if the pickle is ever
+    # swapped for a regressor the job stops instead of flattening the reward.

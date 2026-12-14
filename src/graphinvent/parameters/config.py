@@ -56,12 +56,16 @@ CONDITION_SOURCES = ("smiles_file",)
 # formal/acetal family, which is the chemistry the campaign searches for),
 # while none of the campaign's own gates ran at all. A behavior-selecting value
 # must never fall through to a default, so the stack is named.
-TRIAGE_STACKS = (
-    "drug_like",
-    "bifunctional",
-    "battery_solvent",
-    "coordination_cage",
-)
+# DERIVED FROM THE ONE PLACE THE STACKS ARE DEFINED, not restated here. This was
+# a hand-maintained tuple beside `metrics._filters.TRIAGE_STAGES`, and nothing
+# cross-checked the two: a stack named here and absent there passed config
+# validation and then raised from inside `triage()` after the whole sample had
+# been generated and scored, while a stack defined there and missing here was
+# simply unusable. `metrics` never imports `graphinvent`, so this direction adds
+# no cycle, and `_filters` has no heavy module-level imports.
+from metrics._filters import TRIAGE_STAGES as _TRIAGE_STAGES
+
+TRIAGE_STACKS = tuple(_TRIAGE_STAGES)
 
 # Keys that describe the model's shape. When a checkpoint is loaded they come
 # from the job that produced it; a conflicting value in the config is an error.
@@ -936,8 +940,8 @@ def get_feature_dimensions(parameters: dict) -> Tuple[int, int, int, int]:
 BLOCK_BYTE_BUDGET = 1 << 30
 BLOCK_MAX_ROWS = 100_000
 
-# `GraphGenerator` and `GraphGeneratorRL` count nodes in int16 buffers, which
-# they increment one atom at a time.
+# `GraphGenerator` counts nodes in int16 buffers, which it increments one atom
+# at a time; `GraphGeneratorRL` inherits that buffer and that loop.
 MAX_N_NODES_LIMIT = 32_767
 
 
@@ -1402,10 +1406,11 @@ def derive(params: dict) -> namedtuple:
             f"max_n_nodes: {params['max_n_nodes']} exceeds the "
             f"{MAX_N_NODES_LIMIT} that the generators' int16 node-count buffers "
             "can hold.\n"
-            "`GraphGenerator.apply_actions` increments that counter one atom at "
+            "`GraphGenerator._add_nodes` increments that counter one atom at "
             "a time; past the limit it wraps negative and every later add "
             "action is discarded as invalid, with no error. Widen the dtype in "
-            "`allocate_graph_tensors` and `initialize_graph_batch` first."
+            "`_allocate_likelihood_tensors`' siblings in `allocate_graph_tensors` "
+            "and in `initialize_graph_batch` first."
         )
 
     _resolve_block_size(params, n_node_features)

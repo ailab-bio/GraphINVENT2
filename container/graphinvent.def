@@ -16,9 +16,10 @@
 #                   sys.path itself, which is also what makes a repository path
 #                   containing spaces work here when an editable install's .pth
 #                   file does not.
-#   /opt/tools      PROTAC-Splitter, RetroTAC and REINVENT4, each in its own
-#                   interpreter, plus the ~1.5 GB RetroTAC ensemble and the
-#                   splitter weights. Baked in rather than bind-mounted so a
+#   /opt/tools      PROTAC-Splitter, RetroTAC, REINVENT4 and GuacaMol, each in
+#                   its own interpreter, plus the ~1.5 GB RetroTAC ensemble, the
+#                   splitter weights and the three vendored benchmark
+#                   activity classifiers under pmo-oracles/. Baked in rather than bind-mounted so a
 #                   compute node with no outbound network needs nothing from
 #                   the login node. The code finds them through
 #                   GRAPHINVENT_TOOLS, set in %environment.

@@ -557,9 +557,8 @@ def main() -> int:
     }
     with open(args.output / "PROVENANCE.json", "w") as f:
         json.dump(provenance, f, indent=2)
-        # json.dump writes no trailing newline, which trips the
-        # end-of-file-fixer pre-commit hook every time one of these
-        # generated files is regenerated and committed.
+        # json.dump writes no trailing newline; add one so the file ends the
+        # way every other text file in the repository does.
         f.write("\n")
 
     print(f"* Wrote {len(selected)} molecules to {smi_path}", flush=True)

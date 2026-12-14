@@ -1,0 +1,56 @@
+# Samples the best agent of the deco_hop campaign.
+# THIS is the job that produces deco_hop's reported generation-quality
+# numbers; nothing is reported from the training job itself. The budget metrics
+# -- auc_top10 and the top-10 means at 1k, 5k and 10k -- come from the
+# trajectory instead, because that is what spending a budget means.
+job_type: generate
+sample_mode: generate
+pretrained_model_path: experiments/benchmark_sample_efficiency/jobs/rl_deco_hop_seed2/checkpoints/best_agent.pth
+n_samples: 10000
+batch_size: 500
+device: cuda
+# WALLTIME AND MEMORY DERIVED, NOT MEASURED ON THE CLUSTER. From the equivalent
+# PROTAC sampler (0.42 h for 10,000 molecules at max_n_nodes 108, before the
+# 1.5x margin), scaled linearly by 54 against 108 and with no decomposition
+# term, the figure is 0.21 h x 1.5 = 0.32 h. Rounded up to the one-hour floor.
+slurm:
+  time: "01:00:00"
+  memory: 16G
+  gpus: 1
+
+# ---------------------------------------------------------------------------
+# The oracle is restated because a generate job inherits experiment.yaml and NOT
+# the rl job's config, and experiment.yaml declares no oracle block -- the five
+# tasks share none, so there is nothing common to inherit.
+#
+# `score_components` is deliberately NOT restated. It is read only by
+# `ScoringFunction`, which `Workflow` constructs on the goal_directed and
+# constrained_rl paths alone, so it is inert in a generate job and naming it
+# here would be a parameter that does nothing. Verified 2026-12-14 rather than
+# assumed, because the default is ["QED"] and a reader could reasonably fear
+# this job scores the sample on QED; it does not score it on anything through
+# that path.
+oracles:
+  deco_hop:
+    type: python
+    # ONE ORACLE RETURNING THE BENCHMARK'S OWN COMPOSITE. This is the task that
+    # forces the design: GuacaMol composes Deco Hop as an ARITHMETIC mean of a
+    # pharmacophore-fingerprint (PHCO) Tanimoto to the query under a clipped
+    # modifier, two SMARTS terms rewarding the ABSENCE of the original
+    # decorations, and one rewarding the PRESENCE of the original scaffold.
+    # Our `score_type: continuous` multiplies its components. Handing those
+    # four terms to our aggregator would compute a geometric mean and call it
+    # Deco Hop, and the two differ most exactly where one term is near zero --
+    # which is every molecule early in a run. So the mean is taken upstream,
+    # by GuacaMol, and arrives here as a single number.
+    target: "oracles.guacamol_bridge:score"
+    kwargs:
+      benchmark: deco_hop
+    direction: maximize
+
+# SEED 2 OF 3. In a goal_directed job the seed controls the optimization
+# TRAJECTORY, not a resampling of a finished checkpoint, so the three seeds are
+# three separate training runs and whether they converge on the same chemistry
+# is a result rather than noise. `scripts/aggregate-seeds.py` groups on the
+# _seed<N> suffix.
+seed: 2

@@ -25,6 +25,14 @@ sys.path[:0] = [str(REPO / "src"), str(REPO / "src" / "graphinvent")]
 
 # Parameters an experiment must set in its own config or experiment.yaml. A
 # value inherited from config/defaults.yaml is a number nobody chose.
+# `triage_stack` is on every metric-producing type since 2026-12-14. It is a
+# behavior-selecting key and the whole reason it replaced the `bifunctional`
+# boolean is that a value must never fall through to a default -- yet the four
+# mg_* experiments inherited it for months. They inherited the RIGHT value,
+# which is why nothing caught it: the failure this guards is a silent default
+# that happens to be correct until the day a program arrives for which it is not,
+# exactly as battery_solvent did when the default gated an electrolyte on MCF
+# and PAINS. A preprocess job is exempt because it computes no metrics.
 MUST_NOT_INHERIT = {
     "goal_directed": (
         "success_threshold",
@@ -32,10 +40,11 @@ MUST_NOT_INHERIT = {
         "rl_steps",
         "rl_batch_size",
         "property_window",
+        "triage_stack",
     ),
-    "generate": ("n_samples", "property_window"),
-    "unconditional": ("epochs", "property_window"),
-    "conditional": ("epochs", "property_window"),
+    "generate": ("n_samples", "property_window", "triage_stack"),
+    "unconditional": ("epochs", "property_window", "triage_stack"),
+    "conditional": ("epochs", "property_window", "triage_stack"),
     "preprocess": ("split_type", "max_n_nodes"),
 }
 

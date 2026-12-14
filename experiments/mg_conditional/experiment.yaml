@@ -64,3 +64,13 @@ property_window:
   rotatable_bonds: [2.0, 11.0]
   hba: [3.0, 11.0]
   hbd: [0.0, 5.0]
+
+# The drug-like triage stack: MCF and PAINS structural alerts, then
+# sa_score < 4.5 on the whole molecule. DECLARED rather than inherited, and that
+# is the point of the key: a behavior-selecting value must never fall through to
+# a default. `drug_like` happens to be both the default and the right stack for
+# a glue -- glues are drug-sized, so SA behaves at the whole-molecule level and
+# there is no decomposition -- so inheriting it was correct and silent, which is
+# the combination the key exists to rule out. Named here since 2026-12-14; the
+# four mg_* experiments were the only result experiments still inheriting it.
+triage_stack: drug_like

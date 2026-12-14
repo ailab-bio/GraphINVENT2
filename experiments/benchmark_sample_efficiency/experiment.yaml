@@ -1,0 +1,130 @@
+# THE EXTERNAL-BASELINE COMPARISON, AND THE ONLY EXPERIMENT THAT CARRIES ONE.
+#
+# Until 2026-12-14 every goal-directed experiment specified a REINVENT4 arm and
+# a Saturn arm, so the four application programs each had to mirror two external
+# tools job-for-job against a bespoke in-house oracle. That is eight external
+# arms, each needing its own fairness assertions, and none of them was ever run.
+# It also answered the comparison question badly: a reader who wants to know
+# whether a graph-based generator keeps up with SMILES-based ones cannot learn it
+# from a PROTAC pDC50 surrogate whose within-target R^2 is +0.390, because any
+# gap is confounded with how well that one surrogate happens to rank.
+#
+# So the comparison moved here, onto the tasks the field already uses, and the
+# four programs kept only the virtual screening baseline. This experiment is the
+# whole of the REINVENT4 and Saturn comparison.
+#
+# THE TASKS ARE NOT OURS AND THAT IS THE POINT. Five standard 2D optimization
+# tasks, all five in the PMO benchmark of Gao et al. (2022, NeurIPS Datasets and
+# Benchmarks, arXiv:2206.12411), whose protocol this experiment follows: a fixed
+# budget of 10,000 oracle calls and area under the top-10 mean against calls
+# spent. `auc_top10` is already this repository's key for exactly that quantity.
+#
+# QED IS DELIBERATELY ABSENT. It saturates -- every method reaches ~0.94, which
+# is the empirical ceiling of the measure rather than a result -- so it
+# discriminates nothing and is excluded along with the other saturated tasks.
+
+dataset_dir: zinc250k
+max_n_nodes: 54
+# Drug-like: whole-molecule SA score, no RetroTAC, no component decomposition.
+bifunctional: false
+triage_stack: drug_like
+seed: 1
+slurm:
+  account: naiss2024-5-630-gpu
+  # partition left unset on purpose: submit.py uses partition_gpu when
+  # gpus > 0 and partition_cpu otherwise, so a screening job with gpus: 0
+  # does not occupy a GPU node.
+
+# ZINC250k, scaffold split, which is what PMO standardizes on. Names the split
+# directory every job here reads; see Data splits.
+split_type: scaffold
+
+# THE PRIOR IS mg_prior/jobs/prior_zinc AND IS SHARED ON PURPOSE.
+#
+# CLAUDE.md says the program priors are never shared, because the size regimes,
+# atom vocabularies and max_n_nodes differ and a shared prior would impose one
+# domain's geometry on another. None of that applies here: this experiment and
+# mg_prior train on the SAME corpus at the SAME max_n_nodes under the SAME
+# split, so a dedicated benchmark prior would be a byte-for-byte duplicate of a
+# 128-hour training run. The rule is about crossing a domain boundary, and this
+# is one corpus used twice. Each rl_* job names the checkpoint directly.
+
+# property_window_rate for a ZINC-prior model. Taken verbatim from
+# mg_prior/experiment.yaml, where it was derived on 2026-11-15 as the 1st to
+# 99th percentile over a seeded 20,000-molecule subsample of
+# data/datasets/zinc250k/zinc250k.smi, the corpus this experiment's prior is
+# trained on; 92.7% of that subsample clears all six jointly.
+#
+# Lower bounds are included on purpose. The inherited default has upper bounds
+# only, which scores a model collapsing toward single-atom fragments as
+# perfect -- and a reward-hacked optimization run is precisely where that
+# failure shows up, so the metric has to be able to see it.
+property_window:
+  mol_weight: [186.3, 482.4]
+  logp: [-1.5, 5.1]
+  tpsa: [16.6, 122.0]
+  rotatable_bonds: [1.0, 7.0]
+  hba: [1.0, 8.0]
+  hbd: [0.0, 3.0]
+
+# NO ORACLE BLOCK HERE. Every task has its own, declared in its own rl_* job,
+# because unlike the PROTAC panel -- which is five campaigns against one pooled
+# pickle differing by `assay_context.poi` -- these five tasks share nothing.
+# Three are vendored activity classifiers, two are GuacaMol objectives reached
+# through a separate interpreter, and they do not have a common block to inherit.
+
+# NO EVALUATION ORACLE, AND NONE IS POSSIBLE.
+#
+# `evaluation_oracle` exists so a second model that saw strictly more data can
+# rescore the molecules a first model rewarded, and a gap between them is
+# evidence of exploitation. On a benchmark there is no such second model: the
+# task oracle IS the objective by definition, so rescoring with anything else
+# would measure agreement between two different objectives rather than
+# exploitation of one. `eval_oracle_top10_mean` is therefore a categorized null
+# in every job here, with that as the reason.
+#
+# Reward hacking is still detected, by the diversity rows instead:
+# `top100_scaffold_count` and `top100_internal_diversity` over the 100
+# highest-scoring molecules, and `quality_filtered_top10_mean`, which is the
+# headline score and gates on structural alerts and sa_score < 4.5. A method
+# that wins auc_top10 while collapsing top100_scaffold_count has not won.
+#
+# `top100_outside_domain_rate` needs `surrogate_training_set`, which for the
+# three vendored classifiers is the ExCAPE-DB subset each was fitted on. Those
+# subsets are not on disk -- see tools/README.md -- so that key records a
+# categorized null until they are, and it is set per task rather than here.
+
+# THE RL SCHEDULE AND THE BUDGET, SET ONCE FOR EVERY CAMPAIGN HERE.
+#
+# These eight keys were restated identically in every rl_* job of this
+# experiment. They are a property of the schedule rather than of a campaign, so
+# they live at the experiment layer; a campaign differs by its oracle, its
+# success definition, its sigma and its seed, and by nothing here.
+#
+# `rl_steps` and `rl_batch_size` are set rather than inherited because
+# check-experiments.py requires a goal_directed job to name them: a value
+# inherited from config/defaults.yaml is a number nobody chose.
+#
+# THE BUDGET IS THE STOPPING RULE. Reinforcement learning can be run
+# indefinitely and the extra steps buy less and less, so these campaigns do not
+# train to convergence and do not early-stop on a plateau: a run stops at a
+# fixed number of oracle calls and the comparison is made at 1,000, 5,000 and
+# 10,000. Those three are nested points on ONE trajectory, reached by
+# checkpointing as the counter crosses each, which is what a budget curve means
+# and costs one run instead of three. An oracle call is one UNIQUE molecule
+# scored by the complete oracle set, not one per component; cache hits are free
+# and are not counted.
+#
+# The samplers in this experiment inherit these too and read none of them:
+# `rl_*` is applied only on the goal_directed path, `score_type` is read only by
+# ScoringFunction, which Workflow constructs on the RL paths alone, and all
+# three `use_tensorboard` reads are in training_phase and the two RL setups.
+# Verified 2026-12-14 rather than assumed.
+rl_steps: 200
+rl_batch_size: 256
+accumulation_steps: 1
+n_samples: 2000
+score_type: continuous
+use_tensorboard: true
+oracle_budget: 10000
+checkpoint_oracle_counts: [1000, 5000]

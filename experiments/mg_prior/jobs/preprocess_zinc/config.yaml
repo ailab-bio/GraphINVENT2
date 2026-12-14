@@ -8,15 +8,10 @@ max_n_nodes: 54
 train_frac: 0.8
 valid_frac: 0.1
 batch_size: 1000
-# WALLTIME AND MEMORY DERIVED, NOT MEASURED ON THE CLUSTER. By the
-# RUN.md Part 1 procedure, from the CPU per-unit costs in RUN.md and
-# manuscript/experiment-plan.md, times 1.5, rounded up to the hour:
+# WALLTIME DERIVED, NOT MEASURED. Procedure, the 1.5x margin and the CPU-extrapolation
+# caveat: RUN.md, "The walltime estimation procedure". Derivation:
 #   249,455 molecules (corpus) x 45 ms
 #   = 3.12 h x 1.5 -> 5 h
-# This is a CPU extrapolation. Training will finish well inside it on a
-# GPU; generation gains much less, because it is a sequential
-# autoregressive loop with a Python-level decode. Re-measure on
-# Arrhenius and replace these two numbers with what was observed.
 slurm:
   time: "05:00:00"
   memory: 19G

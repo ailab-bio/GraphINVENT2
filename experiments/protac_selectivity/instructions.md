@@ -45,7 +45,9 @@ censoring boundary, which are out-of-domain by construction.
 
 ## Core metrics come from
 
-`generate_best_agent`. Compared against virtual screening only, never against REINVENT4.
+`generate_best_agent`. Compared against virtual screening only, never against REINVENT4 or
+Saturn. That is now true of every program experiment rather than of this one specially: the
+external comparison lives in `experiments/benchmark_sample_efficiency` and nowhere else.
 
 ## Failure mode
 

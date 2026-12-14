@@ -20,20 +20,6 @@ the repository root and are not part of any package.
 python -m mypy src/graphinvent --ignore-missing-imports
 ```
 
-### Pre-commit hooks
-
-```bash
-pip install pre-commit
-pre-commit install
-```
-
-The standard whitespace, YAML, JSON, and debug-statement hooks then run on every commit. To
-run them across the whole tree:
-
-```bash
-pre-commit run --all-files
-```
-
 ### If you change a dependency
 
 `pyproject.toml` and `uv.lock` move together: run `uv lock` after any edit to the first, or
@@ -103,9 +89,11 @@ suite without a docking installation or any downloaded model.
 Install PyTorch first, from pytorch.org for your platform and CUDA version, then:
 
 ```bash
-pip install -e ".[dev]"     # mypy, pytest, pre-commit
-pre-commit install
+pip install -e ".[dev]"     # mypy, pytest, pytest-timeout
 ```
+
+Nothing runs on `git commit`: there are no pre-commit hooks, no formatter and no linter.
+Run `pytest` and the checks under *Check what you changed* in `README.md` yourself.
 
 Do not rely on the editable install putting `src/` on the import path. On a cluster the job
 runs inside the Apptainer image, which is built with `--no-install-project` because the

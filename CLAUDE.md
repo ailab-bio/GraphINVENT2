@@ -57,8 +57,9 @@ path slower or harder, that is a regression even when the cluster path gets fast
 
 **On a cluster the environment is a container, and that is the default rather than an option.**
 `container/graphinvent.def` builds an Apptainer image from `uv.lock`, carrying the project's
-dependencies, PROTAC-Splitter, RetroTAC and REINVENT4 in their own interpreters, and the RetroTAC
-ensemble weights, so a compute node with no outbound network needs nothing from a login node. The
+dependencies, PROTAC-Splitter, RetroTAC, REINVENT4 and GuacaMol in their own interpreters, and the
+RetroTAC ensemble weights and the three vendored benchmark classifiers, so a compute node with no
+outbound network needs nothing from a login node. The
 repository, the data root and `tools/splitter-cache/` stay outside it and are bind-mounted, so a
 config or source edit needs no rebuild. **The laptop is native and must stay native**: Apptainer
 does not run on macOS and a container cannot reach MPS, so a container-only design would break the
@@ -109,9 +110,20 @@ al. (2022), *J. Chem. Inf. Model.* 62:4863, and Nori et al. (2022), arXiv:2211.0
 defaults in `github.com/olsson-group/RL-GraphINVENT`.
 
 The RL settings are fixed: BAR loss with `alpha = 0.5`, `sigma = 10` for property-shaping objectives
-and `20` for activity objectives, best agent updated every 5 learning steps, 1,000 molecules per
-learning step, 200 learning steps, and a score of zero for invalid, improperly terminated and
-duplicate molecules.
+and `20` for activity objectives, best agent updated every 5 learning steps, 200 learning steps, and
+a score of zero for invalid, improperly terminated and duplicate molecules.
+
+**The molecules-per-learning-step figure is unresolved and this paragraph used to assert a number
+the code does not use.** It read "1,000 molecules per learning step" until 2026-12-14, while every
+`rl_batch_size` in the repository is **256** and always has been — 42 of 42 campaigns, across all
+five programs and the benchmark. One of the two is wrong and fixing it is a hyperparameter decision,
+so neither was changed: raising the configs to 1,000 would quadruple the cost of every campaign and
+change every result, and lowering the prose silently would discard a figure taken from prior work.
+The number in force is 256, which is what the configs run and what the derived walltimes assume.
+**Resolve it before any campaign is reported**, and record which source won. The same edit should
+settle [Configuration](#configuration)'s claim that `rl_batch_size` is "set per experiment": it is
+uniform at 256 everywhere, so it is a constant that happens to live at the experiment layer, which
+`check-experiments.py` requires it to.
 
 `max_n_nodes` is the exception, because the data sets it rather than anyone choosing it: take the 99th
 percentile heavy-atom count of the dataset and record the number. Measured values are 108 for the
@@ -203,7 +215,8 @@ Every entry in `README.md` records what the tool is, which metrics or oracles ne
 URL, the exact pinned version or commit, the license, the install command, and whether it is required
 or optional. When an optional tool is absent, the README says which metrics record null, so a sparse
 `metrics.json` is explicable without reading code. The inventory covers PROTAC-Splitter, RetroTAC,
-REINVENT4, the Batt-SLM battery assets, PiNet2 and ESM-2. An entry is a record of a dependency, not
+REINVENT4, Saturn, GuacaMol, the three vendored benchmark classifiers, the Batt-SLM battery assets,
+PiNet2 and ESM-2. An entry is a record of a dependency, not
 a claim that it is installed: several say "not installed, and no code reaches for it", which is what
 makes the inventory readable as the complete list.
 
@@ -255,18 +268,24 @@ one. Baselines are not experiments; they are arms of the experiment they are a b
 | `<program>_transfer` | transfer onto the task corpus with `resume_from`, **together with** the from-scratch control on the same corpus. Both arms live in one experiment because neither means anything alone: the comparison is the result. Its jobs are `transfer_arm` and `scratch_control`; neither is the prior, which lives in `<program>_prior` |
 | `<program>_conditional` | conditional training on the panel with a **one-hot** condition. One experiment, not one per class: all classes are trained in one model and evaluated together |
 | `<program>_conditional_esm2` | the same panel conditioned on **ESM-2 embeddings** instead, plus a held-out target the one-hot model structurally cannot address. PROTAC and MG only; battery has no protein |
-| `<program>_goal_directed` | optimization toward the program's oracles, holding **one `rl_<target>` job per selected target per seed**, with the virtual screening arm inside it and the REINVENT4 arm mirroring it from `reinvent4_<program>_goal_directed` |
+| `<program>_goal_directed` | optimization toward the program's oracles, holding **one `rl_<target>` job per selected target per seed**, with the virtual screening arm inside it. Virtual screening is its only baseline |
 | `protac_selectivity` | the bonus campaign, optimizing a predicted SMARCA2-minus-SMARCA4 margin. Virtual screening is its only baseline. Its claim is methodological and it may not report selectivity; see its `instructions.md` |
+| `benchmark_sample_efficiency` | the external-baseline comparison, on five standard tasks rather than on any program's oracles. **The only experiment that carries one**; see [The external baseline](#the-external-baseline) |
 
-**Seventeen result experiments.** PROTAC has six — prior, transfer, conditional, conditional_esm2,
+**Twenty result experiments.** PROTAC has six — prior, transfer, conditional, conditional_esm2,
 goal_directed, selectivity. MG has five, the same minus selectivity. Battery has three: prior,
 conditional, goal_directed, and **no transfer experiment**, because the source work has no transfer
 stage and its prior trains directly on Batt-SLM. Cage has three: prior, transfer, goal_directed, and
-**no conditional experiment**, because 23 cages carry no panel to condition on. Four surrogate
-directories sit beside them, one per program, plus five tutorial experiments and the REINVENT4
-baselines.
+**no conditional experiment**, because 23 cages carry no panel to condition on. Surfactant has two:
+prior and goal_directed, the smallest program here, with **no transfer experiment** for battery's
+reason — prior and downstream share one corpus — and no conditional experiment unless the in-house
+corpus turns out to carry pCMC values for enough molecules to condition on.
+`benchmark_sample_efficiency` is the twentieth and belongs to no program. Four surrogate
+directories sit beside them, one per program except surfactant, whose oracle is supplied rather than
+fitted here, plus five tutorial experiments and the two external baseline directories that mirror
+the benchmark.
 
-**Four programs, four starting conventions, each for a stated reason.** This is not an
+**Five programs, five starting conventions, each for a stated reason.** This is not an
 inconsistency to tidy up; write it down in each `instructions.md`.
 
 | Program | Downstream models start from | Why |
@@ -275,18 +294,70 @@ inconsistency to tidy up; write it down in each `instructions.md`.
 | MG | `mg_transfer/transfer_arm` | ZINC250k is too far from glue chemistry to use directly. Measured: of `tpddb_glue`'s 2,538 Murcko scaffolds, 10 appear in a 25,000-molecule ZINC sample, median maximum ECFP4 Tanimoto 0.287, nothing above 0.6 |
 | battery | `battery_prior/prior_battslm` | prior and downstream share one corpus, so there is no transfer step to start from |
 | cage | `cage_transfer/transfer_arm` | 23 metal-organic cages cannot train a model of any kind, so the prior learns macrocyclic and cage topology from 5,018 metal-free MCD molecules and the transfer arm supplies the coordination chemistry. This is the widest base-to-task ratio in the project, 5,018 to 23, and the from-scratch control is expected to fail outright rather than merely do worse — which is the result, not a defect. **It does not learn that topology at the right size**; see below |
+| surfactant | `surfactant_prior/prior_surfactant` | prior and downstream share one corpus, as for battery, so there is no transfer step to start from |
 
-**All four goal-directed experiments carry all three baseline arms**, virtual screening,
-REINVENT4 and Saturn, not the drug-discovery ones only. `protac_selectivity` is the single
-exception and takes virtual screening alone.
+**Every goal-directed experiment carries exactly one baseline arm, virtual screening.** The
+external comparison is not an arm of any program; it is its own experiment, on its own tasks.
+
+### The external baseline
+
+**One experiment compares against REINVENT4 and Saturn, and it is
+`benchmark_sample_efficiency`.** Until 2026-12-14 all four goal-directed experiments specified both
+external arms, which is eight mirrored arms, each needing its own fairness assertions against a
+bespoke in-house surrogate, and not one of them was ever built. It also answered the comparison
+question badly: a reader asking whether a graph-based generator keeps up with SMILES-based ones
+cannot learn it from a PROTAC pDC50 surrogate whose within-target R² is +0.390, because any gap is
+confounded with how well that one surrogate happens to rank. **A comparison on a bespoke oracle
+measures the oracle.** So the comparison moved onto tasks the field already uses, and every program
+kept virtual screening alone.
+
+**Five tasks, all in the PMO benchmark** of Gao et al. (2022, *NeurIPS Datasets and Benchmarks*,
+arXiv:2206.12411), whose protocol the experiment follows: a fixed budget of 10,000 oracle calls and
+area under the top-10 mean against calls spent, which is `oracle_budget` and `auc_top10` here. The
+prior is ZINC250k, which is what PMO standardizes on, so all three arms start from the same corpus.
+
+| Task | Oracle | Provenance |
+|---|---|---|
+| `drd2` | Gaussian-kernel SVM, **FCFP6 counts** | Olivecrona et al. (2017), ExCAPE-DB |
+| `jnk3` | random forest, **ECFP4 binary** | Li et al. (2018); artifact from Jin et al. (2020) |
+| `gsk3b` | random forest, **ECFP4 binary** | the same |
+| `sitagliptin_mpo` | GuacaMol, **no trained model** | Brown et al. (2019) |
+| `deco_hop` | GuacaMol, **no trained model** | the same |
+
+The three classifiers are the most reused activity oracles in this literature, so a number on them
+reads against a decade of published work. The two GuacaMol tasks cover what the classifiers cannot:
+`sitagliptin_mpo` is the hardest task in PMO and nothing saturates it, so it still separates methods
+at the top; `deco_hop` states its objective as substructure presence and absence, which is a graph
+property, and is where a graph-based generator has a structural reason to differ from a SMILES-based
+one. Neither needs a model, so both are exactly reproducible with nothing to download. **QED is
+deliberately excluded**, with the other saturated tasks: every method reaches about 0.94, which is
+the ceiling of the measure rather than a result.
+
+**The featurizations are part of the specification, because getting one wrong yields a job that
+runs and whose scores are noise.** DRD2 is `GetMorganFingerprint(mol, 3, useCounts=True,
+useFeatures=True)` folded modulo 2048 — radius 3, counts, *feature* invariants — which is why
+`use_features` exists in `SklearnOracle` and is used by this one model and no other. JNK3 and GSK3β
+are `GetMorganFingerprintAsBitVect(mol, 2, nBits=2048)` — radius 2, binary. Much of the secondary
+literature, MARS and CombiMOTS among it, describes those two as ECFP6; the scoring code that loads
+the pickles carries the comment `# use ECFP4`. Verified against each source on 2026-12-14, and
+RDKit's current `rdFingerprintGenerator` path was checked to reproduce both original foldings
+bit-for-bit over 300 ZINC molecules.
+
+**A GuacaMol task enters as one pre-composed oracle, not as several of our score components**, and
+`deco_hop` is what forces that. GuacaMol composes it as an **arithmetic** mean of four terms while
+`score_type: continuous` multiplies; handing those four terms to our aggregator would compute a
+geometric mean and call it Deco Hop, and the two differ most exactly where one term is near zero,
+which is every molecule early in a run. The mean is therefore taken upstream and arrives as a single
+number in [0, 1]. `sitagliptin_mpo` happens to be a geometric mean and is treated the same way, for
+consistency rather than necessity.
 
 **Two external baselines, because they answer different questions.** REINVENT4 asks whether a
 graph-based model matches a SMILES-based one at the same task. Saturn
 (`github.com/schwallergroup/saturn`, Apache 2.0) asks whether it matches a model built specifically
 for **sample efficiency**, which is the sharper comparison for any claim indexed on an oracle
 budget — and every budget metric in this document is. Both are scored by this repository's own
-metric functions through `evaluate_external_sample`, and both are mirrored job-for-job against a
-GraphINVENT2 run whose fairness conditions their `submit_*.py` asserts rather than documents.
+metric functions through `evaluate_external_sample`, and both mirror the benchmark task for task,
+with fairness conditions their `submit_*.py` asserts rather than documents.
 
 The two differ in one respect that matters for auditability. REINVENT4 has an `ExternalProcess`
 scoring component upstream, so our oracle plugs in with no change to the tool. Saturn does not:
@@ -295,6 +366,26 @@ subprocess component, so Saturn needs a patch adding one. That patch lives in th
 tracked diff applied at the pinned commit, and reimplementing our objective in Saturn's own
 configuration language instead is not permitted, for the reason this section already gives: a
 baseline scored by other code is not a comparison.
+
+**There is no external prior arm.** The distribution-matching question — does a graph model match a
+SMILES model at unconditional generation — was previously asked of three `reinvent4_<program>_prior`
+experiments. It is already answered by `fcd` against the test split, which needs no second model, so
+those three are gone rather than consolidated.
+
+**Reward hacking is detected differently here, and more weakly.** A benchmark's task oracle *is* the
+objective by definition, so there is no evaluation oracle to disagree with it and
+`eval_oracle_top10_mean` is a categorized null; and the ExCAPE-DB subsets the three classifiers were
+fitted on are not on disk, so `top100_outside_domain_rate` is one too. That leaves
+`top100_scaffold_count`, `top100_internal_diversity` and `quality_filtered_top10_mean`. A method
+that wins `auc_top10` while collapsing the scaffold count has not won, and that applies to the
+external arms equally.
+
+**The active holdout is deliberately not applied to this experiment**, the only place in this
+document where that is correct. ZINC250k carries no annotations but certainly contains molecules
+these classifiers would call active; removing them would give this experiment a prior no other
+method on the leaderboard has, and the comparison would then measure the corpus rather than the
+method. `novelty` and `near_duplicate_rate` against the training splits are what make memorization
+visible, and they are reported for all three arms.
 
 **The cage program is the one where the transfer claim is load-bearing rather than incremental.**
 PROTAC and MG transfer between corpora of the same chemistry at ratios of 61:1 and 48:1; cage
@@ -345,40 +436,89 @@ BTK and EGFR are the tempting alternatives on molecule count and fail on pairing
 Dmax compound sets are **disjoint**, EGFR has two Dmax compounds, and ERα has 2,256 activity records
 and no numeric DC50 at all.
 
+### The surfactant program
+
+**Optimization against an in-house pCMC model, and it is the smallest program here.** Two
+experiments, `surfactant_prior` and `surfactant_goal_directed`, and no others: prior and downstream
+share one corpus, so there is no transfer claim to make, and a conditional experiment needs pCMC
+values for enough molecules to condition on, which is not assumed.
+
+**pCMC is the negative base-10 logarithm of the critical micelle concentration in mol/L**, so a
+higher pCMC is a lower CMC and a more surface-active molecule; the objective maximizes it. The model
+is supplied rather than fitted here, which makes it the only program oracle this repository neither
+trains nor vendors, and three things about it are checked when it arrives rather than assumed: the
+oracle `type`, the fingerprint parameters if it is an sklearn fit — **nothing in a pickle records
+them, so a mismatch is uniformly poor predictions rather than an error** — and whether it beats a
+mean-prediction baseline on held-out data, since a fit that does not is reported as a failed fit
+rather than used as a reward.
+
+**The transform is deliberately unset and the campaign refuses to start without it.** pCMC is an
+unbounded regression output and every score component reaching the composite must be a desirability
+in [0, 1]; its bounds come from the model's own label range, not from a textbook. That refusal is the
+specified behavior, not a gap.
+
+**Surfactants are salts, and that is the one place this program's data path differs from every
+other.** Sodium dodecyl sulfate is `CCCCCCCCCCCCOS(=O)(=O)[O-].[Na+]`; what adsorbs at the interface
+is the dodecyl sulfate anion. `scripts/surfactant-create-dataset.py` strips the spectator ion
+against an explicit list and **keeps the charge** — a sulfate head group stays `[O-]` and is not
+neutralized to the acid, which is a different molecule — and **does not enforce charge neutrality**,
+unlike the battery builder, because enforcing it would drop the anionic and cationic families
+outright and keep only the nonionics. A record pairing the amphiphile with something not on the
+counterion list is rejected rather than guessed at, so a genuine mixture is never silently reduced to
+one component. `formal_charge` is derived from the corpus, so a corpus of charged head groups yields
+a vocabulary containing -1 and +1.
+
+**The predictable reward hack is chain length.** pCMC rises with it, so the cheapest way to score
+well is an ever-longer alkyl chain — a real surfactant property and not a real surfactant, since a
+C40 chain is a wax with no CMC worth predicting, and any model fitted on ordinary surfactants will
+extrapolate into that region confidently. `property_window`'s molecular-weight and logP **ceilings**
+are the named detector for it, which is why a non-binding ceiling would be worse than useless here.
+It matters more than usual because the two ordinary detectors are both unavailable: there is no
+second pCMC model to rescore with, and the table the first was fitted on is not on disk, so
+`eval_oracle_top10_mean` and `top100_outside_domain_rate` are categorized nulls. **The training table
+is the one of the two worth asking for**, since it costs nothing to export and restores the domain
+check.
+
 **The virtual screening baseline is not a job type.** `scripts/screen-library.py` takes a
 goal-directed job directory and a library, draws uniformly at random, scores through the same
 `CachedOracle` the RL job uses, and writes `results/screening_<library>.json`; that job's
 `screening_baseline_results` key points at the file and the metrics layer computes the `vs_*` keys
 from it. Screening is a random draw plus surrogate calls at milliseconds each, so it needs no SLURM
-allocation. It runs for all four optimization experiments and for no other job type, since there is
+allocation. It runs for every optimization experiment and for no other job type, since there is
 nothing to spend a budget against outside an optimization campaign.
 
-**Further experiments run the two external baselines**, named
-`reinvent4_<program>_<prior|goal_directed>` and `saturn_<program>_goal_directed`. Saturn has no
-prior arm: the distribution-matching question is REINVENT4's, and asking it twice of two
-SMILES-based models measures their implementations rather than anything about GraphINVENT2. REINVENT4 is an external tool, not part of this
-codebase: it lives at its pinned commit under `tools/`, is launched by
-`experiments/reinvent4_*/submit_reinvent.py` with its own config structure, and is never reachable
-from `submit.py` or from a `job_type`. Each has an `instructions.md` naming the single GraphINVENT2
-job it mirrors, and its `config.yaml` records the fairness conditions in machine-readable form: the
-mirrored job, the prior's split directory, the oracle block, the oracle-call budget, the sample size
-and the seeds. `submit_reinvent.py` asserts each against the mirrored job's
-`results/config.resolved.yaml` and refuses to run on a mismatch, so the fairness conditions are a
-check rather than a paragraph. Its generated molecules are scored by this repository's own metric
-functions through `evaluate_external_sample`, because a baseline scored by other code is not a
-comparison.
+**Two further experiments run the external baselines**, named `reinvent4_benchmark` and
+`saturn_benchmark`. They mirror `benchmark_sample_efficiency` task for task and exist nowhere else;
+see [The external baseline](#the-external-baseline) for why the comparison is one experiment on
+standard tasks rather than eight arms on bespoke oracles. Neither is part of this codebase: each
+lives at its pinned commit under `tools/`, is launched by that directory's `submit_*.py` with its own
+config structure, and is never reachable from `submit.py` or from a `job_type`. Each has an
+`instructions.md` naming the GraphINVENT2 jobs it mirrors, and its `config.yaml` records the
+fairness conditions in machine-readable form: the mirrored job, the prior's split directory, the
+oracle block, the oracle-call budget, the sample size and the seeds. The launcher asserts each
+against the mirrored job's `results/config.resolved.yaml` and refuses to run on a mismatch, so the
+fairness conditions are a check rather than a paragraph. Generated molecules are scored by this
+repository's own metric functions through `evaluate_external_sample`, because a baseline scored by
+other code is not a comparison.
 
-Three priors and three campaigns, not six of each. The prior comparison answers whether a
-graph-based model matches a SMILES-based one at distribution matching, which is the unconditional
-claim. There is no REINVENT4 transfer arm, because comparing two different fine-tuning mechanisms
-measures REINVENT4's implementation rather than anything about GraphINVENT2, and the transfer claim
-already has its control in the from-scratch arm. There is no REINVENT4 conditional arm; the
-conditional claim is falsified by `baseline_posthoc_`, not by another model.
+There is no external transfer arm, because comparing two different fine-tuning mechanisms measures
+the other tool's implementation rather than anything about GraphINVENT2, and the transfer claim
+already has its control in the from-scratch arm. There is no external conditional arm; the
+conditional claim is falsified by `baseline_posthoc_`, not by another model. And there is no
+external prior arm: distribution matching is already reported as `fcd` against the test split, which
+needs no second model.
 
-**The three priors are never shared.** A PROTAC prior is not a starting point for a glue model and
-neither is a starting point for a solvent model: the size regimes, the atom vocabularies and the
-`max_n_nodes` values all differ, and a shared prior would silently impose one domain's geometry on
-another.
+**The five program priors are never shared with each other.** A PROTAC prior is not a starting point
+for a glue model, and neither is a starting point for a solvent or a surfactant model: the size
+regimes, the atom vocabularies and the `max_n_nodes` values all differ, and a shared prior would
+silently impose one domain's geometry on another. The surfactant corpus makes that concrete — it is
+the only one here whose `formal_charge` vocabulary is expected to carry -1 and +1, because its head
+groups are charged. **`benchmark_sample_efficiency` is the one place a prior is reused**,
+and it reuses MG's: that experiment trains on ZINC250k at `max_n_nodes` 54 under a scaffold split,
+which is exactly what `mg_prior/jobs/prior_zinc` already is, so a dedicated benchmark prior would be
+a byte-for-byte duplicate of a 128-hour run. The rule is about crossing a domain boundary; this is
+one corpus used twice, and ZINC250k is also what PMO standardizes on, so sharing it is what makes
+the comparison fair rather than a shortcut.
 
 **The transfer-learning shape is PROTAC's and MG's, not a universal.** Where it applies it is a
 prior trained on a large base corpus, fine-tuned on the smaller task corpus with `resume_from`,
@@ -684,7 +824,8 @@ by the HTML report, the cross-seed aggregator and any plotting.
   will not. The supporting fields are `fcd_n_generated` and `fcd_n_reference`,
   `validity_n_generated_raw`, `property_window_rate_bounds`, `success_threshold`,
   `novelty_reference_corpora` and `novelty_n_reference_molecules`,
-  `reinvent4_commit` and `reinvent4_mirrored_job`,
+  `reinvent4_commit`, `reinvent4_mirrored_job`, `saturn_commit` and `saturn_mirrored_job`,
+  `benchmark_task` and `benchmark_oracle_provenance`,
   `success_definition`, `condition_dropout`, `triage_stages`, `triage_pass_rate`,
   `triage_n_entered`, `triage_sa_max`, `triage_retrotac_min`, `<stage>_pass_rate` and
   `<stage>_n_reached` for each triage stage,
@@ -738,8 +879,9 @@ molecules that reached it, and `triage_pass_rate` end to end.
 | battery solvent | `no_fluorine`, then `dielectric_constant` (`< 10.0`), then `chelation_propensity` (`cpi < 0.5`). **No structural-alert stage**, and that is deliberate: MCF and PAINS encode assay-interference and mammalian-toxicity liabilities for a compound that will enter an animal and carry no meaning for an electrolyte solvent. Measured, they reject 7 of the 15 reference solvents in this program's own oracle-validation set and 18.9% of a 2,000-molecule Batt-SLM sample, MCF19 taking the acyclic acetals that are the leading non-fluorinated weakly-solvating chemotype and the chemistry this campaign searches for. The published funnel has no such stage either, so adding one would make our funnel non-comparable to it. This row listed `structural_alerts` first until 2026-10-29; `src/metrics/_filters.py` never implemented it and records the measurement |
 | bifunctional | `structural_alerts`, then `retrotac` (`retrotac >= 0.30` on the whole molecule), then `warhead_synthesizability` (`sa_score < 4.5` on the decomposed warhead) |
 | coordination cage | `assembles` (a single connected component carrying at least two metal centers, each at a coordination number its element supports), then `enclosed_cavity` (a cavity of at least 50 A^3, so there is something to encapsulate), then `ligand_synthesizability` (`sa_score < 4.5` on each ligand after the metals are stripped). **No structural-alert stage**, for the same reason the battery stack has none: MCF and PAINS encode liabilities for a compound entering an animal, and a catalytic host is not one. **No whole-molecule SA stage either**, for the reason the bifunctional stack moves SA to the warhead and more so: SA score reads size as difficulty, and a cage is three to four times a PROTAC. The gate moves to the ligand, where the fragment is drug-sized and SA behaves, exactly as it moves to the warhead for a degrader |
+| surfactant | `synthesizability` (`sa_score < 4.5` on the whole molecule), then `amphiphilicity`. **No structural-alert stage**, for the battery and cage reason: a detergent does not enter an animal. **Whole-molecule SA, unlike the bifunctional and cage stacks**, because a surfactant is a head group on an alkyl chain and SA behaves on one the way it behaves on a drug-like molecule, so none of the reasons to move the gate apply. The cheap gate runs first and `amphiphilicity` raises `MissingStage`: it is the defining property and no criterion for it is declared here, since choosing a minimum apolar chain length and a set of polar head-group SMARTS is a scientific decision rather than an implementation detail |
 
-Four stacks, because synthesizability is not one measurement. A drug-like molecule is gated on its
+Five stacks, because synthesizability is not one measurement. A drug-like molecule is gated on its
 own SA score. A bifunctional one cannot be: SA score reads a PROTAC's size as difficulty and rejects
 chemistry that demonstrably exists, so the whole molecule is gated on RetroTAC and the SA gate moves
 to the warhead, where the fragment is drug-sized and SA behaves. A molecule with no RetroTAC score
@@ -1041,9 +1183,9 @@ recorded in `metrics.json`, results are cached on disk by model, and the sensiti
 | `auc_top10` | area under top-10 mean against oracle calls, up to 10,000 |
 | `vs_baseline_top10_at_<...>` | the same top-10 mean for B molecules drawn uniformly at random from a declared screening library, same oracle, same seeds |
 | `vs_delta_top10_at_<...>` | generative minus virtual screening, the headline comparison |
-| `r4_baseline_top10_at_<...>` | the same top-10 mean for the mirrored REINVENT4 run, same oracle, same budget, same seeds |
+| `r4_baseline_top10_at_<...>` | the same top-10 mean for the mirrored REINVENT4 run, same oracle, same budget, same seeds. **`benchmark_sample_efficiency` only**; null with its reason everywhere else, since no program carries an external arm |
 | `r4_delta_top10_at_<...>` | GraphINVENT2 minus REINVENT4. Null with its reason when `reinvent_baseline_results` is unset |
-| `s_baseline_top10_at_<...>` | the same top-10 mean for the mirrored Saturn run, same oracle, same budget, same seeds |
+| `s_baseline_top10_at_<...>` | the same top-10 mean for the mirrored Saturn run, same oracle, same budget, same seeds. **`benchmark_sample_efficiency` only** |
 | `s_delta_top10_at_<...>` | GraphINVENT2 minus Saturn. Null with its reason when `saturn_baseline_results` is unset |
 | `success_rate` | fraction of unique valid molecules scoring at or above `success_threshold`; multiple property thresholds combine with AND |
 | `top100_scaffold_count`, `top100_internal_diversity` | diversity among the 100 highest-scoring molecules |
@@ -1249,6 +1391,13 @@ Only the non-obvious parts are recorded here. Read the code for the rest.
 **Data flow.** SMILES → `DataProcessor` → HDF5 (per-subgraph nodes, edges, action probabilities) →
 `BlockDataLoader` → GGNN → action logits → `GraphGenerator` (add atom / add bond / terminate).
 
+**`GraphGeneratorRL` subclasses `GraphGenerator`**, and overrides exactly one axis: it tracks an
+agent *and* a prior likelihood per action where the supervised generator tracks one. Everything
+about how a graph is built — the action validity rules, the batch initialization, the whole
+tensor-to-`rdkit.Mol` decode — is inherited and exists once. The two were independent copies sharing
+790 of 911 significant lines until 2026-12-13, five methods of them byte-identical; see `TODO.md`
+106. A change to generation belongs in the base class unless it is about the prior.
+
 ### Sparse graph storage
 
 **The HDF5 stores `edges` and the action probabilities sparsely; `BlockDataLoader` densifies each
@@ -1342,10 +1491,15 @@ Verified by running the code on 2026-10-25 and reconciled against it on
 2026-11-14 at 174 tests. Re-run on 2026-12-12 after the sparse storage change,
 the SDF corpus path, `use_dative_bonds` and a `/code-review max` pass whose
 findings were fixed, and again on 2026-12-13 after the Berzelius defaults, the
-conditional panel rebuild and the container: **192 tests pass**,
-`check-manuscript.py` passes 32 of 32, and `check-experiments.py` reports its
-known 133. **ruff was removed on 2026-12-13** and nothing replaces it: no
-formatter and no linter is enforced.
+conditional panel rebuild and the container, and again on 2026-12-14 after the
+external baselines were moved out of the programs into
+`benchmark_sample_efficiency`, the surfactant program was added, and the
+optimization job configs were unified: **192 tests pass**, `check-manuscript.py`
+passes 32 of 32, and `check-experiments.py` reports **174**, which is its known
+133 plus the benchmark's thirty and the surfactant program's eleven, with no
+missing input and no silently inherited parameter. **ruff and pre-commit were both removed on 2026-12-13** and
+nothing replaces them: no formatter, no linter, and nothing at all runs on
+`git commit`.
 
 That review pass fixed one defect worth naming here, because it had nothing to
 do with the diff that prompted it and it discarded whole jobs:
@@ -1371,22 +1525,28 @@ element supports — and `enclosed_cavity` and `ligand_synthesizability` raise
 stack produced. Before this the stack existed only in the table above: a cage
 job either failed the behavior-key check or silently gated a 400-atom metal
 complex on MCF, PAINS and whole-molecule SA.
-`scripts/check-experiments.py` reports **133** configs failing to resolve, and
+`scripts/check-experiments.py` reports **174** configs failing to resolve, and
 names no missing input and no silently inherited parameter. **None is a
-configuration defect**: 132 are a `split_dir` that does not exist because the
-`preprocess` job writing it has not run, and the 133rd is the unwritten
-`protac_enumerated.smi`. It was 109 when this section was written and rose
-because the PROTAC panel grew to five campaigns at three seeds, not because
-anything regressed. The shape of that 109 is kept because it is still the shape
+configuration defect**: 162 are a `split_dir` that does not exist because the
+`preprocess` job writing it has not run, 11 are the surfactant program's absent
+corpus, and the 174th is the unwritten `protac_enumerated.smi`. It was 109 when this section was written and rose
+twice: to 133 when the PROTAC panel grew to five campaigns at three seeds, and
+to 163 on 2026-12-14 when `benchmark_sample_efficiency` added thirty jobs, all
+thirty naming the same absent `data/datasets/zinc250k/split_scaffold` that
+`mg_prior/preprocess_zinc` writes, and to 174 the same day with the surfactant
+program's eleven, all eleven naming the absent in-house corpus. No rise is a
+regression. The shape of
+that 109 is kept because it is still the shape
 of the failure, across eight datasets: `tpddb_protac` 24, `tpddb_glue` 18,
 `tpddb_glue_cond` 16, `tpddb_protac_cond` 16, `battpNk` 13, `battslm` 13,
 `zincNk` 4, `protac_enumerated` 4. Six entries here and in `TODO.md` described
 conditions the code no longer had and were corrected in that pass.
 
 **The design above was settled in a design review and the code has not caught
-up.** Everything this document specifies about the fourteen experiments, the
+up.** Everything this document specifies about the eighteen experiments, the
 three starting conventions, the target trios, the pooled ensemble oracles, the
-active holdout, the third triage stack and the two conditioning representations
+active holdout, the third triage stack, the five benchmark tasks and the two
+conditioning representations
 is a decision, not a description. What exists is the twelve-experiment skeleton
 it replaced, with the battery program restructured and the corpora curated. The
 list under *Not yet built* below is the gap, and it is the work queue.
@@ -1423,9 +1583,10 @@ categorized null naming the key to set when an experiment declares neither.
 `protac_goal_directed` and `protac_selectivity` declare both; the battery
 experiments declare neither, so that claim does not extend to them.
 
-**Keys this document has specified since are not emitted**: the `r4_*` REINVENT4
-comparison keys, the ensemble-disagreement reward-hacking detector that replaces
-the surrogate gap, and the battery triage stack's stage rates.
+**Keys this document has specified since are not emitted**: the `r4_*` and
+`s_*` external-comparison keys, the ensemble-disagreement reward-hacking
+detector that replaces the surrogate gap, and the battery triage stack's stage
+rates.
 
 What follows is what has not been *verified*, which is a different claim from
 what has not been written.
@@ -1586,10 +1747,48 @@ document and the code, in dependency order.
   and `train-surrogate.py` prints the per-group table with its clustered
   interval for any grouped-CV classifier. Read
   `experiments/surrogate_mg_optimization/PERFORMANCE.md` first.
-- **`evaluate_external_sample` is not implemented and no `reinvent4_*`
-  experiment directory exists**, so the REINVENT4 arm of every goal-directed
-  experiment is specified and unrunnable. Its mirroring also needs revisiting
-  now that a goal-directed experiment holds many RL jobs rather than one.
+- **`benchmark_sample_efficiency` is built as configuration and cannot run
+  yet.** Its `experiment.yaml`, `instructions.md` and all thirty job
+  directories exist — five tasks at three seeds, each with its `rl_*` campaign
+  and its `generate_best_agent_*` sampler — and `SklearnOracle` grew the
+  `use_features` flag the DRD2 classifier needs, verified to reproduce the 2017
+  folding bit-for-bit. Three things are missing, in dependency order.
+  **The three classifier pickles are not on disk.** `tools/install.sh` fetches
+  them to `tools/pmo-oracles/` and asserts each separates its own reference
+  actives from inactives; that has run on no machine, so whether the artifacts
+  unpickle under a modern scikit-learn is **unverified** and is the single
+  biggest risk in this experiment. They were written around 2019 and the
+  fallback — their own interpreter at a pinned scikit-learn, the pattern
+  PROTAC-Splitter and RetroTAC already use — is specified in `tools/README.md`
+  and not built. **`oracles.guacamol_bridge` does not exist**, so the
+  `sitagliptin_mpo` and `deco_hop` jobs fail at construction, which is correct:
+  `PythonOracle` imports its target when the job starts, and an RL campaign
+  with no reward must not run. GuacaMol cannot be a project dependency — it
+  requires `rdkit-pypi`, a different distribution from the `rdkit` this project
+  uses, with no current macOS arm64 wheels — so it goes in its own interpreter
+  and the bridge is a subprocess. **And the three ExCAPE-DB training subsets
+  are not on disk**, so `top100_outside_domain_rate` is a categorized null for
+  all five tasks.
+- **The surfactant program is built as configuration and is blocked on two
+  inputs, both of which are coming.** Both experiments, their `instructions.md`,
+  all eleven job directories, the `surfactant` triage stack and
+  `scripts/surfactant-create-dataset.py` exist; the builder was exercised on a
+  synthetic corpus covering the anionic, cationic and nonionic families as
+  salts, and strips counterions while keeping the head-group charge. Missing:
+  **the in-house corpus**, so every job fails on `surfactant.smi` and
+  `max_n_nodes` is deliberately 0 — derive from the data — rather than a guess
+  that would silently exclude everything above it; and **the in-house pCMC
+  model** at `data/surrogates/surfactant_pcmc.pickle`, with its transform
+  bounds, without which the campaign refuses to start. Two numbers in
+  `surfactant_prior/experiment.yaml` are placeholders rather than measurements
+  and are marked as such: `property_window`'s ceilings, to be re-derived as the
+  1st-99th percentile of the corpus, and the walltimes, which cannot be sized
+  until the corpus exists.
+- **`evaluate_external_sample` is not implemented and neither
+  `reinvent4_benchmark` nor `saturn_benchmark` exists**, so both external arms
+  are specified and unrunnable. Saturn additionally needs its scoring patch.
+  What this is no longer blocking: the four application programs, which as of
+  2026-12-14 carry virtual screening alone and need nothing from either tool.
 - **Neither `*_conditional_esm2` experiment exists**, and ESM-2 needs its own
   `conditioning.source`: `condition_dim` is bound to the count of named property
   columns by four separate validations, and five places decode the condition by
@@ -1765,14 +1964,24 @@ because several of them fail as something other than themselves.
    stderr the metric layer reports as `MissingInput`, so `retrotac_*` and every
    `warhead_*` key record an explicit null with the reason and the job still
    completes. A sparse component table is the symptom to look for.
-4. **REINVENT4's platform gating.** It pins `torch==2.12.0`, which publishes
-   wheels for `manylinux_2_28_aarch64` and `x86_64` and none for macOS arm64, so
+4. **REINVENT4's platform gating, and whether the three vendored classifiers
+   unpickle.** REINVENT4 pins `torch==2.12.0`, which publishes wheels for
+   `manylinux_2_28_aarch64` and `x86_64` and none for macOS arm64, so
    `tools/install.sh` installs it inside the image and skips it here with a
    message. *The failure looks like:* a baseline arm that silently never ran.
-   The fairness conditions are now asserted by
-   `experiments/reinvent4_*/submit_reinvent.py` against the mirrored job's
-   `results/config.resolved.yaml`, so what to check here is that those
-   assertions pass on the cluster rather than that somebody read them.
+   The fairness conditions are asserted by `experiments/*_benchmark/submit_*.py`
+   against the mirrored job's `results/config.resolved.yaml`, so what to check
+   is that those assertions pass rather than that somebody read them. The
+   classifiers are the sharper risk and they gate three of the five benchmark
+   tasks: they are scikit-learn pickles from about 2019 and nothing has yet
+   tried to load one. *The failure looks like:* either a loud unpickling error,
+   which is the good case, or a model that loads and scores — which is the bad
+   case, because a silently mis-restored tree ensemble returns plausible
+   probabilities. The installer's assertion that each separates its own
+   reference actives from inactives is what distinguishes the two, so run it and
+   read it; a benchmark number from a classifier that failed that check is not
+   a number. Both baselines and all five tasks are goal-directed only, so none
+   of this blocks a program experiment.
 5. **Every walltime and memory request.** They are now derived rather than
    guessed: `scripts/estimate-walltime.py` applies `RUN.md`'s procedure to the
    measured CPU per-unit costs and writes the number and its derivation into

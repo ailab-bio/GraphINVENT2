@@ -1,0 +1,120 @@
+# DRD2 ACTIVITY (Olivecrona et al. 2017)
+#
+# A Gaussian-kernel SVM over FCFP6, trained on ExCAPE-DB: 7,218 actives at
+# pIC50 > 5 against 100,000 sampled inactives, with the actives split by Butina
+# clustering on ECFP6 at a 0.4 cutoff. Grid-search optimum C = 2^7,
+# gamma = 2^-6. It is the single most reused activity oracle in this
+# literature, which is the reason to run it and also its main weakness: it has
+# been optimized against for eight years and a high score is partly a statement
+# about the classifier's blind spots. Read `top100_outside_domain_rate` and the
+# diversity rows beside the score, never the score alone.
+#
+# One of five tasks in this repository's only external-baseline comparison; see
+# ../../instructions.md and ../../experiment.yaml for why the comparison lives
+# here rather than inside the four application programs.
+job_type: goal_directed
+# The shared ZINC250k prior. mg_prior trains the same corpus at the same
+# max_n_nodes under the same split, so this is one prior used twice rather than
+# a prior crossing a domain boundary; experiment.yaml says why that is allowed
+# here and nowhere else. Architecture keys come from the checkpoint and cannot
+# be overridden.
+pretrained_model_path: experiments/mg_prior/jobs/prior_zinc/checkpoints/model_restart_40.pth
+# The RL schedule uses its own keys. Setting `epochs` or `sample_every` here is
+# rejected: a learning step is not an epoch.
+# sigma 20 for an activity objective, per CLAUDE.md's fixed RL settings.
+sigma: 20
+score_components: ["drd2_activity"]
+success_threshold: 0.5
+success_definition: "predicted DRD2 activity probability >= 0.5 from the vendored Olivecrona SVM, over unique valid molecules. 0.5 is the decision boundary of a binary classifier and is the threshold the originating work and every method benchmarked against it report against"
+# The per-step trajectory is written to TensorBoard and nowhere else. The
+# budget curve and the diversity-collapse figure are drawn from it, so this
+# must stay true for any run that is reported.
+device: cuda
+# WALLTIME AND MEMORY DERIVED, NOT MEASURED ON THE CLUSTER, and derived by
+# SCALING rather than by scripts/estimate-walltime.py, which cannot size a job
+# whose dataset is not preprocessed yet. From the equivalent PROTAC campaign
+# (protac_goal_directed/jobs/rl_bcl2l1: same 200 steps, same rl_batch_size 256,
+# same two forward passes per step, 8.07 h before the 1.5x margin), scaled by
+# max_n_nodes 54 against 108:
+#   8.07 h x (54 / 108) = 4.04 h x 1.5 -> 6 h
+# The scaling is LINEAR IN NODE COUNT, which is conservative: the decode is
+# linear in nodes but the message passing inside it is quadratic, so the true
+# cost at half the nodes is below half. No decomposition term, since this
+# dataset is not bifunctional. Re-run estimate-walltime.py once zinc250k is
+# preprocessed and replace these two numbers with what it reports, then with
+# what was observed.
+slurm:
+  time: "06:00:00"
+  memory: 16G
+  gpus: 1
+
+# THE BUDGET IS THE STOPPING RULE, and here it is also the benchmark's
+# definition. PMO fixes 10,000 oracle calls and scores area under the top-10
+# mean against calls spent; `oracle_budget` and `auc_top10` are those two
+# things. The budget binds well before `rl_steps: 200` does -- at 256
+# molecules a step it is reached inside roughly 40 to 50 steps -- so the step
+# count is an upper bound and not the schedule. An oracle call is one UNIQUE
+# molecule scored; cache hits are free and are not counted, which is what makes
+# the comparison against a tool with its own cache meaningful.
+# The virtual screening baseline, which `vs_delta_top10_at_*` is computed from.
+# A generative method that does not beat a random draw at matched budget has
+# demonstrated nothing, and that test applies to the external tools too: all
+# three arms are scored against the same screen.
+#
+# The file does not exist until the screen is run, and until then these keys
+# record a categorized null naming the command rather than failing the job:
+#   python scripts/screen-library.py experiments/benchmark_sample_efficiency/jobs/rl_drd2_seed3 --library <library.smi>
+# The library is a matched-size uniform random sample from this dataset's train
+# and validation splits. Unlike the surrogate programs, none of it is scored
+# in-sample: these five oracles were fitted elsewhere, on ExCAPE-DB or on
+# nothing at all, so the screen and the generator are both out-of-sample and
+# the comparison needs no caveat about which fraction overlaps.
+screening_baseline_results: experiments/benchmark_sample_efficiency/jobs/rl_drd2_seed3/results/screening_train.json
+
+# THE ACTIVE HOLDOUT IS DELIBERATELY NOT APPLIED HERE, and this is the one
+# place in the repository where that is correct. CLAUDE.md removes known
+# actives from training sets built from labeled data, so that rediscovering a
+# training molecule does not count as a discovery. ZINC250k carries no
+# annotations, but it certainly contains molecules these three classifiers
+# would call active. Filtering them out would give this experiment a prior no
+# other method on the leaderboard has, and the comparison would then measure
+# the corpus rather than the method. Every arm starts from the standard corpus;
+# `near_duplicate_rate` and `novelty` against the training splits are what make
+# memorization visible, and they are reported for all three arms.
+
+# ---------------------------------------------------------------------------
+# The task. This is the only block that differs between the five campaigns.
+oracles:
+  drd2_activity:
+    type: sklearn
+    path: tools/pmo-oracles/drd2.pkl
+    output: proba
+    direction: maximize
+    # FCFP6 COUNTS, NOT ECFP4, AND NOT ECFP6 EITHER. The 2017
+    # scoring code is `GetMorganFingerprint(mol, 3, useCounts=True,
+    # useFeatures=True)` folded modulo 2048, which is a *feature*
+    # fingerprint: pharmacophoric atom invariants, not connectivity
+    # ones. `use_features` exists in SklearnOracle for this one model
+    # and no other. Getting any of the three wrong yields a working
+    # job whose scores are noise, which is why they are stated here
+    # and verified by tools/install.sh rather than assumed.
+    radius: 3
+    n_bits: 2048
+    use_counts: true
+    use_features: true
+    # NO TRANSFORM, and that is an assertion rather than an omission: the
+    # oracle returns predict_proba()[:, 1], which is already a desirability in
+    # [0, 1]. Since 2026-11-15 a value outside [0, 1] from an oracle with no
+    # declared transform raises rather than clamping, so if the pickle is ever
+    # swapped for a regressor the job stops instead of flattening the reward.
+
+# `top100_outside_domain_rate` needs the set the oracle was fitted on. See
+# experiment.yaml: not on disk for any of the five, so the key is a categorized
+# null. It is left unset rather than pointed at a placeholder.
+
+# SEED 3 OF 3. In a goal_directed job the seed controls the optimization
+# TRAJECTORY, not a resampling of a finished checkpoint, so the three seeds are
+# three separate training runs and whether they converge on the same chemistry
+# is a result rather than noise. `scripts/aggregate-seeds.py` groups on the
+# _seed<N> suffix.
+seed: 3

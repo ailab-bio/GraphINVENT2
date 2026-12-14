@@ -1,0 +1,58 @@
+# Samples the best agent of the sitagliptin_mpo campaign.
+# THIS is the job that produces sitagliptin_mpo's reported generation-quality
+# numbers; nothing is reported from the training job itself. The budget metrics
+# -- auc_top10 and the top-10 means at 1k, 5k and 10k -- come from the
+# trajectory instead, because that is what spending a budget means.
+job_type: generate
+sample_mode: generate
+pretrained_model_path: experiments/benchmark_sample_efficiency/jobs/rl_sitagliptin_mpo_seed3/checkpoints/best_agent.pth
+n_samples: 10000
+batch_size: 500
+device: cuda
+# WALLTIME AND MEMORY DERIVED, NOT MEASURED ON THE CLUSTER. From the equivalent
+# PROTAC sampler (0.42 h for 10,000 molecules at max_n_nodes 108, before the
+# 1.5x margin), scaled linearly by 54 against 108 and with no decomposition
+# term, the figure is 0.21 h x 1.5 = 0.32 h. Rounded up to the one-hour floor.
+slurm:
+  time: "01:00:00"
+  memory: 16G
+  gpus: 1
+
+# ---------------------------------------------------------------------------
+# The oracle is restated because a generate job inherits experiment.yaml and NOT
+# the rl job's config, and experiment.yaml declares no oracle block -- the five
+# tasks share none, so there is nothing common to inherit.
+#
+# `score_components` is deliberately NOT restated. It is read only by
+# `ScoringFunction`, which `Workflow` constructs on the goal_directed and
+# constrained_rl paths alone, so it is inert in a generate job and naming it
+# here would be a parameter that does nothing. Verified 2026-12-14 rather than
+# assumed, because the default is ["QED"] and a reader could reasonably fear
+# this job scores the sample on QED; it does not score it on anything through
+# that path.
+oracles:
+  sitagliptin_mpo:
+    type: python
+    # ONE ORACLE RETURNING THE BENCHMARK'S OWN COMPOSITE, not four of our score
+    # components. GuacaMol composes this task as a GEOMETRIC mean of four
+    # terms -- ECFP4 Tanimoto to sitagliptin under a Gaussian at mu = 0 (so
+    # DISsimilarity is rewarded), logP and TPSA under Gaussians centered on
+    # sitagliptin's own values at sigma 0.2 and 5, and an isomer term on the
+    # formula C16H15F6N5O. Our `score_type: continuous` also multiplies, so
+    # this one happens to agree -- but deco_hop does not, and decomposing
+    # either into our components would mean computing something that is not
+    # the benchmark. Both are therefore pre-composed upstream and arrive as a
+    # single component.
+    target: "oracles.guacamol_bridge:score"
+    kwargs:
+      benchmark: sitagliptin_mpo
+    direction: maximize
+    # No transform: a GuacaMol objective is a desirability in [0, 1] by
+    # construction, and a value outside it now raises.
+
+# SEED 3 OF 3. In a goal_directed job the seed controls the optimization
+# TRAJECTORY, not a resampling of a finished checkpoint, so the three seeds are
+# three separate training runs and whether they converge on the same chemistry
+# is a result rather than noise. `scripts/aggregate-seeds.py` groups on the
+# _seed<N> suffix.
+seed: 3

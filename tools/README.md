@@ -472,7 +472,151 @@ valence failures. The rejection is **not size-biased** — kept structures have 
 median 322 atoms per cell against 334 for rejected ones — so the corpus is an
 unbiased 93% sample rather than the easy 93%.
 
-## Saturn — required for the second goal-directed baseline, not installed
+## Benchmark activity classifiers — required for three of the five benchmark tasks
+
+| | |
+|---|---|
+| What | Three pickled scikit-learn classifiers: DRD2, JNK3 and GSK3β activity |
+| Needed by | `rl_drd2`, `rl_jnk3`, `rl_gsk3b` and their samplers in `benchmark_sample_efficiency`. Nothing else |
+| Lands at | `tools/pmo-oracles/{drd2,jnk3,gsk3b}.pkl` |
+| Install | `bash tools/install.sh` |
+| Required? | Required for those three tasks. Absent, the jobs fail at construction, which is correct: an RL campaign with no reward must not run |
+
+**These are vendored artifacts, not fits of ours**, and they are the only
+oracles in this repository that this repository did not train. They are what
+TDC's `Oracle('DRD2')`, `Oracle('JNK3')` and `Oracle('GSK3B')` wrap; TDC is not
+used here, so they are fetched from their original sources directly.
+
+| Task | Source | Model | License |
+|---|---|---|---|
+| DRD2 | `MarcusOlivecrona/REINVENT`, `data/clf.pkl` | Gaussian-kernel SVM, C = 2⁷, γ = 2⁻⁶ | MIT |
+| JNK3 | `wengong-jin/multiobj-rationale`, `data/jnk3/jnk3.pkl` | random forest | MIT |
+| GSK3β | `wengong-jin/multiobj-rationale`, `data/gsk3/gsk3.pkl` | random forest | MIT |
+
+Citations: Olivecrona et al., *J. Cheminform.* 9:48 (2017) for DRD2; Li et al.
+(2018) for the JNK3 and GSK3β models, distributed with Jin et al., *Multi-
+Objective Molecule Generation using Interpretable Substructures*, ICML 2020.
+`gsk3.pkl` is renamed to `gsk3b.pkl` on download, so the file matches the task
+name used throughout this repository; the installer records that it renamed it.
+
+**THE FEATURIZATION IS PART OF THE DEPENDENCY.** A fingerprint that does not
+match what a model was fitted on produces a job that runs and whose scores are
+noise — there is nothing in a pickle to check it against. Read off each source's
+own scoring code and verified on 2026-12-14:
+
+| Task | RDKit call in the original | Our config |
+|---|---|---|
+| DRD2 | `GetMorganFingerprint(mol, 3, useCounts=True, useFeatures=True)`, folded `idx % 2048` | `radius: 3`, `use_counts: true`, **`use_features: true`** |
+| JNK3, GSK3β | `GetMorganFingerprintAsBitVect(mol, 2, nBits=2048)` | `radius: 2`, `use_counts: false` |
+
+Two traps. **DRD2 is a *feature* fingerprint** — FCFP6, pharmacophoric atom
+invariants — not FCFP4 and not ECFP6; `use_features` exists in `SklearnOracle`
+for this model alone. **JNK3 and GSK3β are ECFP4, binary**, although MARS
+(arXiv:2103.10432) and CombiMOTS both describe them as ECFP6; the code that
+loads the pickles carries the comment `# use ECFP4`. RDKit's current
+`rdFingerprintGenerator` path was checked to reproduce both original foldings
+**bit-for-bit over 300 ZINC molecules**, so the modern API is not a source of
+drift here.
+
+Each returns `predict_proba(X)[:, 1]`, already a desirability in [0, 1], so none
+declares a transform — and since 2026-11-15 a value outside [0, 1] from an
+oracle with no transform raises, so a swapped artifact stops the job.
+
+**Not installed, and the loading risk is unresolved.** These are scikit-learn
+pickles written around 2019 and nothing has yet tried to open one under this
+project's scikit-learn 1.6. Two outcomes: a loud unpickling error, which is
+fine, or a model that loads and scores, which is the dangerous one, because a
+mis-restored tree ensemble returns plausible probabilities. **So `install.sh`
+checks behavior rather than merely checking the file exists.** Four assertions
+per artifact, all of which need no data we do not have:
+
+1. it unpickles, and exposes `predict_proba`;
+2. `n_features_in_` is 2048, which catches a width mismatch before a job does;
+3. every output lies in [0, 1];
+4. scores over a seeded 200-molecule ZINC sample are **not degenerate** —
+   more than one distinct value, and a standard deviation above zero. A tree
+   ensemble restored wrongly enough to matter usually collapses to a constant.
+
+For DRD2 there is a fifth, because its pharmacology is unambiguous enough to
+assert on: a set of well-known D2 antagonists — haloperidol, risperidone,
+clozapine, chlorpromazine, sulpiride — must score above the sample median.
+JNK3 and GSK3β get no such check, because naming a handful of actives for a
+kinase from memory is not evidence and a wrong list would be worse than no list.
+
+**So the three artifacts are not equally guarded, and that asymmetry is the
+honest state.** Assertions 1–4 catch a corrupt or mis-restored model; only DRD2
+is checked for scoring the right chemistry highly. A separation test for the
+other two needs their ExCAPE-DB actives, which is the same missing input as the
+training sets below. A benchmark number from a classifier that failed any check
+is not a number.
+
+*Fallback, specified and not built:* if they will not load under any pinnable
+scikit-learn in this environment, they move to their own interpreter at the
+version that wrote them and are reached by subprocess — the pattern
+PROTAC-Splitter and RetroTAC already use, and for the same reason. Refitting
+them from ExCAPE-DB is **not** the fallback: it would make our numbers
+incomparable to the published work these tasks exist to be compared against,
+which is the entire reason for using standard tasks.
+
+**The training sets are not here.** Each was fitted on an ExCAPE-DB subset that
+is not redistributed with the artifact, so `surrogate_training_set` is unset for
+all three jobs and `top100_outside_domain_rate` records a categorized null.
+Obtaining them from ExCAPE-DB would restore that one metric.
+
+---
+
+## GuacaMol — required for two of the five benchmark tasks, not installed
+
+| | |
+|---|---|
+| What | The GuacaMol benchmark suite; we use two of its goal-directed objectives |
+| Needed by | `rl_sitagliptin_mpo`, `rl_deco_hop` and their samplers. Nothing else |
+| Source | `https://github.com/BenevolentAI/guacamol`, on PyPI as `guacamol` |
+| Citation | Brown et al., *J. Chem. Inf. Model.* 59:1096 (2019) |
+| License | MIT |
+| Install | `bash tools/install.sh` — into its own interpreter, see below |
+| Required? | Required for those two tasks |
+
+**It cannot be a project dependency, and that is a hard constraint rather than
+a preference.** `guacamol` requires `rdkit-pypi`, which is a *different
+distribution* of RDKit from the `rdkit` this project uses — installing both puts
+two RDKits in one environment — and `rdkit-pypi` is unmaintained, with no wheels
+for current macOS arm64. Adding it would break the "every dependency resolves on
+all three architectures" guarantee. It also wants `FCD>=1.1` against our pinned
+`fcd==1.2.2`. So it goes in `tools/guacamol/.venv`, like PROTAC-Splitter and
+RetroTAC, and is reached by subprocess.
+
+**What we use, exactly two objectives:**
+
+- **Sitagliptin MPO** (`standard_benchmarks.sitagliptin_replacement`) — the
+  geometric mean of ECFP4 Tanimoto to sitagliptin under a Gaussian at μ = 0, so
+  dissimilarity is rewarded; logP and TPSA under Gaussians centered on
+  sitagliptin's own values at σ 0.2 and 5; and an isomer term on the formula
+  C₁₆H₁₅F₆N₅O. The hardest task in PMO.
+- **Deco Hop** (`standard_benchmarks.decoration_hop`) — the **arithmetic** mean
+  of a PHCO pharmacophore-fingerprint Tanimoto to the query under a clipped
+  modifier, two SMARTS terms rewarding absence of the original decorations, and
+  one rewarding presence of the original scaffold.
+
+**Why the composite is computed upstream.** Deco Hop is an arithmetic mean while
+`score_type: continuous` multiplies. Handing its four terms to our aggregator
+would compute a geometric mean and call it Deco Hop, and the two diverge most
+where a term is near zero, which is every molecule early in a run. So each task
+arrives as **one** oracle returning the benchmark's own number in [0, 1], not as
+several of our score components. Sitagliptin MPO is a geometric mean and would
+survive decomposition; it is composed upstream anyway, for consistency.
+
+**Not installed, and the bridge is not written.** `oracles.guacamol_bridge`,
+which the two configs name as their `PythonOracle` target, does not exist. Both
+jobs therefore fail when they start — `PythonOracle` imports its target at
+construction — which is the correct failure for a campaign with no reward. The
+PHCO fingerprint is slower than an ECFP by enough to matter over 10,000 calls;
+the oracle cache absorbs it, since a hit is free and is not counted against the
+budget.
+
+---
+
+## Saturn — required for the external benchmark baseline, not installed
 
 **What it is.** A language-model molecular generative design framework built on
 Mamba, aimed at sample-efficient de novo design. The second baseline arm
@@ -480,9 +624,12 @@ alongside REINVENT4: REINVENT4 answers whether a graph model matches a
 SMILES-based one, Saturn answers whether it matches a *sample-efficient* one,
 which is the sharper comparison for an oracle-budget claim.
 
-**Who needs it.** The `saturn_<program>_goal_directed` experiments. Nothing in
-`src/` imports it and nothing is reachable from `submit.py`, exactly as for
-REINVENT4.
+**Who needs it.** `experiments/saturn_benchmark`, which mirrors
+`benchmark_sample_efficiency` task for task, and nothing else. Nothing in `src/`
+imports it and nothing is reachable from `submit.py`, exactly as for REINVENT4.
+It used to be named as an arm of all four `<program>_goal_directed`
+experiments; as of 2026-12-14 the external comparison is one experiment on five
+standard tasks and the programs carry virtual screening alone.
 
 **Source.** `https://github.com/schwallergroup/saturn`, default branch `master`,
 pinned at commit `0aea0ea5532d953db85cee081d4a9b7be5fdccfc` (2026-11-21,
@@ -543,13 +690,21 @@ somewhere to put the pin.
 | | |
 |---|---|
 | What | The reference generative optimizer this work compares against |
-| Needed by | the six `reinvent_*` jobs under `experiments/*_goal_directed/` |
+| Needed by | `experiments/reinvent4_benchmark`, which mirrors `benchmark_sample_efficiency`. Nothing else |
 | Source | https://github.com/MolecularAI/REINVENT4 |
 | Pinned to | tag `v4.8`, commit `80a8d21aefd9c0d3ec806377522effb30cfca12a` |
 | Citation | Loeffler et al., *J. Cheminform.* 16:20 (2024) |
 | License | Apache-2.0 |
 | Install | `bash tools/install.sh` |
-| Required? | Required for the baseline comparison; absent, the `reinvent_*` jobs cannot run and no REINVENT number may be reported |
+| Required? | Required for the baseline comparison; absent, the mirror cannot run and no REINVENT number may be reported |
+
+**Scope narrowed 2026-12-14.** This entry used to read "the six `reinvent_*`
+jobs under `experiments/*_goal_directed/`", when every program specified a
+REINVENT4 arm against its own surrogate. The comparison is now one experiment on
+five standard tasks — see `experiments/benchmark_sample_efficiency` — and the
+four programs carry virtual screening alone. The prior arms are gone with them:
+distribution matching is reported as `fcd` against the test split and needs no
+second model.
 
 **Platform-gated, and this is not a defect in the installer.** REINVENT4 pins
 `torch==2.12.0`, which publishes wheels for `manylinux_2_28_aarch64` and

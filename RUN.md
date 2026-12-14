@@ -74,6 +74,7 @@ Submit in this order. Everything in one row can go at once; a row waits on the r
 | D3 | the transfer pairs **(parallel)** | each `*_transfer/jobs/transfer_arm` **and** `scratch_control` | D2 for transfer, D1 for scratch |
 | D4 | the conditional models **(parallel)** | the three `*_conditional/jobs/train` | D1 |
 | D5 | the optimization campaigns | **`mg_goal_directed/jobs/rl_gspt1`** is the one that runs today. `protac_goal_directed/jobs/rl_smarca2` is blocked behind `protac_prior`, and `protac_selectivity/jobs/rl_selectivity` and `battery_goal_directed/jobs/rl_nonf_lowdc` are blocked on artifacts nothing writes — see below | C3 passed, D3 |
+| D6 | the benchmark campaigns, **15 jobs**, five standard tasks at three seeds | `benchmark_sample_efficiency/jobs/rl_*`. Blocked: three tasks need the vendored classifiers verified by `tools/install.sh`, two need `oracles.guacamol_bridge`, which is unwritten. They resume from `mg_prior/jobs/prior_zinc`, not from a prior of their own | D2 (`prior_zinc`) |
 
 `scratch_control` is the from-scratch control and does **not** wait on a prior. Submitting it in D1 alongside the
 preprocess jobs is fine and saves a day.
@@ -94,13 +95,18 @@ are not bifunctional.
 
 | | Do this | Jobs |
 |---|---|---|
-| E1 | Submit every sampling job: **31 samplers at three seeds each, 93 jobs** | `*/jobs/generate_*` |
+| E1 | Submit every sampling job: **102 sampler job directories**, 34 sampler families at three seeds, 15 directories of them `benchmark_sample_efficiency`'s | `*/jobs/generate_*` |
 | E2 | Run the screening baselines. Not jobs: a random draw plus surrogate calls, so no allocation is needed | `python scripts/screen-library.py experiments/<exp>/jobs/<rl_job> --library <name>`, then set that job's `screening_baseline_results` to the `results/screening_<name>.json` it wrote |
 | E3 | Aggregate across seeds, per experiment | `python scripts/aggregate-seeds.py experiments/<name>` |
 | E4 | Open `experiments/<name>/results/report.html` | — |
 
 Nothing is reported from a training job. Each experiment's `instructions.md` names the sampling job that
 produces its numbers.
+
+E1 read "31 samplers at three seeds each, 93 jobs" until 2026-12-14 and was wrong before
+`benchmark_sample_efficiency` was added: there were 29 sampler families in 87 directories, not 31 in
+93. Counted from `experiments/*/jobs/generate_*` excluding `smoke_*`, which is what the command in
+this row matches.
 
 ## What is NOT in this checklist, and why
 

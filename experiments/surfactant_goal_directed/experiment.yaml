@@ -1,0 +1,124 @@
+# SURFACTANT OPTIMIZATION AGAINST THE IN-HOUSE pCMC MODEL.
+#
+# One campaign at three seeds, resuming from surfactant_prior. Virtual screening
+# is its only baseline, as it is for every program experiment; the external
+# comparison against REINVENT4 and Saturn lives in
+# experiments/benchmark_sample_efficiency and nowhere else.
+
+dataset_dir: surfactant
+# 0 means derive from the corpus. Architecture keys come from the checkpoint
+# when one is loaded, so the value that matters here is whatever
+# surfactant_prior recorded; this is stated for the preprocess-time scan only.
+max_n_nodes: 0
+bifunctional: false
+triage_stack: surfactant
+seed: 1
+slurm:
+  account: naiss2024-5-630-gpu
+
+split_type: scaffold
+
+# THE RL SCHEDULE, SET ONCE FOR EVERY CAMPAIGN IN THIS EXPERIMENT.
+#
+# `rl_steps` and `rl_batch_size` are set here rather than per job because
+# `check-experiments.py` requires a goal_directed job to name them -- a value
+# inherited from defaults.yaml is a number nobody chose -- and because every
+# campaign in an experiment shares one schedule. The remaining schedule keys
+# (`rl_best_agent_every`, `rl_eval_every`, `alpha`) already carry these values
+# in config/defaults.yaml and are not restated.
+rl_steps: 200
+rl_batch_size: 256
+accumulation_steps: 1
+n_samples: 2000
+alpha: 0.5
+score_type: continuous
+use_tensorboard: true
+oracle_budget: 10000
+checkpoint_oracle_counts: [1000, 5000]
+
+# property_window_rate for the optimization campaign. Taken from
+# surfactant_prior/experiment.yaml unchanged, so the campaign is measured
+# against the same window its prior was: a change here would make the two
+# incomparable, and the question this metric answers is whether optimization
+# drifted off surfactant-like chemistry.
+#
+# READ THE NOTE IN surfactant_prior/experiment.yaml BEFORE QUOTING IT. The
+# floors are definitional, the ceilings are provisional and not a measurement,
+# and all twelve numbers are to be re-derived as the 1st to 99th percentile of
+# the corpus once it exists.
+#
+# This window is also this campaign's named reward-hacking detector for the
+# predictable hack. pCMC rises with chain length, so the cheapest way to score
+# well is to grow an ever-longer alkyl chain, which is a real surfactant
+# property and not a real surfactant -- a C40 chain is a wax. The molecular
+# weight and logP ceilings are what make that visible, which is why a
+# non-binding ceiling would be worse than useless here.
+property_window:
+  mol_weight: [150.0, 900.0]
+  logp: [1.0, 12.0]
+  hba: [1.0, 20.0]
+  hbd: [0.0, 10.0]
+
+# THE ORACLE IS AN IN-HOUSE MODEL THAT IS NOT IN THIS REPOSITORY.
+#
+# pCMC is the negative base-10 logarithm of the critical micelle concentration
+# in mol/L, so a HIGHER pCMC is a lower CMC and a more surface-active molecule;
+# `direction: maximize` is therefore correct and is not the thing to check.
+# What must be checked when the model arrives is the three things below.
+#
+# 1. THE TYPE. `sklearn` assumes a pickled scikit-learn estimator over a Morgan
+#    fingerprint, which is what every other surrogate here is. If the model is a
+#    torch GNN, a web service or any other callable, this becomes
+#    `type: python` with `target: "package.module:function"` and a callable
+#    taking list[str] and returning list[float], one per input in order.
+#    The oracle types implemented are sklearn, python and vina; a value outside
+#    that set is refused rather than defaulted.
+#
+# 2. THE FEATURIZATION, if it is an sklearn fit. `radius`, `n_bits` and
+#    `use_counts` must match what the model was fitted on. NOTHING IN A PICKLE
+#    RECORDS THIS, so a mismatch shows up as uniformly poor predictions rather
+#    than as an error -- the same trap the vendored benchmark classifiers carry,
+#    where DRD2 needed radius 3 with counts and feature invariants while JNK3
+#    needed radius 2 binary. A fit written by this repository's own
+#    `train-surrogate.py` carries a featurization block and overrides whatever
+#    is written here, which is the safe case; an externally fitted pickle does
+#    not.
+#
+# 3. THE TRANSFORM, WHICH IS DELIBERATELY LEFT UNSET AND IS NOT OPTIONAL.
+#    pCMC is a regression output on an unbounded scale and every score
+#    component reaching the composite must be a desirability in [0, 1]. Since
+#    2026-11-15 an oracle with no declared transform that returns a value
+#    outside [0, 1] RAISES, naming the oracle, the value and the block to add --
+#    it no longer clamps, because clamping silently turned a regression oracle
+#    into a flat reward where every molecule above 1.0 scored exactly 1.0, the
+#    whole range collapsed to one value, and the BAR loss expressed no
+#    preference between molecules.
+#
+#    So this job will refuse to start until the block below is filled in, which
+#    is the intended behavior and not a defect. Fill it from the MODEL'S OWN
+#    LABEL RANGE rather than from a textbook: take the minimum and maximum pCMC
+#    in its training table and set `low` and `high` to them, so the score is
+#    linear in pCMC across exactly the range the model resolves. Record the two
+#    numbers and their source here when you do.
+oracles:
+  pcmc:
+    type: sklearn
+    path: data/surrogates/surfactant_pcmc.pickle
+    output: predict
+    direction: maximize
+    # transform:
+    #   type: clipped_linear
+    #   low: <minimum pCMC in the model's training table>
+    #   high: <maximum pCMC in the model's training table>
+
+# NO EVALUATION ORACLE AND NO `surrogate_training_set`, so
+# `eval_oracle_top10_mean` and `top100_outside_domain_rate` are categorized
+# nulls. Both need artifacts that do not exist: a second pCMC model fitted on
+# strictly more data, and the table the first was fitted on. The training table
+# is the one of the two worth asking for -- it costs nothing to export and it
+# restores the domain check, which on a single-oracle campaign is the sharper
+# of the two reward-hacking detectors.
+#
+# Until then the detectors are `top100_scaffold_count`,
+# `top100_internal_diversity`, `quality_filtered_top10_mean` and the
+# `property_window` ceilings above.

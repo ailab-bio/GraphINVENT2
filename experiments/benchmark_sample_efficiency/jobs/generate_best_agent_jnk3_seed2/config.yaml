@@ -1,0 +1,59 @@
+# Samples the best agent of the jnk3 campaign.
+# THIS is the job that produces jnk3's reported generation-quality
+# numbers; nothing is reported from the training job itself. The budget metrics
+# -- auc_top10 and the top-10 means at 1k, 5k and 10k -- come from the
+# trajectory instead, because that is what spending a budget means.
+job_type: generate
+sample_mode: generate
+pretrained_model_path: experiments/benchmark_sample_efficiency/jobs/rl_jnk3_seed2/checkpoints/best_agent.pth
+n_samples: 10000
+batch_size: 500
+device: cuda
+# WALLTIME AND MEMORY DERIVED, NOT MEASURED ON THE CLUSTER. From the equivalent
+# PROTAC sampler (0.42 h for 10,000 molecules at max_n_nodes 108, before the
+# 1.5x margin), scaled linearly by 54 against 108 and with no decomposition
+# term, the figure is 0.21 h x 1.5 = 0.32 h. Rounded up to the one-hour floor.
+slurm:
+  time: "01:00:00"
+  memory: 16G
+  gpus: 1
+
+# ---------------------------------------------------------------------------
+# The oracle is restated because a generate job inherits experiment.yaml and NOT
+# the rl job's config, and experiment.yaml declares no oracle block -- the five
+# tasks share none, so there is nothing common to inherit.
+#
+# `score_components` is deliberately NOT restated. It is read only by
+# `ScoringFunction`, which `Workflow` constructs on the goal_directed and
+# constrained_rl paths alone, so it is inert in a generate job and naming it
+# here would be a parameter that does nothing. Verified 2026-12-14 rather than
+# assumed, because the default is ["QED"] and a reader could reasonably fear
+# this job scores the sample on QED; it does not score it on anything through
+# that path.
+oracles:
+  jnk3_activity:
+    type: sklearn
+    path: tools/pmo-oracles/jnk3.pkl
+    output: proba
+    direction: maximize
+    # ECFP4, BINARY, 2048 BITS -- the SklearnOracle defaults, restated
+    # here because the secondary literature gets this wrong. MARS
+    # (arXiv:2103.10432) and CombiMOTS both describe these two models
+    # as ECFP6; the scoring code that loads the pickle is
+    # `GetMorganFingerprintAsBitVect(mol, 2, nBits=2048)` and its own
+    # comment reads `# use ECFP4`. Radius 2, and not counts.
+    radius: 2
+    n_bits: 2048
+    use_counts: false
+    # NO TRANSFORM, and that is an assertion rather than an omission: the
+    # oracle returns predict_proba()[:, 1], which is already a desirability in
+    # [0, 1]. Since 2026-11-15 a value outside [0, 1] from an oracle with no
+    # declared transform raises rather than clamping, so if the pickle is ever
+    # swapped for a regressor the job stops instead of flattening the reward.
+
+# SEED 2 OF 3. In a goal_directed job the seed controls the optimization
+# TRAJECTORY, not a resampling of a finished checkpoint, so the three seeds are
+# three separate training runs and whether they converge on the same chemistry
+# is a result rather than noise. `scripts/aggregate-seeds.py` groups on the
+# _seed<N> suffix.
+seed: 2

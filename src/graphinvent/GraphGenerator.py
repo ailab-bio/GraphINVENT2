@@ -105,10 +105,7 @@ class GraphGenerator:
         # build the graphs (these are stored as `self` attributes)
         n_generated_graphs = self.build_graphs()
 
-        # get the time it took to generate graphs
-        elapsed = time.time() - self.start_time
-        print(f"Generated {n_generated_graphs} molecules in {elapsed:.4} s")
-        print(f"--{n_generated_graphs / max(elapsed, 1e-9):4.5} molecules/s")
+        self._report_generation_rate(n_generated_graphs)
 
         # convert the molecular graphs (currently separate node and edge
         # features tensors) into `GenerationGraph` objects; sometimes
@@ -146,6 +143,70 @@ class GraphGenerator:
             properly_terminated,
         )
 
+    def _report_generation_rate(self, n_generated_graphs: int) -> None:
+        """Prints how long the batch took, once `build_graphs` has returned."""
+        elapsed = time.time() - self.start_time
+        print(f"Generated {n_generated_graphs} molecules in {elapsed:.4} s")
+        print(f"--{n_generated_graphs / max(elapsed, 1e-9):4.5} molecules/s")
+
+    def _running_likelihood_buffers(self) -> list:
+        """
+        The likelihood buffers for the graphs still being built, which
+        `reset_graphs` clears per graph.  This is the one axis on which
+        `GraphGeneratorRL` differs structurally: it tracks an agent and a prior
+        buffer where this class tracks one.
+        """
+        return [self.likelihoods]
+
+    def _likelihood_buffers(self) -> list:
+        """Every likelihood buffer, running and generated, to zero per batch."""
+        return [*self._running_likelihood_buffers(), self.generated_likelihoods]
+
+    def _reset_batch_state(self) -> None:
+        """
+        Resets all per-batch state.  `Workflow.sample_molecules` reuses one
+        generator across batches; without this, half-built graphs from the
+        previous batch are carried over and finish as "new" molecules, and
+        their stale likelihood columns corrupt the reported NLLs.
+        """
+        self.initialize_graph_batch()
+        self.generated_nodes.zero_()
+        self.generated_edges.zero_()
+        self.generated_n_nodes.zero_()
+        self.properly_terminated.zero_()
+        for buffer in self._likelihood_buffers():
+            buffer.zero_()
+
+    def _mark_terminations(
+        self, term: torch.Tensor, invalid: torch.Tensor, n_generated_so_far: int
+    ) -> torch.Tensor:
+        """
+        Collects this round's terminating graphs and marks which of the output
+        slots about to be filled hold properly-terminated molecules.
+
+        Excludes the dummy graph at index 0 from both sets before any counting.
+        The dummy is a synthetic placeholder that exists only to prevent
+        all-zero input to the message-passing network; it must never be written
+        to the output buffer.
+
+        Returns:
+        -------
+            termination_idc (torch.Tensor) : Graphs terminating this round,
+                                             properly-terminated ones first.
+        """
+        term_real = term[term != 0]
+        invalid_real = invalid[invalid != 0]
+        termination_idc = torch.cat((term_real, invalid_real))
+
+        # The properly-terminated graphs are copied first (they come from
+        # term_real), so the first len(term_real) positions starting at
+        # n_generated_so_far are the correct ones to mark.
+        self.properly_terminated[
+            n_generated_so_far : (n_generated_so_far + len(term_real))
+        ] = 1
+
+        return termination_idc
+
     def build_graphs(self) -> int:
         """
         Builds molecular graphs in batches, starting from empty graphs.
@@ -160,19 +221,8 @@ class GraphGenerator:
         # keep track of a few things...
         n_generated_so_far = 0
         t_bar = tqdm(total=self.batch_size)
-        generation_round = 0
 
-        # Reset all per-batch state.  `Workflow.sample_molecules` reuses one
-        # generator across batches; without this, half-built graphs from the
-        # previous batch are carried over and finish as "new" molecules, and
-        # their stale likelihood columns corrupt the reported NLLs.
-        self.initialize_graph_batch()
-        self.generated_nodes.zero_()
-        self.generated_edges.zero_()
-        self.generated_n_nodes.zero_()
-        self.likelihoods.zero_()
-        self.generated_likelihoods.zero_()
-        self.properly_terminated.zero_()
+        self._reset_batch_state()
 
         # generate graphs in a batch, saving graphs when either the terminate
         # action or an invalid action is sampled, until `self.batch_size` number
@@ -192,34 +242,19 @@ class GraphGenerator:
                 action_probs
             )
 
-            # Exclude the dummy graph at index 0 from both sets before any
-            # counting.  The dummy is a synthetic placeholder that exists only
-            # to prevent all-zero input to the message-passing network; it must
-            # never be written to the output buffer.
-            term_real = term[term != 0]
-            invalid_real = invalid[invalid != 0]
-            termination_idc = torch.cat((term_real, invalid_real))
-
-            # Mark the output-buffer slots that will receive properly-terminated
-            # graphs as 1.  The properly-terminated graphs are copied first
-            # (they come from term_real), so the first len(term_real) positions
-            # starting at n_generated_so_far are the correct ones to mark.
-            self.properly_terminated[
-                n_generated_so_far : (n_generated_so_far + len(term_real))
-            ] = 1
+            termination_idc = self._mark_terminations(term, invalid, n_generated_so_far)
 
             # copy the graphs indicated by `termination_idc` to the tensors for
             # finished graphs (i.e. `generated_{nodes/edges}`)
             n_generated_so_far = self.copy_terminated_graphs(
                 termination_idc,
                 n_generated_so_far,
-                generation_round,
                 likelihoods_just_sampled,
             )
 
             # apply actions to all graphs (note: applies dummy actions to
             # terminated graphs, since output will be reset anyways)
-            self.apply_actions(add, conn, generation_round, likelihoods_just_sampled)
+            self.apply_actions(add, conn, likelihoods_just_sampled)
 
             # after actions are applied, reset graphs which were set to
             # terminate this round (including the dummy at index 0 if needed)
@@ -227,7 +262,6 @@ class GraphGenerator:
 
             # update variables for tracking the progress
             t_bar.update(len(termination_idc))
-            generation_round += 1
 
         t_bar.close()  # done sampling
 
@@ -274,6 +308,21 @@ class GraphGenerator:
             n_allocate, dtype=torch.int16, device=constants.device
         )
 
+        self._allocate_likelihood_tensors(likelihoods_shape, n_allocate)
+
+        # placeholder for graph termination status (1 == properly terminated,
+        # 0 == improper)
+        self.properly_terminated = torch.zeros(
+            n_allocate, dtype=torch.int8, device=constants.device
+        )
+
+    def _allocate_likelihood_tensors(
+        self, likelihoods_shape: tuple, n_allocate: int
+    ) -> None:
+        """
+        Allocates the per-action likelihood buffers.  `GraphGeneratorRL`
+        overrides this to allocate an agent and a prior buffer instead of one.
+        """
         # placeholder for sampled NLL per action for all graphs
         self.likelihoods = torch.zeros(likelihoods_shape, device=constants.device)
 
@@ -282,17 +331,10 @@ class GraphGenerator:
             (n_allocate, *likelihoods_shape[1:]), device=constants.device
         )
 
-        # placeholder for graph termination status (1 == properly terminated,
-        # 0 == improper)
-        self.properly_terminated = torch.zeros(
-            n_allocate, dtype=torch.int8, device=constants.device
-        )
-
     def apply_actions(
         self,
         add: Tuple[torch.Tensor, ...],
         conn: Tuple[torch.Tensor, ...],
-        generation_round: int,
         likelihoods_sampled: torch.Tensor,
     ) -> None:
         """
@@ -313,145 +355,155 @@ class GraphGenerator:
                                      of graphs.
             conn (tuple)           : Indices for "connect" actions sampled for
                                      batch of graphs.
-            generation_round (int) : Indicates current generation round.
             likelihoods_sampled (torch.Tensor) : NLL per action sampled for the
                                                  most recent set of actions.
         """
-
-        def _add_nodes(
-            add: Tuple[torch.Tensor, ...],
-            generation_round: int,
-            likelihoods_sampled: torch.Tensor,
-        ) -> None:
-            """
-            Adds new nodes to graphs which sampled the "add" action.
-
-            Args:
-            ----
-                add (tuple)                        : Indices for "add" actions sampled
-                                                     for batch of graphs.
-                generation_round (int)             : Indicates current generation
-                                                     round.
-                likelihoods_sampled (torch.Tensor) : NLL per action sampled for
-                                                     the most recent set of actions.
-            """
-            # get the action indices
-            add = [idx.long() for idx in add]
-            n_node_features = [
-                constants.n_atom_types,
-                constants.n_formal_charge,
-                constants.n_imp_H,
-                constants.n_chirality,
-            ]
-
-            if not constants.use_explicit_H and not constants.ignore_H:
-                if constants.use_chirality:
-                    (
-                        batch,
-                        bond_to,
-                        atom_type,
-                        charge,
-                        imp_h,
-                        chirality,
-                        bond_type,
-                        bond_from,
-                    ) = add
-
-                    # add the new nodes to the node features tensors
-                    self.nodes[batch, bond_from, atom_type] = 1
-                    self.nodes[batch, bond_from, charge + n_node_features[0]] = 1
-                    self.nodes[batch, bond_from, imp_h + sum(n_node_features[0:2])] = 1
-                    self.nodes[
-                        batch, bond_from, chirality + sum(n_node_features[0:3])
-                    ] = 1
-                else:
-                    batch, bond_to, atom_type, charge, imp_h, bond_type, bond_from = add
-
-                    # add the new nodes to the node features tensors
-                    self.nodes[batch, bond_from, atom_type] = 1
-                    self.nodes[batch, bond_from, charge + n_node_features[0]] = 1
-                    self.nodes[batch, bond_from, imp_h + sum(n_node_features[0:2])] = 1
-            elif constants.use_chirality:
-                batch, bond_to, atom_type, charge, chirality, bond_type, bond_from = add
-
-                # add the new nodes to the node features tensors
-                self.nodes[batch, bond_from, atom_type] = 1
-                self.nodes[batch, bond_from, charge + n_node_features[0]] = 1
-                self.nodes[batch, bond_from, chirality + sum(n_node_features[0:2])] = 1
-            else:
-                batch, bond_to, atom_type, charge, bond_type, bond_from = add
-
-                # add the new nodes to the node features tensors
-                self.nodes[batch, bond_from, atom_type] = 1
-                self.nodes[batch, bond_from, charge + n_node_features[0]] = 1
-
-            # mask dummy edges (self-loops) introduced from adding node to empty graph
-            batch_masked = batch[torch.nonzero(self.n_nodes[batch] != 0)]
-            bond_to_masked = bond_to[torch.nonzero(self.n_nodes[batch] != 0)]
-            bond_from_masked = bond_from[torch.nonzero(self.n_nodes[batch] != 0)]
-            bond_type_masked = bond_type[torch.nonzero(self.n_nodes[batch] != 0)]
-
-            # connect newly added nodes to the graphs
-            self.edges[
-                batch_masked, bond_to_masked, bond_from_masked, bond_type_masked
-            ] = 1
-            self.edges[
-                batch_masked, bond_from_masked, bond_to_masked, bond_type_masked
-            ] = 1
-
-            # keep track of the newly added node
-            self.n_nodes[batch] += 1
-
-            # record at this graph's own action index, then advance it
-            self.likelihoods[batch, self.action_counter[batch]] = likelihoods_sampled[
-                batch
-            ]
-            self.action_counter[batch] += 1
-
-        def _conn_nodes(
-            conn: Tuple[torch.Tensor, ...],
-            generation_round: int,
-            likelihoods_sampled: torch.Tensor,
-        ) -> None:
-            """
-            Connects nodes in graphs which sampled the "connect" action.
-
-            Args:
-            ----
-                conn (tuple)                       : Indices for "connect" actions
-                                                     sampled for batch of graphs.
-                generation_round (int)             : Indicates current generation
-                                                     round.
-                likelihoods_sampled (torch.Tensor) : NLL per action sampled for the
-                                                     most recent set of actions.
-            """
-            # get the action indices
-            conn = [idx.long() for idx in conn]
-            batch, bond_to, bond_type, bond_from = conn
-
-            # apply the connect actions
-            self.edges[batch, bond_from, bond_to, bond_type] = 1
-            self.edges[batch, bond_to, bond_from, bond_type] = 1
-
-            # record at this graph's own action index, then advance it
-            self.likelihoods[batch, self.action_counter[batch]] = likelihoods_sampled[
-                batch
-            ]
-            self.action_counter[batch] += 1
-
         # first applies the "add" action to all graphs in batch (note: does
         # nothing if a graph did not sample "add")
-        _add_nodes(add, generation_round, likelihoods_sampled)
+        self._record_likelihoods(self._add_nodes(add), likelihoods_sampled)
 
         # then applies the "connect" action to all graphs in batch (note: does
         # nothing if a graph did not sample "connect")
-        _conn_nodes(conn, generation_round, likelihoods_sampled)
+        self._record_likelihoods(self._conn_nodes(conn), likelihoods_sampled)
+
+    def _record_likelihoods(
+        self, batch: torch.Tensor, likelihoods_sampled: torch.Tensor
+    ) -> None:
+        """
+        Records the sampled likelihood at each graph's own action index, then
+        advances that index.  `GraphGeneratorRL` overrides this to record an
+        agent and a prior likelihood for the same action.
+        """
+        self.likelihoods[batch, self.action_counter[batch]] = likelihoods_sampled[batch]
+        self.action_counter[batch] += 1
+
+    def _add_nodes(self, add: Tuple[torch.Tensor, ...]) -> torch.Tensor:
+        """
+        Adds new nodes to graphs which sampled the "add" action.
+
+        Args:
+        ----
+            add (tuple) : Indices for "add" actions sampled for batch of graphs.
+
+        Returns:
+        -------
+            batch (torch.Tensor) : The graphs an "add" action was applied to, so
+                                   the caller can fill their likelihood slot.
+        """
+        # get the action indices
+        add = [idx.long() for idx in add]
+        n_node_features = [
+            constants.n_atom_types,
+            constants.n_formal_charge,
+            constants.n_imp_H,
+            constants.n_chirality,
+        ]
+
+        if not constants.use_explicit_H and not constants.ignore_H:
+            if constants.use_chirality:
+                (
+                    batch,
+                    bond_to,
+                    atom_type,
+                    charge,
+                    imp_h,
+                    chirality,
+                    bond_type,
+                    bond_from,
+                ) = add
+
+                # add the new nodes to the node features tensors
+                self.nodes[batch, bond_from, atom_type] = 1
+                self.nodes[batch, bond_from, charge + n_node_features[0]] = 1
+                self.nodes[batch, bond_from, imp_h + sum(n_node_features[0:2])] = 1
+                self.nodes[
+                    batch, bond_from, chirality + sum(n_node_features[0:3])
+                ] = 1
+            else:
+                batch, bond_to, atom_type, charge, imp_h, bond_type, bond_from = add
+
+                # add the new nodes to the node features tensors
+                self.nodes[batch, bond_from, atom_type] = 1
+                self.nodes[batch, bond_from, charge + n_node_features[0]] = 1
+                self.nodes[batch, bond_from, imp_h + sum(n_node_features[0:2])] = 1
+        elif constants.use_chirality:
+            batch, bond_to, atom_type, charge, chirality, bond_type, bond_from = add
+
+            # add the new nodes to the node features tensors
+            self.nodes[batch, bond_from, atom_type] = 1
+            self.nodes[batch, bond_from, charge + n_node_features[0]] = 1
+            self.nodes[batch, bond_from, chirality + sum(n_node_features[0:2])] = 1
+        else:
+            batch, bond_to, atom_type, charge, bond_type, bond_from = add
+
+            # add the new nodes to the node features tensors
+            self.nodes[batch, bond_from, atom_type] = 1
+            self.nodes[batch, bond_from, charge + n_node_features[0]] = 1
+
+        # mask dummy edges (self-loops) introduced from adding node to empty graph
+        batch_masked = batch[torch.nonzero(self.n_nodes[batch] != 0)]
+        bond_to_masked = bond_to[torch.nonzero(self.n_nodes[batch] != 0)]
+        bond_from_masked = bond_from[torch.nonzero(self.n_nodes[batch] != 0)]
+        bond_type_masked = bond_type[torch.nonzero(self.n_nodes[batch] != 0)]
+
+        # connect newly added nodes to the graphs
+        self.edges[
+            batch_masked, bond_to_masked, bond_from_masked, bond_type_masked
+        ] = 1
+        self.edges[
+            batch_masked, bond_from_masked, bond_to_masked, bond_type_masked
+        ] = 1
+
+        # keep track of the newly added node
+        self.n_nodes[batch] += 1
+
+        return batch
+
+    def _conn_nodes(self, conn: Tuple[torch.Tensor, ...]) -> torch.Tensor:
+        """
+        Connects nodes in graphs which sampled the "connect" action.
+
+        Args:
+        ----
+            conn (tuple) : Indices for "connect" actions sampled for batch of
+                           graphs.
+
+        Returns:
+        -------
+            batch (torch.Tensor) : The graphs a "connect" action was applied to,
+                                   so the caller can fill their likelihood slot.
+        """
+        # get the action indices
+        conn = [idx.long() for idx in conn]
+        batch, bond_to, bond_type, bond_from = conn
+
+        # apply the connect actions
+        self.edges[batch, bond_from, bond_to, bond_type] = 1
+        self.edges[batch, bond_to, bond_from, bond_type] = 1
+
+        return batch
+
+    def _copy_graph_tensors(
+        self, terminate_idc: torch.Tensor, n_graphs_generated: int
+    ) -> Tuple[int, int]:
+        """
+        Copies the node, edge and node-count tensors of the terminating graphs
+        into the output buffers, and returns the slice they were written to so
+        the caller can write its own likelihood buffers at the same rows.
+        """
+        begin_idx = n_graphs_generated
+        end_idx = n_graphs_generated + len(terminate_idc)
+
+        self.generated_nodes[begin_idx:end_idx] = self.nodes[terminate_idc]
+        self.generated_edges[begin_idx:end_idx] = self.edges[terminate_idc]
+        self.generated_n_nodes[begin_idx:end_idx] = self.n_nodes[terminate_idc]
+
+        return begin_idx, end_idx
 
     def copy_terminated_graphs(
         self,
         terminate_idc: torch.Tensor,
         n_graphs_generated: int,
-        generation_round: int,
         likelihoods_sampled: torch.Tensor,
     ) -> int:
         """
@@ -465,8 +517,6 @@ class GraphGenerator:
                                            this round.
             n_graphs_generated (int)     : Number of graphs generated thus far (not
                                            including those about to be copied).
-            generation_round (int)       : Indicates the current generation round
-                                           (running count).
             likelihoods_sampled (torch.Tensor) : NLLs for the newest sampled action
                                                  for each graph in a batch of graphs
                                                  (not yet included in `likelihoods`).
@@ -475,30 +525,15 @@ class GraphGenerator:
         -------
             n_graphs_generated (int) : Number of graphs generated thus far.
         """
-        # number of graphs to be terminated
+        # record the terminating action's own likelihood before the copy
         self.likelihoods[terminate_idc, self.action_counter[terminate_idc]] = (
             likelihoods_sampled[terminate_idc]
         )
 
-        # number of graphs to be terminated
-        n_done_graphs = len(terminate_idc)
+        begin_idx, end_idx = self._copy_graph_tensors(terminate_idc, n_graphs_generated)
+        self.generated_likelihoods[begin_idx:end_idx] = self.likelihoods[terminate_idc]
 
-        # copy the new graphs to the finished tensors
-        nodes_local = self.nodes[terminate_idc]
-        edges_local = self.edges[terminate_idc]
-        n_nodes_local = self.n_nodes[terminate_idc]
-        likelihoods_local = self.likelihoods[terminate_idc]
-
-        begin_idx = n_graphs_generated
-        end_idx = n_graphs_generated + n_done_graphs
-        self.generated_nodes[begin_idx:end_idx] = nodes_local
-        self.generated_edges[begin_idx:end_idx] = edges_local
-        self.generated_n_nodes[begin_idx:end_idx] = n_nodes_local
-        self.generated_likelihoods[begin_idx:end_idx] = likelihoods_local
-
-        n_graphs_generated += n_done_graphs
-
-        return n_graphs_generated
+        return end_idx
 
     def initialize_graph_batch(self) -> None:
         """
@@ -565,14 +600,15 @@ class GraphGenerator:
         """
         # Reset the "bad" graphs by writing zeros straight into the existing
         # buffers. Building a zero tensor for each field only to assign it away
-        # allocated four tensors the size of the reset slice on every one of the
-        # hundreds of rounds in a batch, which at `max_n_nodes` 108 is tens of
-        # megabytes of churn per molecule built.
+        # allocated one tensor per field the size of the reset slice on every
+        # one of the hundreds of rounds in a batch, which at `max_n_nodes` 108
+        # is tens of megabytes of churn per molecule built.
         if len(idc) > 0:
             self.nodes[idc] = 0
             self.edges[idc] = 0
             self.n_nodes[idc] = 0
-            self.likelihoods[idc] = 0
+            for buffer in self._running_likelihood_buffers():
+                buffer[idc] = 0
 
             self.action_counter[idc] = 0
 
@@ -580,6 +616,60 @@ class GraphGenerator:
         self.nodes[0] = 1.0
         self.edges[0, 0, 0, 0] = 1
         self.n_nodes[0] = 1
+
+    def _action_indices(
+        self, action_probs_one_hot: torch.Tensor
+    ) -> Tuple[torch.Tensor, ...]:
+        """
+        Turns a one-hot sample over the flattened action space into per-action
+        index tuples, and flags the graphs whose sampled action is invalid.
+
+        Args:
+        ----
+            action_probs_one_hot (torch.Tensor) : One sampled action per graph,
+                                                  one-hot over the flat action
+                                                  space.
+
+        Returns:
+        -------
+            f_add_idc (torch.Tensor)   : Indices corresponding to "add" action.
+            f_conn_idc (torch.Tensor)  : Indices corresponding to "connect" action.
+            f_term_idc (torch.Tensor)  : Indices corresponding to "terminate" action.
+            invalid_idc (torch.Tensor) : Indices corresponding graphs which sampled
+                                         an invalid action.
+        """
+        # reshape the one-hot sample back out of the flattened action space
+        f_add_shape = (self.batch_size, *constants.dim_f_add)
+        f_conn_shape = (self.batch_size, *constants.dim_f_conn)
+
+        # get len of flattened segment of action probabilities corresponding to "add" action
+        f_add_size = np.prod(constants.dim_f_add)
+
+        f_add = torch.reshape(action_probs_one_hot[:, :f_add_size], f_add_shape)
+        f_conn = torch.reshape(
+            action_probs_one_hot[:, f_add_size:-1], f_conn_shape
+        )
+        f_term = action_probs_one_hot[:, -1]
+
+        f_add_idc = torch.nonzero(f_add, as_tuple=True)
+        f_conn_idc = torch.nonzero(f_conn, as_tuple=True)
+        f_term_idc = torch.nonzero(f_term).view(-1)
+
+        # get indices for the "add" action
+        f_add_from = self.n_nodes[f_add_idc[0]]
+        f_add_idc = (*f_add_idc, f_add_from)
+
+        # get indices for the "connect" action
+        f_conn_from = self.n_nodes[f_conn_idc[0]] - 1
+        f_conn_idc = (*f_conn_idc, f_conn_from)
+
+        # get indices for the invalid add and connect actions
+        invalid_idc, max_node_idc = self.get_invalid_actions(f_add_idc, f_conn_idc)
+
+        # change "connect to" index for graphs trying to add more than max n nodes
+        f_add_idc[-1][max_node_idc] = 0
+
+        return f_add_idc, f_conn_idc, f_term_idc, invalid_idc
 
     def get_actions(self, action_probs: torch.Tensor) -> Tuple[torch.Tensor, ...]:
         """
@@ -600,90 +690,14 @@ class GraphGenerator:
             likelihoods (torch.Tensor) : NLLs per action corresponding to graphs
                                          in batch.
         """
+        action_dist = torch.distributions.Multinomial(1, probs=action_probs)
+        action_probs_one_hot = action_dist.sample()
 
-        def _reshape_action_probs(
-            action_probs: torch.Tensor, batch_size: int
-        ) -> Tuple[torch.Tensor, ...]:
-            """
-            Reshapes the input batch of action probabilities (inverse to flattening).
+        likelihoods = action_probs[action_probs_one_hot == 1]
 
-            Args:
-            ----
-                action_probs (torch.Tensor) : action probabilities for a batch of graphs.
-                batch_size (int)    : Batch size.
-
-            Returns:
-            -------
-                f_add (torch.Tensor)  : Reshaped action probabilities segment for "add" action.
-                f_conn (torch.Tensor) : Reshaped action probabilities segment for "connect"
-                                        action.
-                f_term (torch.Tensor) : Reshaped action probabilities segment for "terminate"
-                                        action.
-            """
-            # get shapes of "add" and "connect" actions
-            f_add_shape = (batch_size, *constants.dim_f_add)
-            f_conn_shape = (batch_size, *constants.dim_f_conn)
-
-            # get len of flattened segment of action probabilities corresponding to "add" action
-            f_add_size = np.prod(constants.dim_f_add)
-
-            # reshape the various action probabilities components
-            f_add = torch.reshape(action_probs[:, :f_add_size], f_add_shape)
-            f_conn = torch.reshape(action_probs[:, f_add_size:-1], f_conn_shape)
-            f_term = action_probs[:, -1]
-
-            return f_add, f_conn, f_term
-
-        def _sample_action_probs(
-            action_probs: torch.Tensor, batch_size: int
-        ) -> Tuple[torch.Tensor, ...]:
-            """
-            Samples the input action probabilities for all graphs in the batch.
-
-            Args:
-            ----
-                action_probs (torch.Tensor) : action probabilities for a batch of graphs.
-                batch_size (int)    : Batch size.
-
-            Returns:
-            -------
-                add_idc (torch.Tensor)     : Nonzero elements in `f_add`.
-                conn_idc (torch.Tensor)    : Nonzero elements in `f_conn`.
-                term_idc (torch.Tensor)    : Nonzero elements in `f_term`.
-                likelihoods (torch.Tensor) : Contains NLLs for samples actions.
-            """
-            action_dist = torch.distributions.Multinomial(1, probs=action_probs)
-            action_probs_one_hot = action_dist.sample()
-            f_add, f_conn, f_term = _reshape_action_probs(
-                action_probs_one_hot, batch_size
-            )
-
-            likelihoods = action_probs[action_probs_one_hot == 1]
-
-            add_idc = torch.nonzero(f_add, as_tuple=True)
-            conn_idc = torch.nonzero(f_conn, as_tuple=True)
-            term_idc = torch.nonzero(f_term).view(-1)
-
-            return add_idc, conn_idc, term_idc, likelihoods
-
-        # sample the action probabilities for all graphs in the batch for action indices
-        f_add_idc, f_conn_idc, f_term_idc, likelihoods = _sample_action_probs(
-            action_probs, self.batch_size
+        f_add_idc, f_conn_idc, f_term_idc, invalid_idc = self._action_indices(
+            action_probs_one_hot
         )
-
-        # get indices for the "add" action
-        f_add_from = self.n_nodes[f_add_idc[0]]
-        f_add_idc = (*f_add_idc, f_add_from)
-
-        # get indices for the "connect" action
-        f_conn_from = self.n_nodes[f_conn_idc[0]] - 1
-        f_conn_idc = (*f_conn_idc, f_conn_from)
-
-        # get indices for the invalid add and connect actions
-        invalid_idc, max_node_idc = self.get_invalid_actions(f_add_idc, f_conn_idc)
-
-        # change "connect to" index for graphs trying to add more than max n nodes
-        f_add_idc[-1][max_node_idc] = 0
 
         return f_add_idc, f_conn_idc, f_term_idc, invalid_idc, likelihoods
 
@@ -918,23 +932,25 @@ class GraphGenerator:
 
             # create empty editable `rdkit.Chem.Mol` object
             molecule = rdkit.Chem.RWMol()
-            node_to_idx = {}
             desired_cip.clear()
 
-            # add atoms to editable mol object
+            # add atoms to editable mol object. `AddAtom` returns the index it
+            # placed the atom at, which on a fresh `RWMol` filled in node order
+            # is the node index itself -- so the node-to-atom map this used to
+            # build was `{0: 0, 1: 1, ...}` and both of its lookups per bond
+            # below were indirection through an identity.
             for node_idx in range(n_nodes):
-                atom_to_add = _features_to_atom(node_idx, node_features)
-                molecule_idx = molecule.AddAtom(atom_to_add)
-                node_to_idx[node_idx] = molecule_idx
+                molecule.AddAtom(_features_to_atom(node_idx, node_features))
 
             # add bonds to atoms in editable mol object; to not add the same bond twice
-            # (which leads to an error), mask half of the edge features beyond diagonal
-            edges_idc = torch.nonzero(edge_features * self.edge_mask)
+            # (which leads to an error), mask half of the edge features beyond diagonal.
+            # Converted to lists once: the loop below reads three scalars per
+            # bond, and reading them off the tensor cost three `.item()` calls
+            # each, about 330 on a 110-bond molecule.
+            edges_idc = torch.nonzero(edge_features * self.edge_mask).tolist()
 
-            for node_idx1, node_idx2, bond_idx in edges_idc:
-                begin = node_to_idx[node_idx1.item()]
-                end = node_to_idx[node_idx2.item()]
-                bond_type = constants.int_to_bondtype[bond_idx.item()]
+            for begin, end, bond_idx in edges_idc:
+                bond_type = constants.int_to_bondtype[bond_idx]
                 if bond_type == rdkit.Chem.BondType.DATIVE:
                     # `self.edge_mask` is an upper triangle, so without this the
                     # bond is added from the LOWER node index to the higher one
@@ -977,12 +993,11 @@ class GraphGenerator:
 
         try:
             # first get the `rdkit.Mol` object corresponding to the selected
-            # graph. Decoding reads the tensors one element at a time, and on
-            # CUDA or MPS every such read blocks on a device-to-host sync: one
-            # per atom in `_features_to_atom()` and one per bond in the `.item()`
-            # calls that add it, roughly 120 per molecule and 600k over a
-            # 10,000-molecule sample. Copying to the host once replaces all of
-            # them with a single transfer per molecule.
+            # graph. Decoding reads the tensors element by element, and on CUDA
+            # or MPS every such read blocks on a device-to-host sync -- one per
+            # atom in `_features_to_atom()` alone, roughly 120 per molecule and
+            # 600k over a 10,000-molecule sample. Copying to the host once
+            # replaces all of them with a single transfer per molecule.
             mol = _graph_to_mol(
                 self.generated_nodes[idx].cpu(),
                 self.generated_edges[idx].cpu(),

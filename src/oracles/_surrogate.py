@@ -41,6 +41,7 @@ def _featurize(
     categorical_vocab: Optional[dict] = None,
     categorical_values: Optional[dict] = None,
     use_fingerprint: bool = True,
+    use_features: bool = False,
 ) -> Tuple[np.ndarray, List[int]]:
     """
     Morgan-fingerprint feature matrix for the parseable inputs.
@@ -61,11 +62,24 @@ def _featurize(
     the ablation. The flag has to be honored here rather than assumed, because
     the two feature layouts differ by 2,048 columns and sklearn would raise on
     the width rather than on the thing that is actually wrong.
+
+    `use_features` swaps the connectivity atom invariants for the pharmacophoric
+    ones, making the fingerprint FCFP rather than ECFP. No surrogate fitted by
+    `scripts/train-surrogate.py` uses it; it exists for the vendored DRD2
+    classifier, which was fitted on FCFP6 counts and is the only model here
+    this repository did not fit. A model's own featurization block overrides it
+    whenever the pickle carries one, exactly as it overrides radius and n_bits.
     """
     from rdkit import Chem
     from rdkit.Chem import rdFingerprintGenerator
 
-    generator = rdFingerprintGenerator.GetMorganGenerator(radius=radius, fpSize=n_bits)
+    generator = rdFingerprintGenerator.GetMorganGenerator(
+        radius=radius,
+        fpSize=n_bits,
+        atomInvariantsGenerator=(
+            rdFingerprintGenerator.GetMorganFeatureAtomInvGen() if use_features else None
+        ),
+    )
 
     rows: List[np.ndarray] = []
     valid_idx: List[int] = []
@@ -159,6 +173,7 @@ class SklearnOracle(BaseOracle):
         radius: int = 2,
         n_bits: int = 2048,
         use_counts: bool = False,
+        use_features: bool = False,
         output: str = "proba",
         model_key: str = "classifier_sv",
         invalid_value: float = 0.0,
@@ -168,6 +183,7 @@ class SklearnOracle(BaseOracle):
         self.radius = radius
         self.n_bits = n_bits
         self.use_counts = use_counts
+        self.use_features = use_features
         self.output = output
         self.invalid_value = invalid_value
 
@@ -192,6 +208,7 @@ class SklearnOracle(BaseOracle):
             self.radius = spec.get("radius", self.radius)
             self.n_bits = spec.get("n_bits", self.n_bits)
             self.use_counts = spec.get("use_counts", self.use_counts)
+            self.use_features = spec.get("use_features", self.use_features)
             self._descriptors = spec.get("descriptors") or None
             self._use_fingerprint = bool(spec.get("use_fingerprint", True))
             self._categorical_vocab = spec.get("categorical_vocab") or None
@@ -355,6 +372,7 @@ class SklearnOracle(BaseOracle):
             categorical_vocab=getattr(self, "_categorical_vocab", None),
             categorical_values=getattr(self, "_categorical_values", None),
             use_fingerprint=getattr(self, "_use_fingerprint", True),
+            use_features=self.use_features,
         )
         if len(valid_idx) == 0:
             return values
@@ -442,6 +460,7 @@ class SklearnOracle(BaseOracle):
             categorical_vocab=getattr(self, "_categorical_vocab", None),
             categorical_values=getattr(self, "_categorical_values", None),
             use_fingerprint=getattr(self, "_use_fingerprint", True),
+            use_features=self.use_features,
         )
         if len(valid_idx) == 0:
             return values, uncertainties

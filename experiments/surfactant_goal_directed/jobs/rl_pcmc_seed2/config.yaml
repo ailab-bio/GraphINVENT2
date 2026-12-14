@@ -1,0 +1,42 @@
+# THE pCMC OPTIMIZATION CAMPAIGN. Maximize predicted surface activity.
+#
+# The schedule, the oracle, the budget and the property window are inherited
+# from experiment.yaml and are not restated here. What this file sets is the
+# checkpoint, the success definition, the screen and the seed.
+job_type: goal_directed
+pretrained_model_path: experiments/surfactant_prior/jobs/prior_surfactant/checkpoints/model_restart_40.pth
+# sigma 10 for a property-shaping objective, per CLAUDE.md's fixed RL settings.
+# pCMC is a physical property of the molecule, not an activity against a target,
+# so it takes 10 rather than the 20 an activity objective takes.
+sigma: 10
+score_components: ["pcmc"]
+# STATED, NOT DERIVED, AND IT CANNOT BE DERIVED YET. success_rate compares the
+# TRANSFORMED composite score, so this threshold lives on the [0, 1] scale the
+# oracle's clipped_linear transform produces -- and that transform is
+# deliberately unset until the in-house model arrives, so what 0.5 corresponds
+# to in pCMC is not yet decidable. 0.5 is the midpoint of the model's own label
+# range, whatever that range turns out to be, which is a defensible default and
+# not a measurement. Revisit it together with the transform.
+success_threshold: 0.5
+success_definition: "transformed pCMC score >= 0.5, over unique valid molecules. The transform is UNSET pending the in-house model, so this is the midpoint of the model's eventual label range rather than a stated pCMC value; it must be restated in pCMC units once experiment.yaml's clipped_linear bounds are filled in"
+device: cuda
+# WALLTIME AND MEMORY NOT DERIVED: the corpus does not exist, so neither the
+# per-unit cost nor max_n_nodes is known and RUN.md's procedure has nothing to
+# apply. Re-run scripts/estimate-walltime.py once the dataset is preprocessed.
+# The value below is a placeholder and is NOT a derivation.
+slurm:
+  time: "12:00:00"
+  memory: 19G
+  gpus: 1
+
+# The virtual screening baseline, and this campaign's only claim of having
+# beaten the naive alternative. The file does not exist until the screen is run,
+# and until then these keys record a categorized null naming the command rather
+# than failing the job:
+#   python scripts/screen-library.py experiments/surfactant_goal_directed/jobs/rl_pcmc_seed2 --library <library.smi>
+screening_baseline_results: experiments/surfactant_goal_directed/jobs/rl_pcmc_seed2/results/screening_train.json
+
+# SEED 2 OF 3. In a goal_directed job the seed controls the optimization
+# TRAJECTORY, so the three seeds are three separate training runs and whether
+# they converge on the same chemistry is a result rather than noise.
+seed: 2

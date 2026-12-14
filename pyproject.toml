@@ -60,7 +60,7 @@ docking = ["vina", "meeko"]
 # pip install -e ".[dev]"  — type checking and the test suite during development
 # pytest-timeout with a default: a metric that stops terminating used to
 # hang the suite at 100% CPU with no error rather than failing.
-dev = ["mypy", "pytest", "pytest-timeout", "pre-commit"]
+dev = ["mypy", "pytest", "pytest-timeout"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

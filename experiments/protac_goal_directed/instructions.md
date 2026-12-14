@@ -59,7 +59,11 @@ The `n` in `pooled/pdc50.log` is twice the label-row count because `--augment-un
 copies every row naming a cell line with an `unspecified` reading. Those copies are not
 independent measurements; the compound counts above are.
 
-Then the screening baselines and the REINVENT4 comparison, which are independent of each other.
+Then the screening baselines. **Virtual screening is this experiment's only baseline.** The
+external comparison against REINVENT4 and Saturn moved to
+`experiments/benchmark_sample_efficiency` on 2026-12-14, because a gap measured against this
+experiment's own pDC50 surrogate -- within-target R^2 +0.390 on its best target -- says as much
+about the surrogate as about the method. No REINVENT4 or Saturn number is reported here.
 
 **All three campaigns share one reward.** `pooled/pdc50.pickle` is fitted across all 18 targets
 and `assay_context.poi` selects one at scoring time, so adding a target is a one-line override
