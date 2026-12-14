@@ -2,11 +2,8 @@
 Build the two coordination-cage corpora.
 
 BOTH CORPORA COME FROM THE CRYSTALLOGRAPHY OPEN DATABASE, which is public
-domain. They used to come from the Macrocycles and Cages Database and from a CSD
-subset, and both routes were dropped on 2026-12-14: CCDC's licence terms state
-that the data must not be used within the architecture of AI systems, including
-for training, without a separate written licence, and training a generative
-prior is squarely that. See `data/datasets/cage_moc/MINING.md`.
+domain. **Do not add MCD or CSD-derived structures: we have no licence for
+them.**
 
 `--source organic` writes the prior corpus: metal-free macrocycles and organic
 cages, read from a directory of CIFs.
@@ -15,10 +12,8 @@ cages, read from a directory of CIFs.
 of directory, with the metal-ligand bonds inferred below.
 
 Populate either directory with `scripts/cod-fetch-cages.py`, which queries COD's
-REST API and downloads candidate CIFs. COD is smaller than the CSD and thinner
-on metal-organics, because many groups deposit only at CCDC, so expect a smaller
-corpus than the CSD subset would have given. That is coverage traded for a
-licence that permits the work.
+REST API and downloads candidate CIFs. It is thinner on metal-organics, because
+many groups deposit elsewhere, so expect a smaller corpus.
 
 The metal-ligand bonds are inferred here, from coordinates, and that is the
 whole point of this script. No CIF-to-SDF converter writes them: Open Babel's
@@ -177,6 +172,147 @@ PERCEPTION_CAPS = (20, 400)
 PERCEPTION_CHARGES = (0, -1, 1, -2, 2)
 
 
+#: One term of a CIF symmetry operator: an optional sign, then a fraction, a
+#: decimal, a whole number, or one of x/y/z.
+#:
+#: The branches are ordered longest-first, which is load-bearing: with the bare
+#: integer before the fraction, `1/2` would match `1` and leave `/2` unconsumed.
+#: The whole-number branch and the case-insensitive axis were both missing until
+#: 2026-12-14 and together accounted for 35 of 300 rejections in the first COD
+#: pilot -- `x+1` and `+X` are ordinary CIF and were being refused.
+_SYMOP_TERM = re.compile(
+    r"([+-]?)\s*(?:(\d+)\s*/\s*(\d+)|(\d*\.\d+)|(\d+)|([xyzXYZ]))"
+)
+
+#: Two sites closer than this in fractional coordinates are the same atom.
+#: Symmetry operators map special positions onto themselves, so expansion
+#: generates exact duplicates that must be merged or every atom on an axis is
+#: counted twice and the formula comes out wrong.
+SITE_TOLERANCE = 0.01
+
+
+def parse_symmetry_operator(operator: str) -> tuple:
+    """
+    One CIF symmetry operator as `(matrix, translation)`.
+
+    `'-x+1/2, y, -z+1/2'` becomes the 3x3 matrix and the translation vector that
+    together map a fractional coordinate onto its symmetry image.
+
+    Parsed term by term rather than with `eval`, which would execute whatever a
+    downloaded CIF happened to contain. These files come from a public database
+    and are not trusted input.
+    """
+    # A `_space_group_symop` loop carries an id column, so the row arrives as
+    # `1 'x, y, z'`. Strip that index before the quotes, or the first component
+    # parses as `1 x` and the expansion is silently wrong -- it was being
+    # rejected, which is the good failure, but it is ordinary CIF and belongs.
+    text = operator.strip()
+    leading_index = re.match(r"^\d+\s+(.*)$", text)
+    if leading_index:
+        text = leading_index.group(1).strip()
+    components = text.strip("'\"").split(",")
+    if len(components) != 3:
+        raise ValueError(f"symmetry operator {operator!r} is not three components")
+
+    matrix = np.zeros((3, 3))
+    translation = np.zeros(3)
+    for row, component in enumerate(components):
+        text = component.replace(" ", "")
+        if not text:
+            raise ValueError(f"empty component in symmetry operator {operator!r}")
+        consumed = 0
+        for match in _SYMOP_TERM.finditer(text):
+            consumed += len(match.group(0))
+            sign = -1.0 if match.group(1) == "-" else 1.0
+            if match.group(6):
+                matrix[row]["xyz".index(match.group(6).lower())] += sign
+            elif match.group(2):
+                translation[row] += sign * int(match.group(2)) / int(match.group(3))
+            elif match.group(4):
+                translation[row] += sign * float(match.group(4))
+            else:
+                translation[row] += sign * float(match.group(5))
+        if consumed != len(text):
+            raise ValueError(
+                f"symmetry operator component {component!r} did not parse "
+                "completely, so the expansion would be wrong"
+            )
+    return matrix, translation
+
+
+def expand_symmetry(fractional: np.ndarray, symbols: list, operations: list) -> tuple:
+    """
+    The whole unit cell, from the asymmetric unit and the symmetry operators.
+
+    A crystallographic CIF lists the asymmetric unit and the operators that
+    generate the rest; only a structure in P 1 lists every site explicitly.
+    **This is not optional for real depositions**: measured on the first COD
+    pilot, only **4.1%** of 169 metal-containing CIFs were P 1, so without
+    expansion 96% of the database is unreadable. MCD never needed it because its
+    structures had been geometry-optimized into P 1 by its authors.
+
+    Sites that coincide after expansion are merged -- an operator maps a special
+    position onto itself, and counting those atoms twice would corrupt every
+    formula and every coordination number downstream.
+    """
+    if not operations:
+        return fractional, symbols
+
+    # Deduplicated on a lattice of cells rather than by comparing every pair.
+    # The pairwise version was O(n^2) in Python and a 48-operator cell with a
+    # few hundred sites is tens of millions of comparisons, which took longer
+    # than the download did. Rounding each site onto a grid of SITE_TOLERANCE
+    # and keying a dict on (symbol, cell) is O(n), and two sites land in the
+    # same bucket exactly when they are the same atom to that tolerance.
+    #
+    # Each site is checked against the 27 neighbouring buckets as well, so a
+    # pair straddling a bucket boundary is still merged; without that, two
+    # images 1e-9 apart but either side of a grid line would both survive.
+    resolution = max(1, int(round(1.0 / SITE_TOLERANCE)))
+    seen: dict = {}
+    expanded_positions, expanded_symbols = [], []
+    neighbourhood = [(i, j, k) for i in (-1, 0, 1)
+                     for j in (-1, 0, 1) for k in (-1, 0, 1)]
+
+    for operator in operations:
+        matrix, translation = parse_symmetry_operator(operator)
+        images = fractional @ matrix.T + translation
+        images -= np.floor(images)
+        cells = np.rint(images * resolution).astype(int) % resolution
+        for position, symbol, cell in zip(images, symbols, cells):
+            if any(
+                (symbol, tuple((cell + offset) % resolution)) in seen
+                for offset in neighbourhood
+            ):
+                continue
+            seen[(symbol, tuple(cell))] = True
+            expanded_positions.append(position)
+            expanded_symbols.append(symbol)
+    return np.array(expanded_positions), expanded_symbols
+
+
+def cif_float(value: str) -> float:
+    """
+    A CIF numeric field, with its estimated standard deviation discarded.
+
+    Crystallographers write an ESD as trailing digits in parentheses: `24.217(3)`
+    is 24.217 with an uncertainty of 0.003 on the last digit. It is metadata
+    about the measurement, not part of the value, and `float()` rejects it.
+
+    This mattered the moment the corpus moved to COD. MCD's structures were
+    geometry-optimized, so they carried no ESDs and plain `float()` worked on
+    every one; real depositions carry them almost everywhere, and on the first
+    COD pilot **every structure in the sample failed here** with
+    `could not convert string to float: '24.217(3)'`. A `?` or `.` -- CIF's
+    unknown and inapplicable markers -- raises, because a cell edge nobody
+    recorded is not something to guess at.
+    """
+    cleaned = value.strip().split("(")[0]
+    if cleaned in ("", "?", "."):
+        raise ValueError(f"CIF numeric field is {value.strip()!r}, not a number")
+    return float(cleaned)
+
+
 def parse_cif(text: str) -> tuple:
     """
     Read cell parameters, fractional coordinates and element symbols from a
@@ -205,7 +341,7 @@ def parse_cif(text: str) -> tuple:
         line = lines[index].strip()
         for key in keys:
             if line.startswith(key + " "):
-                cell[key] = float(line.split()[1])
+                cell[key] = cif_float(line.split()[1])
         if line == "loop_":
             headers: list = []
             cursor = index + 1
@@ -235,7 +371,7 @@ def parse_cif(text: str) -> tuple:
                     symbols.append(parts[column["_atom_site_type_symbol"]])
                     fractional.append(
                         [
-                            float(parts[column[f"_atom_site_fract_{axis}"]])
+                            cif_float(parts[column[f"_atom_site_fract_{axis}"]])
                             for axis in ("x", "y", "z")
                         ]
                     )
@@ -433,6 +569,88 @@ def read_cif_molecule(text: str, expected_formulas: list) -> Chem.Mol:
     return mol
 
 
+def read_cif_metal_complex(text: str) -> Chem.Mol:
+    """
+    One metal-organic complex from one crystallographic CIF.
+
+    WHY THIS IS NOT `read_cif_molecule`. A CIF carries coordinates and no bonds,
+    so bond orders have to be perceived -- and `rdDetermineBonds`, the only
+    perception available here, cannot run on a structure containing metals. The
+    organic path therefore handles only metal-free cells, and until 2026-12-14
+    this script refused a metal-organic CIF outright and demanded MOL2 or SDF,
+    which is what some collections serve. **COD serves CIFs**, so that refusal blocked
+    the whole public-domain route; see `data/datasets/cage_moc/MINING.md`.
+
+    The way through is to do the two steps separately, which is what the old
+    error message said was needed:
+
+      1. take the largest component of the cell -- metals bridge the ligands, so
+         the contact graph already holds the whole assembly together;
+      2. **lift the metals out** and perceive bond orders on what remains, which
+         is metal-free and so within `rdDetermineBonds`' reach;
+      3. put the metals back at their own coordinates and let
+         `add_dative_bonds` reconnect them from interatomic distances.
+
+    **Expect a low yield and do not read a rejection as a verdict on the
+    structure.** Removing a metal leaves its donors in a valence state the free
+    ligand would not have -- a coordinated alkoxide or imidazolate is not the
+    neutral molecule -- so perception fails on a good fraction of real
+    depositions even though the deposition is fine. That is a limit of
+    perceiving bonds from coordinates, not a judgement on the chemistry, and it
+    is why the caller reports rejection reasons rather than counting failures.
+    """
+    cell, fractional, symbols, operations = parse_cif(text)
+    # Real depositions are in their own space group, so the cell has to be
+    # generated from the asymmetric unit before anything else is true of it.
+    fractional, symbols = expand_symmetry(fractional, symbols, operations)
+    matrix = cell_to_matrix(cell)
+    indices, unwrapped = periodic_components(fractional, symbols, matrix)[0]
+    if len(indices) < MIN_COMPONENT_ATOMS:
+        raise ValueError(
+            f"largest component has {len(indices)} atoms, below the "
+            f"{MIN_COMPONENT_ATOMS} a cage needs; the cell is probably solvent "
+            "and counterions."
+        )
+
+    cartesian = unwrapped @ matrix
+    component = [(symbols[i], cartesian[position])
+                 for position, i in enumerate(indices)]
+    metals = [(symbol, xyz) for symbol, xyz in component if symbol in CAGE_METALS]
+    organic = [(symbol, xyz) for symbol, xyz in component
+               if symbol not in CAGE_METALS]
+    if not metals:
+        raise ValueError(
+            f"largest component carries none of {sorted(CAGE_METALS)}; this is "
+            "an organic structure and belongs in the `organic` corpus."
+        )
+
+    def assemble(atoms: list) -> Chem.Mol:
+        editable = Chem.RWMol()
+        for symbol, _ in atoms:
+            editable.AddAtom(Chem.Atom(symbol))
+        conformer = Chem.Conformer(len(atoms))
+        for position, (_, xyz) in enumerate(atoms):
+            conformer.SetAtomPosition(
+                position, Point3D(*[float(value) for value in xyz])
+            )
+        molecule = editable.GetMol()
+        molecule.AddConformer(conformer)
+        return molecule
+
+    # Step 2: perceive on the metal-free remainder.
+    perceived = perceive_bonds(assemble(organic))
+
+    # Step 3: metals back, at their own coordinates, then dative bonds.
+    rebuilt = Chem.RWMol(perceived)
+    conformer = rebuilt.GetConformer()
+    for symbol, xyz in metals:
+        index = rebuilt.AddAtom(Chem.Atom(symbol))
+        conformer.SetAtomPosition(
+            index, Point3D(*[float(value) for value in xyz])
+        )
+    return rebuilt.GetMol()
+
+
 def read_structure(path: Path) -> Chem.Mol:
     """
     Parse one CIF or MOL2 without sanitization, so the metals survive.
@@ -453,19 +671,7 @@ def read_structure(path: Path) -> Chem.Mol:
     elif suffix in (".sdf", ".mol"):
         mol = Chem.MolFromMolFile(str(path), sanitize=False, removeHs=False)
     elif suffix in (".cif", ".mmcif"):
-        raise ValueError(
-            f"{path} is a CIF, and this script cannot read a metal-organic one.\n"
-            "A crystallographic CIF carries coordinates and no bonds, so the "
-            "organic bond ORDERS have to be perceived before the metal-ligand "
-            "bonds can be added, and `rdDetermineBonds` -- the only perception "
-            "available here -- cannot run on a structure containing metals. "
-            "(The `organic` path parses CIFs because those structures are "
-            "metal-free.)\n"
-            "Export the cleaned structure as MOL2 or SDF instead: both carry an "
-            "explicit connection table, PyMOL and Mercury both write them, and "
-            "MOL2 is what Ahmad (2024) downloaded from the CCDC in the first "
-            "place. See data/datasets/cage_moc/SOURCES.md."
-        )
+        mol = read_cif_metal_complex(path.read_text(encoding="utf-8", errors="replace"))
     else:
         raise ValueError(
             f"{path} has extension {suffix!r}, which this script does not read.\n"
@@ -735,7 +941,13 @@ def build_moc(input_dir: Path, output: Path) -> None:
             mol, n_dative = add_dative_bonds(mol, path)
             mol = sanitize_metal_complex(mol, str(path))
             mol = strip_hydrogens(mol, str(path))
-        except ValueError as exc:
+        except (ValueError, RuntimeError, KeyError) as exc:
+            # RuntimeError matters since the CIF path opened: bond perception
+            # raises it on "Max Iterations Exceeded", and catching ValueError
+            # alone let one unperceivable structure abort a whole batch after
+            # the download had been paid for. `build_organic` always caught the
+            # wider set; this path did not, because until 2026-12-14 it refused
+            # CIFs outright and only ever saw ValueError from the readers.
             rejected.append((path.name, str(exc).splitlines()[0]))
             continue
         rows.append((mol, path.stem, n_dative))

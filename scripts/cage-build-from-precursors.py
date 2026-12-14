@@ -3,14 +3,16 @@
 Build an organic-cage corpus by assembling precursors, with no crystal database.
 
     python scripts/cage-build-from-precursors.py \
-        --precursors data/cages/cm8b03572_si_002/database.smi \
         --output data/datasets/cage_organic/cage_organic.smi
 
-WHY THIS EXISTS. Every crystal-structure route to a cage corpus runs through the
-CSD, and CCDC's licence terms forbid using the data to train. Precursors are
-different in kind: a ligand drawn in a paper's scheme is a chemical fact, and a
-cage assembled from two of them is this repository's own construction. Nothing
-here touches a crystal database. See `data/datasets/cage_moc/MINING.md`.
+The precursor library is VENDORED at `tools/data/jelfs_cage_precursors.smi` and
+is the default, so this runs with no external directory. That file carries the
+citation in its own header; `tools/README.md` carries the full record.
+
+WHY THIS EXISTS. **Do not add MCD or CSD-derived structures: we have no licence
+for them.** Precursors are different in kind: a ligand drawn in a paper's scheme
+is a chemical fact, and a cage assembled from two of them is this repository's
+own construction.
 
 THE PRECURSOR LIBRARY IS NOT OURS AND MUST BE CITED.
 
@@ -18,11 +20,12 @@ THE PRECURSOR LIBRARY IS NOT OURS AND MUST BE CITED.
     "Machine Learning for Organic Cage Property Prediction"
     Chem. Mater. 2019, 31 (3), 714-727.  doi:10.1021/acs.chemmater.8b03572
 
-`database.smi` is the precursor set from that paper's Supporting Information
-(`cm8b03572_si_002.zip`). 191 precursors, each marking its reactive sites with
-`[AsH2]` as a placeholder -- arsenic because it does not otherwise occur in this
-chemistry. Cite the paper for the precursor library in any manuscript that uses
-this corpus; see `tools/README.md` for the full attribution record.
+The precursor set is from that paper's Supporting Information
+(`cm8b03572_si_002.zip`, member `database.smi`), vendored verbatim to
+`tools/data/jelfs_cage_precursors.smi`. 191 precursors, each marking its
+reactive sites with `[AsH2]` as a placeholder -- arsenic because it does not
+otherwise occur in this chemistry. Cite the paper for the precursor library in
+any manuscript that uses this corpus; see `tools/README.md` for the full record.
 
 WHAT THIS SCRIPT DOES AND DOES NOT TAKE FROM THAT PAPER. It uses the precursor
 SMILES. It does NOT use their 63,472-cage database, which is not in this SI;
@@ -58,6 +61,8 @@ from pathlib import Path
 from rdkit import Chem, RDLogger
 
 RDLogger.DisableLog("rdApp.*")
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 #: The placeholder the SI uses for a reactive site.
 DUMMY = "As"
@@ -180,8 +185,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--precursors", type=Path, required=True,
-                        help="database.smi from the Chem. Mater. 2019 SI")
+    parser.add_argument(
+        "--precursors", type=Path,
+        default=REPO_ROOT / "tools/data/jelfs_cage_precursors.smi",
+        help="the precursor library; defaults to the vendored copy",
+    )
     parser.add_argument("--output", type=Path, required=True,
                         help="path of the .smi corpus to write")
     parser.add_argument("--limit", type=int, default=None,
@@ -189,7 +197,7 @@ def main() -> int:
     args = parser.parse_args()
 
     raw = [line.strip() for line in args.precursors.read_text().splitlines()
-           if line.strip()]
+           if line.strip() and not line.startswith("#")]
     print(f"* {len(raw)} precursors from {args.precursors}", flush=True)
 
     trialdehydes, diamines, skipped = [], [], 0

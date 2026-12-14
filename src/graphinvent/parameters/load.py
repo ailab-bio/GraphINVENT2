@@ -76,7 +76,7 @@ def sdf_molecules(path: Union[str, Path]) -> List[rdkit.Chem.Mol]:
         # but counts its nodes with `Mol.GetNumAtoms()`, which counts explicit
         # hydrogens too: a 220-heavy-atom cage that keeps its crystallographic
         # hydrogens becomes a 420-node graph, `H` enters `atom_types`, and
-        # preprocessing succeeds with hydrogens as vertices. A CCDC MOL2 or SDF
+        # preprocessing succeeds with hydrogens as vertices. A MOL2 or SDF
         # export carries them, and `removeHs=True` on the supplier above cannot
         # do this: it is a no-op under `sanitize=False`, which these files need
         # so their metals survive.

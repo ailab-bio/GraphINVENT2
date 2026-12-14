@@ -8,7 +8,7 @@ structures, **none on disk** — see `SOURCES.md` for those twelve papers).
 transcribed from the bibliography of `manuscript/cages-thesis.pdf`; those marked
 *(search)* come from web search and were not opened. Neither route is the same
 as having read the paper. Nothing here has been downloaded or verified against
-the CCDC.
+COD.
 
 ---
 
@@ -42,9 +42,7 @@ class. Worth reading before implementing anything bespoke.
 | **10.1039/d2sc03171j** *(in code)* | *Chem. Sci.* 2022, 13, 13507. Topological data analysis to identify porous cage subsets in the CSD. Reports **1,839 metal-organic cages** and 7,736 organic cages as of March 2022 |
 
 Already named by `scripts/cage-create-dataset.py --source moc` as the candidate
-task corpus. It is a CSD subset distributed as refcodes; CCDC Access Structures
-permits individual retrieval but not bulk, which is why that script takes
-`--input-dir` rather than downloading. **1,839 against the current 23 is the
+task corpus. **Not usable here: no licence.** **1,839 against the current 23 is the
 single largest available jump for the task corpus**, and the bottleneck is
 retrieval, not code.
 
@@ -219,106 +217,13 @@ but it is a geometry objective and should be described as one, not as affinity.
 
 ---
 
-# The CCDC licensing problem, and what it invalidates
+# Where the structures come from
 
-Added 2026-12-14. **Read this before acting on anything above.** Not legal
-advice; the agreement Chalmers signed governs, and a licence query to CCDC
-settles it.
+**Do not add MCD or CSD-derived structures to any corpus: we have no licence for them.** Cage structures come from COD.
 
-## What CCDC's terms say
-
-CCDC's current published licence terms state that the data **must not be used
-within the architecture of AI systems, including for training, fine-tuning,
-embeddings, retrieval, inference, prompting or AI-enabled services**, and that
-any such use requires a separate licence agreed in writing by CCDC. The same
-terms bar redistribution and building products that reproduce or substitute for
-the data. Source: `ccdc.cam.ac.uk/licence-agreement/` and
-`CCDC-Licence-Terms-version-controlled.pdf` *(search, 2026-12-14)*.
-
-Training a generative model on CSD-derived structures is squarely the described
-use.
-
-## What that invalidates
-
-**Everything the cage program's data supply currently rests on**, not only the
-two datasets recommended above:
-
-| Asset | State | CSD-derived? |
-|---|---|---|
-| **`data/datasets/cage_mcd/`** | **on disk, 39 MB, is the cage prior's corpus** | **Yes** |
-| 10.1039/d6dd00394j, the 26,860-entry expansion | recommended above | Yes — built by applying a GNN across the CSD |
-| 10.1039/d2sc03171j, the 1,839 MOC set | named in `cage-create-dataset.py` | Yes — a CSD subset distributed as refcodes |
-| The 23 MOC structures of `SOURCES.md` | not downloaded | Yes — retrieved from CCDC Access Structures by DOI |
-
-**`cage_mcd` is the one that matters, because it already exists and is already
-specified as what `cage_prior` trains on.** Its authors state they built it from
-the CSD, and the proof is on disk: `cage_mcd.tsv`'s `name` column holds CSD
-refcodes — `AAGGAG10`, `ABAWUZ`. `tools/README.md` already recorded "a derived
-collection of CSD depositions" and "**Resolve this before anything from the cage
-prior is published**"; the 2026 terms make that sharper, because the issue is
-now training rather than publication.
-
-## Why "get the CIFs from the papers instead" mostly does not work
-
-The intuition is right — a publisher's CC-BY licence is not CCDC's licence —
-but the yield is low, for a structural reason:
-
-1. **Crystallography papers usually deposit at CCDC and do not reproduce the
-   CIF.** The standard sentence is "CCDC 1234567 contains the supplementary
-   crystallographic data... available free of charge from CCDC". Where that is
-   the case, the only copy is the CCDC one and its terms apply however you
-   arrived at it.
-2. **Only where the ESI itself hosts the `.cif`** does the article licence
-   plausibly govern. That has to be checked per paper, by opening the ESI.
-3. Of the twelve papers in `SOURCES.md`, the **Chemical Science** ones are the
-   best candidates — the journal has been fully open access CC-BY since 2015:
-   10.1039/C8SC05085F, 10.1039/C9SC05728E, and 10.1039/C0SC00495B (2011,
-   check its terms separately). The JACS and Angewandte entries are paywalled
-   and would need per-paper permission.
-
-So the realistic harvest from the paper route is **two or three structures of
-twenty-three**, each needing a manual ESI check. That is not a corpus.
-
-## The route that has no CCDC dependency at all: build the cages
-
-**Do not mine structures — construct them.** A cage's ligand is drawn in every
-paper's scheme, and a chemical structure read off a scheme and written as SMILES
-is a fact, not a CCDC deposition. From ligand SMILES plus a metal and a topology,
-`stk` assembles a 3D cage and writes it out.
-
-| | |
-|---|---|
-| Tool | `stk`, `github.com/lukasturcani/stk` |
-| Citation | Turcani *et al.*, *J. Chem. Phys.* 2021, 154, 214102, 10.1063/5.0049708; and *J. Comput. Chem.* 2018 |
-| How | Build the octahedral metal complex first, then place it as a building block on a cage topology graph. The docs note this is much simpler than constructing both at once, which is exactly the M4L6 case |
-| Optimization | `MCHammer` is built in and cheap; the docs are explicit that it is a precursor-level optimization and that "further optimisation would be required" |
-
-**What this buys, beyond licensing.** The corpus stops being 23 structures. Ligand
-SMILES can be enumerated — substituted, extended, recombined — so an M4L6 corpus
-of thousands of *hypothetical but constructible* cages is reachable, which is the
-scale the prior actually needs and which no crystal database will ever supply.
-It also removes the 3D-embedding blocker of TODO 92 for the training corpus,
-because stk produces coordinates by construction.
-
-**What it costs, stated honestly.** These are **built** structures, not measured
-ones. A model trained on them learns stk's idealized geometry and the topology
-templates it was given, not crystallographic reality, and the paper must say so.
-The corpus becomes a statement about what is *constructible* under a chosen
-topology rather than about what has been *made*. For a generative prior that is
-arguably the right target — but it is a different claim from "trained on
-experimental structures" and must not be written as the latter.
-
-## Recommended order
-
-1. **Settle the licence question for `cage_mcd` before any cage training run.**
-   It is on disk and specified as the prior corpus. Ask CCDC, or Chalmers'
-   library, whether the signed agreement permits generative training on
-   CSD-derived structures. The answer also decides the two datasets above.
-2. **If the answer is no**, treat the MCD-based prior as unusable rather than
-   quietly shipping it, and pivot the corpus to stk-built structures.
-3. **Either way, the guest-design objective of the previous section is
-   unaffected**, because it needs one cage as a fixed receptor and a guest
-   corpus of ordinary small molecules — neither of which is CSD-derived.
+Both cage corpora are built from the
+Crystallography Open Database (public domain) and from constructed cages; see the
+sections above and below.
 
 ---
 
@@ -383,11 +288,10 @@ reads structures with sanitization off so metals survive, infers donor-to-metal
 bonds from interatomic distances, rejects any metal at a coordination number its
 element does not support, and asserts a single connected component. That is
 precisely the discrete-cage test, and it is agnostic to where the CIF came from.
-**Pointing it at COD CIFs instead of CCDC ones is a `--input-dir` change, not new
-code.**
+**It reads COD CIFs directly.**
 
 COD is smaller than the CSD and its metal-organic coverage is thinner, because
-many groups deposit only at CCDC. Expect materially fewer cages than the 1,839
+many groups deposit elsewhere. Expect materially fewer cages than the 1,839
 of the CSD subset. The trade is coverage for a licence that permits the work.
 
 ## A third option for the organic prior: the Jelfs Cage Database
@@ -412,4 +316,4 @@ here; check the papers' data-availability statements.
 | COD mining, via the existing `--source moc` filter | **CC0** | yes | unknown; 19,212 loose upper bound to filter |
 | `stk` construction from paper ligand schemes | none needed | yes | unbounded, but built not measured |
 | Jelfs CDB for the prior | check, but not CSD | **no** | ~63,472 |
-| ~~MCD / GNN4Cage / CSD MOC subset~~ | **CCDC: training prohibited** | — | — |
+| ~~MCD / GNN4Cage / the CSD MOC subset~~ | **no licence** | — | — |

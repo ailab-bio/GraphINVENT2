@@ -16,13 +16,10 @@ Then convert:
     python scripts/cage-create-dataset.py --source moc \
         --input-dir data/raw/cod_moc --output data/datasets/cage_moc/cage_moc.sdf
 
-WHY COD AND NOT THE CSD. COD is public domain: "all data on this site have been
-placed in the public domain by the contributors." CCDC's licence terms state
-that CSD data must not be used within the architecture of AI systems, including
-for training, without a separate written licence, so every CSD-derived route was
-dropped on 2026-12-14 -- the MCD prior corpus, the GNN-expanded database and the
-1,839-structure CSD MOC subset alike. See `data/datasets/cage_moc/MINING.md`.
-Acknowledge the original depositors regardless; public domain is not anonymity.
+WHY COD. It is public domain: "all data on this site have been placed in the
+public domain by the contributors." **Do not add MCD or CSD-derived structures:
+we have no licence for them.** Acknowledge the original depositors regardless;
+public domain is not anonymity.
 
 **THIS SCRIPT FETCHES CANDIDATES, NOT CAGES.** COD has no "is a cage" field, so
 the queries below select on elements and cell volume, which also catches MOFs,
@@ -191,6 +188,14 @@ def main() -> int:
                         help="directory to write CIFs into")
     parser.add_argument("--volmin", type=int, default=DEFAULT_VOLMIN,
                         help="minimum unit-cell volume in cubic angstroms")
+    parser.add_argument(
+        "--metals", nargs="+", metavar="EL", default=None,
+        help="restrict the sweep to these metals instead of all of "
+             f"{', '.join(CAGE_METALS)}. Each metal costs one query returning "
+             "the whole element match -- tens of megabytes -- so a pilot should "
+             "name one. Fe is the obvious choice: Fe4L6 subcomponent "
+             "self-assembly is the canonical cage architecture.",
+    )
     parser.add_argument("--count-only", action="store_true",
                         help="report what the query matches and download nothing")
     parser.add_argument("--limit", type=int, default=None,
@@ -199,6 +204,16 @@ def main() -> int:
 
     if not args.count_only and args.output is None:
         parser.error("--output is required unless --count-only is given")
+
+    if args.metals:
+        unknown = [m for m in args.metals if m not in CAGE_METALS]
+        if unknown:
+            parser.error(
+                f"{unknown} are not cage metals. Choose from {list(CAGE_METALS)}; "
+                "the set is kept in step with CAGE_METALS in "
+                "scripts/cage-create-dataset.py and src/metrics/_filters.py."
+            )
+        globals()["CAGE_METALS"] = tuple(args.metals)
 
     print(f"* Querying COD (volmin {args.volmin} A^3). "
           f"One request per {REQUEST_INTERVAL_S} s; this is not fast.", flush=True)

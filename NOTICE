@@ -1,0 +1,302 @@
+NOTICE
+
+This repository (Copyright (c) 2026 Rocío Mercado) is licensed under the MIT licence (LICENSE).
+It contains, ports or builds on the following third-party work.
+
+Each entry records where its licence statement was read, because several of these projects state
+their licence only in a README. Where an entry says a licence was not verified against the
+upstream LICENSE file, treat it as needing confirmation before redistribution.
+
+The inventory in tools/README.md is the operational companion to this file: it records pins,
+checksums, install commands and what records null when a tool is absent. This file records
+provenance and licence.
+
+------------------------------------------------------------------------------------------------
+1. GraphINVENT: MolecularAI/GraphINVENT
+   https://github.com/MolecularAI/GraphINVENT
+   Authors: Rocío Mercado, Tobias Rastemo, Edvard Lindelöf, Günter Klambauer, Ola Engkvist,
+   Hongming Chen, Esben Jannik Bjerrum. Licence: MIT ("GraphINVENT is licensed under the MIT
+   license and is free and provided as-is", its README). Archived upstream and no longer
+   maintained. Not verified against its LICENSE file.
+
+   **This repository is a descendant of that code, not merely a user of it.** Its git history
+   begins at "First commit" followed by "Removed non-GGNN implementations" and "Can preprocess and
+   train now", which are edits to the GraphINVENT codebase rather than a fresh implementation. The
+   GGNN, the breadth-first graph decoding into add/connect/terminate actions, the APD action-tensor
+   formulation, the HDF5 subgraph representation and the BlockDataLoader all originate there.
+
+   What has changed since is most of the surface: conditional generation (a virtual node seeded
+   from a ConditionEncoder, with the condition embedding concatenated to the graph embedding),
+   sparse HDF5 storage with a derived block size, int16 node counters, dative bonds and an SDF
+   corpus path, the five-job-type configuration system under config/ and experiments/, the whole
+   of src/metrics/ and src/oracles/, and the collapse of the two generators onto one base class.
+
+   Citation requested by its README:
+   - R. Mercado, T. Rastemo, E. Lindelöf, G. Klambauer, O. Engkvist, H. Chen, E. J. Bjerrum,
+     "Graph Networks for Molecular Design", Machine Learning: Science and Technology 2, 025023
+     (2021), doi:10.1088/2632-2153/abcf91.
+
+------------------------------------------------------------------------------------------------
+2. RL-GraphINVENT: olsson-group/RL-GraphINVENT
+   https://github.com/olsson-group/RL-GraphINVENT
+   Licence: MIT ("RL-GraphINVENT is licensed under the MIT license and is free and provided
+   as-is", its project page). Not verified against its LICENSE file.
+
+   The reinforcement-learning formulation in src/graphinvent/GraphGeneratorRL.py and the RL half of
+   src/graphinvent/Workflow.py derive from this work: the best-agent-so-far scheme, the augmented
+   log-likelihood / BAR loss, and the agent-versus-prior likelihood bookkeeping. This repository's
+   git history carries the commit "modified based on the RL-GraphINVENT".
+
+   The fixed RL settings in CLAUDE.md § Hyperparameters -- BAR loss with alpha 0.5, sigma 10 for
+   property-shaping and 20 for activity objectives, best agent updated every 5 learning steps,
+   200 learning steps -- are taken from this work and from the citation below rather than tuned here.
+
+   Citation:
+   - S. R. Atance, J. V. Diez, O. Engkvist, S. Olsson, R. Mercado, "De Novo Drug Design Using
+     Reinforcement Learning with Graph-Based Deep Generative Models", Journal of Chemical
+     Information and Modeling 62, 4863 (2022), doi:10.1021/acs.jcim.2c00838.
+
+------------------------------------------------------------------------------------------------
+3. MOSES medicinal-chemistry filters: molecularsets/moses
+   https://github.com/molecularsets/moses
+   Licence: MIT (MOSES).
+
+   tools/data/mcf.csv is the 22-SMARTS medicinal-chemistry filter set, committed verbatim from
+   moses/metrics/mcf.csv with its checksum recorded in tools/README.md. It is applied by
+   src/metrics/_filters.py for filter_pass_rate and, through it, quality_filtered_top10_mean.
+
+   Citation:
+   - D. Polykovskiy et al., "Molecular Sets (MOSES): A Benchmarking Platform for Molecular
+     Generation Models", Frontiers in Pharmacology 11, 565644 (2020),
+     doi:10.3389/fphar.2020.565644.
+
+------------------------------------------------------------------------------------------------
+4. Synthetic accessibility score: RDKit Contrib, SA_Score/sascorer.py
+   Licence: BSD (RDKit). No code is copied; src/metrics/ imports it from the installed RDKit at
+   $RDConfig.RDContribDir.
+
+   Citation:
+   - P. Ertl, A. Schuffenhauer, "Estimation of synthetic accessibility score of drug-like
+     molecules based on molecular complexity and fragment contributions", Journal of
+     Cheminformatics 1, 8 (2009), doi:10.1186/1758-2946-1-8.
+
+------------------------------------------------------------------------------------------------
+5. Fréchet ChemNet Distance: the `fcd` package
+   PyPI: fcd, pinned to 1.2.2. Licence: LGPL. Imported, not vendored.
+
+   Citation:
+   - K. Preuer, P. Renz, T. Unterthiner, S. Hochreiter, G. Klambauer, "Fréchet ChemNet Distance:
+     A Metric for Generative Models for Molecules in Drug Discovery", Journal of Chemical
+     Information and Modeling 58, 1736 (2018), doi:10.1021/acs.jcim.8b00234.
+
+------------------------------------------------------------------------------------------------
+6. PROTAC-Splitter: ribesstefano/PROTAC-Splitter
+   https://github.com/ribesstefano/PROTAC-Splitter
+   Licence: MIT. Pinned at commit f1920122e1aa4f1d5f3643b8e92e72e99826e43a (version 1.5.0).
+
+   Installed by tools/install.sh into its own virtual environment and invoked as a subprocess by
+   src/metrics/_components.py; no source is vendored. It decomposes a bifunctional molecule into
+   POI warhead, linker and E3 ligand, which every warhead_* metric, split_success_rate and
+   e3_recognizable_rate depend on. Its own XGBoost edge classifier is resolved from the Hugging
+   Face Hub by the package itself.
+
+   Citations:
+   - S. Ribes et al., Journal of Cheminformatics 18, 30 (2026), doi:10.1186/s13321-025-01135-9.
+   - Data: doi:10.5281/zenodo.15797310.
+
+------------------------------------------------------------------------------------------------
+7. RetroTAC: ribesstefano/RetroTAC, weights at ailab-bio/RetroTAC
+   https://github.com/ribesstefano/RetroTAC
+   Licence: MIT. Code pinned at commit 5ba851656753542d4a7f23438c033af280db9935; weights at Hub
+   revision d4bed92aa9a73ee41af49da9f9bce4d1e026a079 (27-member Caruana ensemble, RMSE 0.1320),
+   downloaded into tools/hf-cache on first use.
+
+   Installed into its own virtual environment and invoked as a subprocess by
+   src/metrics/_retrotac.py; no source is vendored. It supplies retrotac_mean, retrotac_median and
+   the whole-molecule synthesizability gate for bifunctional datasets.
+
+   Citation:
+   - S. Ribes, Y. Zhu, X. Zhu, J. Mo, M. Hudec, K. Papadopoulos, A. Patronov, R. Mercado,
+     arXiv:2610.13639.
+
+------------------------------------------------------------------------------------------------
+8. REINVENT4: MolecularAI/REINVENT4
+   https://github.com/MolecularAI/REINVENT4
+   Licence: Apache-2.0. Pinned at tag v4.8, commit 80a8d21aefd9c0d3ec806377522effb30cfca12a.
+
+   An external baseline, not part of this codebase. Installed by tools/install.sh into its own
+   interpreter, launched outside submit.py, and unreachable from any job_type. It mirrors
+   experiments/benchmark_sample_efficiency. Its generated molecules are scored by this
+   repository's own metric functions, because a baseline scored by other code is not a comparison.
+   **Not yet built**; see CLAUDE.md § Status.
+
+   Citation:
+   - H. H. Loeffler et al., "REINVENT 4: Modern AI-driven generative molecule design", Journal of
+     Cheminformatics 16, 20 (2024), doi:10.1186/s13321-024-00812-5.
+
+------------------------------------------------------------------------------------------------
+9. Saturn: schwallergroup/saturn
+   https://github.com/schwallergroup/saturn
+   Licence: Apache 2.0 (the repository ships the licence text although GitHub does not classify
+   it). Pinned at commit 0aea0ea5532d953db85cee081d4a9b7be5fdccfc.
+
+   The second external baseline, under the same terms as item 8. Saturn needs a patch this
+   repository would carry as a tracked diff: its oracles/utils.py::construct_oracle_component is a
+   hard-coded name chain with no generic subprocess component, so our oracle cannot plug in
+   unmodified. Reimplementing our objective in Saturn's own configuration language instead is not
+   permitted here, for the reason above. **Not yet built, and the patch is not written.**
+
+------------------------------------------------------------------------------------------------
+10. GuacaMol: BenevolentAI/guacamol
+    https://github.com/BenevolentAI/guacamol
+    Licence: MIT. Installed by tools/install.sh into its own interpreter, pinned to 0.5.5.
+
+    Two of its goal-directed objectives are used as benchmark tasks: Sitagliptin MPO
+    (standard_benchmarks.sitagliptin_replacement) and Deco Hop
+    (standard_benchmarks.decoration_hop). No GuacaMol source is vendored, and each task is called
+    as a single pre-composed oracle returning the benchmark's own score -- Deco Hop is an
+    arithmetic mean of four terms while this repository's score_type: continuous multiplies, so
+    decomposing it into our score components would compute a different number under the same name.
+
+    It cannot be a project dependency: it requires rdkit-pypi, a different distribution of RDKit
+    from the rdkit this project uses, which is unmaintained and has no current macOS arm64 wheel.
+
+    Citation:
+    - N. Brown, M. Fiscato, M. H. S. Segler, A. C. Vaucher, "GuacaMol: Benchmarking Models for
+      de Novo Molecular Design", Journal of Chemical Information and Modeling 59, 1096 (2019),
+      doi:10.1021/acs.jcim.8b00839.
+
+    The benchmark protocol followed -- a fixed budget of 10,000 oracle calls scored by area under
+    the top-10 mean -- is PMO's:
+    - W. Gao, T. Fu, J. Sun, C. W. Coley, "Sample Efficiency Matters: A Benchmark for Practical
+      Molecular Optimization", NeurIPS Datasets and Benchmarks (2022), arXiv:2206.12411.
+
+------------------------------------------------------------------------------------------------
+11. Benchmark activity classifiers: DRD2, JNK3, GSK3β
+    Three pickled scikit-learn models, downloaded by tools/install.sh into tools/pmo-oracles/ and
+    not redistributed here. These are the artifacts TDC's Oracle('DRD2'/'JNK3'/'GSK3B') wrap; TDC
+    is not used, so they are fetched from their original sources.
+
+    a. DRD2: MarcusOlivecrona/REINVENT, data/clf.pkl. Licence: MIT.
+       https://github.com/MarcusOlivecrona/REINVENT
+       A Gaussian-kernel SVM over FCFP6 counts, C = 2^7, gamma = 2^-6, trained on ExCAPE-DB.
+       - M. Olivecrona, T. Blaschke, O. Engkvist, H. Chen, "Molecular de-novo design through deep
+         reinforcement learning", Journal of Cheminformatics 9, 48 (2017),
+         doi:10.1186/s13321-017-0235-x.
+
+    b, c. JNK3 and GSK3β: wengong-jin/multiobj-rationale, data/jnk3/jnk3.pkl and data/gsk3/gsk3.pkl.
+       Licence: MIT.
+       https://github.com/wengong-jin/multiobj-rationale
+       Random forests over ECFP4 bit vectors, distributed with:
+       - W. Jin, R. Barzilay, T. Jaakkola, "Multi-Objective Molecule Generation using Interpretable
+         Substructures", ICML (2020).
+       The underlying models are attributed to Li, Zhang & Liu (2018).
+
+    The featurization of each was read off its own scoring code rather than from the secondary
+    literature, which has it wrong: JNK3 and GSK3β are ECFP4 bit vectors at radius 2, not the
+    ECFP6 several papers describe, and DRD2 is FCFP6 counts folded modulo 2048. Those parameters
+    are restated in every config that uses them.
+
+------------------------------------------------------------------------------------------------
+12. Organic cage precursor library
+    Supporting Information of the paper below, file cm8b03572_si_002.zip, member database.smi,
+    free of charge from the ACS website. Vendored verbatim to
+    tools/data/jelfs_cage_precursors.smi, byte-identical to the SI copy once its header is
+    stripped (sha256 3523763f42bc2b648b2c500059d1057899961df665921c47ded83c121ea916d5).
+    Licence: not separately stated; ACS Supporting Information, free to access. **Confirm reuse
+    terms before redistributing this file.**
+
+    191 precursor SMILES, each marking its reactive sites with [AsH2] as a placeholder.
+    scripts/cage-build-from-precursors.py substitutes the placeholder and assembles Tri4Di6 [4+6]
+    imine cages into data/datasets/cage_organic/.
+
+    **Cite it for the precursor library and for nothing else.** This repository does not use the
+    paper's 63,472-cage database (which that SI does not contain), its shape-persistence,
+    cavity-size or symmetry models -- the paper's actual contribution -- or its create_structs.py,
+    which targets the 2018 stk API and does not run against current stk. The assembly is ours.
+
+    The paper's central finding is a caveat this repository is obliged to carry: most hypothetical
+    organic cages are not shape persistent, so a corpus assembled from these precursors is a
+    corpus of constructible cage graphs, most of which would collapse if built.
+
+    Citation:
+    - L. Turcani, R. L. Greenaway, K. E. Jelfs, "Machine Learning for Organic Cage Property
+      Prediction", Chemistry of Materials 31, 714 (2019), doi:10.1021/acs.chemmater.8b03572.
+
+------------------------------------------------------------------------------------------------
+13. Crystallography Open Database (COD)
+    https://www.crystallography.net/cod/
+    Licence: public domain. "All data on this site have been placed in the public domain by the
+    contributors." Users are still asked to acknowledge the original depositors, which this entry
+    and the citation below do.
+
+    scripts/cod-fetch-cages.py queries its REST API and downloads candidate CIFs; no COD data is
+    redistributed in this repository. It is the structural source for both cage corpora.
+
+    Citation:
+    - S. Gražulis et al., "Crystallography Open Database (COD): an open-access collection of
+      crystal structures and platform for world-wide collaboration", Nucleic Acids Research 40,
+      D420 (2012), doi:10.1093/nar/gkr900.
+
+------------------------------------------------------------------------------------------------
+14. Batt-SLM repository assets, and PiNet2: Teoroo-CMC/Batt-SLM
+    https://github.com/Teoroo-CMC/Batt-SLM
+    Licence: as published by the upstream repository; not separately verified here.
+
+    scripts/download_data.py --source battslm fetches the corpora, reference sets and property
+    scripts; scripts/battslm-create-dataset.py and scripts/battp30k-create-dataset.py build the
+    battery datasets from them. Nothing is redistributed. PiNet2's loader scripts come with these
+    assets; the model itself is **not installed** and no code reaches for it.
+
+    The battery program reconstructs the workflow of the source work, whose Supporting Information
+    is at manuscript/nn6c06255_si_001.pdf and whose main text is at
+    research.chalmers.se/publication/553200.
+
+------------------------------------------------------------------------------------------------
+15. Data sources fetched by scripts/download_data.py, none redistributed here
+    Each is pinned and checksummed into data/raw/*/MANIFEST.json.
+
+    a. TPD-DB, the targeted-protein-degradation database.
+       https://tpddb.idrblab.net/ — bulk tab-separated downloads. The only bioactivity source
+       wired into this repository. Licence: as published by the upstream resource; not verified.
+    b. ZINC250k, the standard 249,455-molecule drug-like subset, used for the molecular-glue prior
+       and as the benchmark's starting corpus.
+    c. PROTAC-Splitter's Zenodo data archive, doi:10.5281/zenodo.15797310 (item 6).
+
+------------------------------------------------------------------------------------------------
+16. AutoDock Vina and meeko — optional, no experiment declares a docking oracle yet
+    Licence: Apache 2.0. PyPI `vina` and `meeko`; conda-forge on aarch64. Not pinned.
+    src/oracles/_vina.py shells out to them; no source is vendored.
+
+    Citation:
+    - J. Eberhardt, D. Santos-Martins, A. F. Tillack, S. Forli, "AutoDock Vina 1.2.0: New Docking
+      Methods, Expanded Force Field, and Python Bindings", Journal of Chemical Information and
+      Modeling 61, 3891 (2021), doi:10.1021/acs.jcim.1c00203.
+
+------------------------------------------------------------------------------------------------
+17. ESM-2 — recorded, not installed, and no code reaches for it
+    esm2_t33_650M_UR50D, loaded through `transformers` when the *_conditional_esm2 experiments are
+    built. Licence: MIT.
+    - Z. Lin et al., "Evolutionary-scale prediction of atomic-level protein structure with a
+      language model", Science 379, 1123 (2023), doi:10.1126/science.ade2574.
+
+------------------------------------------------------------------------------------------------
+18. Core runtime dependencies
+    Declared in pyproject.toml and pinned in uv.lock, which are the single source of truth.
+    PyTorch (BSD-3-Clause), RDKit (BSD-3-Clause), NumPy (BSD-3-Clause), h5py (BSD-3-Clause),
+    PyYAML (MIT), tqdm (MPL-2.0 and MIT), scikit-learn (BSD-3-Clause), matplotlib (PSF-based),
+    TensorBoard (Apache-2.0), and in the optional extras XGBoost (Apache-2.0) and fcd (item 5).
+    Licences as stated by each project; not individually verified against their LICENSE files.
+    The container is built with Apptainer (Apache 2.0).
+
+------------------------------------------------------------------------------------------------
+19. Written here from the primary literature, not third-party code
+
+    Listed for completeness, because they look like vendored data and are not.
+    - tools/data/e3_binder_cores.smarts: four SMARTS, one per recognized E3-ligase-binder
+      pharmacophore, each carrying its citation in the file (Ito et al., Science 327, 1345 (2010);
+      Fischer et al., Nature 512, 49 (2014); Buckley et al., JACS 134, 4465 (2012); Galdeano et
+      al., J. Med. Chem. 57, 8657 (2014); Vassilev et al., Science 303, 844 (2004); Ohoka et al.,
+      J. Biol. Chem. 292, 4556 (2017)).
+    - tools/data/cpi_logistic_coefficients.txt: the chelation-propensity coefficients, with their
+      provenance in tools/data/cpi_logistic_PROVENANCE.json.

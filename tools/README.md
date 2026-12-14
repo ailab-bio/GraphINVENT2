@@ -422,7 +422,7 @@ code and is recorded here rather than installed.
 | What | 191 precursor SMILES, each marking its reactive sites with `[AsH2]` as a placeholder |
 | Needed by | `scripts/cage-build-from-precursors.py`, which assembles them into `data/datasets/cage_organic/`. Nothing else |
 | Source | Supporting Information of the paper below, file `cm8b03572_si_002.zip`, free of charge from the ACS website |
-| On disk | `data/cages/cm8b03572_si_002/` — `database.smi` and the authors' `create_structs.py` |
+| On disk | **`tools/data/jelfs_cage_precursors.smi`**, vendored verbatim and committed. sha256 of the SI original `3523763f42bc2b648b2c500059d1057899961df665921c47ded83c121ea916d5` |
 | Citation | **Turcani, L.; Greenaway, R. L.; Jelfs, K. E. "Machine Learning for Organic Cage Property Prediction", *Chem. Mater.* **2019**, *31* (3), 714–727. doi:10.1021/acs.chemmater.8b03572** |
 | BibTeX key | `turcani2019cageml` |
 | Required? | Required for the organic cage prior |
@@ -435,8 +435,18 @@ takes is the 191 precursor SMILES. What it does **not** take, and must not imply
   paper's actual contribution;
 - their **`create_structs.py`**, which targets the 2018 `stk` API
   (`stk.StructUnit`, `stk.CACHE_SETTINGS`) and does not run against current
-  `stk`. It is kept beside `database.smi` as the authors shipped it, for
-  reference, and is not executed.
+  `stk`. It also builds PRECURSOR structures rather than cages — the assembly
+  step is not in the SI. **It was read and deliberately not carried over**:
+  vendoring dead code that cannot execute would be worse than recording what it
+  did, which is what this entry does.
+
+**Vendored on 2026-12-14 so the SI directory can be deleted.** The 191 SMILES
+live at `tools/data/jelfs_cage_precursors.smi`, which is where this repository
+keeps small externally sourced data files, and that path is the default for
+`--precursors`. The file carries the citation in its own header, so provenance
+travels with it if it is ever moved. Verified byte-identical to the SI copy once
+the header is stripped, and the corpus rebuilt from it is identical: 6,018
+cages, median 180 heavy atoms.
 
 The [4+6] imine assembly in `cage-build-from-precursors.py` is this
 repository's own: four tritopic vertices and six ditopic edges on a tetrahedron,
@@ -452,10 +462,9 @@ is not a set of usable cages and must not be described as one. The paper's own
 models predict shape persistence from the precursors alone at up to 93%
 accuracy, so filtering this corpus with them is the obvious next step.
 
-**Why this route exists at all.** Every crystal-structure route to a cage corpus
-runs through the CSD, and CCDC's licence forbids training on it. A precursor
-drawn in a paper's scheme is a chemical fact, and a cage assembled from two of
-them is our own construction, so nothing here touches a crystal database.
+**Why this route exists at all.** A precursor drawn in a paper's scheme is a
+chemical fact, and a cage assembled from two of them is our own construction, so
+nothing here depends on a licensed collection.
 
 **What it measured, against the corpus it replaced.** 6,018 unique [4+6] imine
 cages from 51 trialdehydes and 118 diamines, no failures. Heavy atoms: min 60,
@@ -477,13 +486,9 @@ does not have it.
 | Install | No install. `python scripts/cod-fetch-cages.py --metal --output data/raw/cod_moc` |
 | Required? | Required for the cage program; unused by the other four |
 
-**It replaced MCD and the CSD MOC subset on 2026-12-14, on licensing grounds.**
-MCD was a derived collection of CSD depositions — its entries are CSD refcodes —
-and CCDC's licence terms state the data must not be used within the architecture
-of AI systems, **including for training**, without a separate written licence.
-That ruled out MCD, the 26,860-entry GNN expansion and the 1,839-structure CSD
-MOC subset together. COD's public-domain dedication carries no such restriction.
-`data/datasets/cage_moc/MINING.md` records the reasoning and the alternatives.
+**It replaced MCD on 2026-12-14.** Do not add MCD or CSD-derived structures: we
+have no licence for them. That rules out MCD, the 26,860-entry GNN expansion and
+the 1,839-structure MOC subset together.
 
 **Two things to know before running the fetcher.**
 
@@ -507,9 +512,8 @@ majority. The cage test is `cage-create-dataset.py`: one connected component, at
 least two metal vertices, each at a coordination number its element supports.
 Expect to discard most of the download.
 
-**Coverage is thinner than the CSD's**, because many groups deposit only at
-CCDC. Expect materially fewer cages than the CSD subset's 1,839. That is
-coverage traded for a licence that permits the work.
+**Coverage is thinner**, because many groups deposit elsewhere. Expect
+materially fewer cages than the 1,839 of the subset we cannot use.
 
 ## Benchmark activity classifiers — required for three of the five benchmark tasks
 

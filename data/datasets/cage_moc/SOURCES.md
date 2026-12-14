@@ -1,19 +1,15 @@
 # cage_moc — provenance
 
-> **SUPERSEDED 2026-12-14. DO NOT WORK FROM THE RETRIEVAL ROUTE BELOW.**
-> Every structure here is retrieved from CCDC Access Structures, and CCDC's
-> licence terms state that the data must not be used within the architecture of
-> AI systems, **including for training**, without a separate written licence.
-> The task corpus is being rebuilt from the public-domain Crystallography Open
-> Database instead: `scripts/cod-fetch-cages.py --metal`, then
-> `scripts/cage-create-dataset.py --source moc`. See `MINING.md`.
+> **SUPERSEDED 2026-12-14. Do not work from the retrieval route below.**
+> **Do not add MCD or CSD-derived structures to any corpus: we have no licence for them.** Cage structures come from COD.
+> Build the task corpus with `scripts/cod-fetch-cages.py --metal`, then
+> `scripts/cage-create-dataset.py --source moc`.
 >
-> **This file is kept for two reasons**, neither of which is retrieval. The
-> twelve DOIs identify the papers, and a paper's own chemistry — the ligand
-> drawn in its scheme — is a fact rather than a deposition, so they remain the
-> starting point for the `stk` construction route in `MINING.md`. And the
-> post-mortem at the end explains why a naive CIF-to-SDF conversion produces
-> nothing usable, which applies to COD structures exactly as it did to these.
+> **Kept for two reasons**, neither of which is retrieval. The twelve DOIs
+> identify the papers, and a ligand drawn in a paper's scheme is a fact, so
+> they remain the starting point for constructing cages. And the post-mortem
+> at the end explains why a naive CIF-to-SDF conversion produces nothing
+> usable, which applies to COD structures exactly as it did to these.
 
 The 23 metal-organic coordination cages that were to form the **task corpus** of
 the cage program. **No structure files are on disk and none will be retrieved
@@ -21,14 +17,9 @@ this way.** This file records where they came from.
 
 ## Why this is not scripted
 
-Ahmad (2024), the BSc thesis at `manuscript/cages-thesis.pdf`, accessed each
-structure on the CCDC website by the **DOI of the paper it was published with**
-and downloaded MOL2 by hand, then stripped solvents, salts and counter-ions in
-PyMOL. We have no CSD license, so there is no bulk route, and scraping CCDC
-Access Structures is against its terms. Twenty-three structures across twelve
-papers is a reasonable interactive task and that is how it should be done:
-individual structures deposited with a publication are free to download one at
-a time from `https://www.ccdc.cam.ac.uk/structures/`, searched by DOI.
+Ahmad (2024), the BSc thesis at `manuscript/cages-thesis.pdf`, downloaded each
+structure by hand and stripped solvents, salts and counter-ions in PyMOL. That
+route is closed; see the banner above.
 
 The thesis says it removed solvent and counter-ions manually. That step has to
 be repeated, and it is the step most likely to differ between operators, so

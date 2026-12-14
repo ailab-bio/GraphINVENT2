@@ -21,6 +21,7 @@ The rest answer different questions, and you need none of them to run a job:
 | **[manuscript/experiment-plan.md](manuscript/experiment-plan.md)** | the science. What we are running and why |
 | **[CONTRIBUTING.md](CONTRIBUTING.md)** | the conventions. Code style and what to run before you commit. Nothing runs automatically on `git commit`: there is no formatter, no linter and no hook |
 | **[tools/README.md](tools/README.md)** | the external dependencies. What each is, which metrics need it, its pin, and what records null without it |
+| **[NOTICE](NOTICE)** | the third-party work this repository contains, ports or builds on, with licences and the citations each asks for |
 
 The walkthroughs in **[tutorials/](tutorials/)** are one per job type, each runnable end to end on a
 laptop CPU in a few minutes.

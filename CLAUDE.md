@@ -299,7 +299,7 @@ inconsistency to tidy up; write it down in each `instructions.md`.
 | PROTAC | `protac_transfer/transfer_arm` | the synthetic library's 1,298,401 recombinations buy a better starting point than the 21,407 real degraders alone, and `protac_goal_directed` additionally runs a scratch-vs-transfer comparison on all three targets, so both checkpoints are built and `scratch_control` stays the control rather than the starting point. Seed 1 is the designated checkpoint; the seed 2 and 3 arms exist for Table 2's interval |
 | MG | `mg_transfer/transfer_arm` | ZINC250k is too far from glue chemistry to use directly. Measured: of `tpddb_glue`'s 2,538 Murcko scaffolds, 10 appear in a 25,000-molecule ZINC sample, median maximum ECFP4 Tanimoto 0.287, nothing above 0.6 |
 | battery | `battery_prior/prior_battslm` | prior and downstream share one corpus, so there is no transfer step to start from |
-| cage | `cage_transfer/transfer_arm` | metal-organic cages are too few to train a model of any kind, so the prior learns macrocyclic and cage topology from metal-free structures and the transfer arm supplies the coordination chemistry. This is the widest base-to-task ratio in the project and the from-scratch control is expected to fail outright rather than merely do worse — which is the result, not a defect. **Both corpora were dropped on 2026-12-14 over CSD licensing and are being rebuilt from the public-domain COD**, so the ratio is unknown; it does not learn that topology at the right size, see below |
+| cage | `cage_transfer/transfer_arm` | metal-organic cages are too few to train a model of any kind, so the prior learns macrocyclic and cage topology from metal-free structures and the transfer arm supplies the coordination chemistry. This is the widest base-to-task ratio in the project and the from-scratch control is expected to fail outright rather than merely do worse — which is the result, not a defect. **Both corpora are being rebuilt from the public-domain COD**, so the ratio is unknown; it does not learn that topology at the right size, see below |
 | surfactant | `surfactant_prior/prior_surfactant` | prior and downstream share one corpus, as for battery, so there is no transfer step to start from |
 
 **Every goal-directed experiment carries exactly one baseline arm, virtual screening.** The
@@ -404,19 +404,17 @@ binding sites, enclosed volume — carrying over to cages that happen to have me
 claim that the prior knew anything about iron.
 
 **BOTH CAGE CORPORA WERE DROPPED ON 2026-12-14 AND NEITHER NUMBER BELOW IS CURRENT.** The prior
-trained on MCD, a derived collection of CSD depositions whose entries are CSD refcodes, and the task
-corpus was to come from CCDC Access Structures. CCDC's licence terms state that the data must not be
-used within the architecture of AI systems, **including for training**, without a separate written
-licence, so every CSD-derived route is out: MCD, the 26,860-entry GNN expansion, and the
-1,839-structure CSD MOC subset alike. The 95 MB of CSD-derived data has been deleted from disk.
+trained on MCD. **Do not add MCD or CSD-derived structures: we have no licence for them.** That also
+rules out the 26,860-entry GNN expansion and the 1,839-structure MOC subset, and the 95 MB already
+on disk was deleted.
 **Both corpora now come from the Crystallography Open Database**, which is public domain;
 `scripts/cod-fetch-cages.py` fetches candidates and `scripts/cage-create-dataset.py --source organic`
 and `--source moc` convert them. `data/datasets/cage_moc/MINING.md` records the reasoning, the
 alternatives considered and the Jelfs Cage Database as a second candidate for the prior.
 
 **What is not yet known, and must be measured before this section can be rewritten:** how many
-discrete cages COD actually yields. COD is smaller than the CSD and thinner on metal-organics, since
-many groups deposit only at CCDC, so expect materially fewer than 1,839. Until the fetch and
+discrete cages COD actually yields. It is thinner on metal-organics, since many groups deposit
+elsewhere, so expect materially fewer than 1,839. Until the fetch and
 conversion have run, the cage program has **no corpus of either kind** and no number here should be
 quoted.
 

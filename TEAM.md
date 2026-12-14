@@ -21,7 +21,7 @@ one split set, one prior.
 | PROTAC | bifunctional degraders | `protac_enumerated` (1,298,401, **not built**), `tpddb_protac` (21,407), `tpddb_protac_cond` | |
 | MG | molecular glues | `zinc250k` (249,455), `tpddb_glue` (5,210), `tpddb_glue_cond` | |
 | battery | electrolyte solvents | `battslm` (115,714), `battp30k` (29,519) | |
-| cage | metal-organic coordination cages | **both corpora dropped 2026-12-14 over CSD licensing; rebuilding from the public-domain COD** | |
+| cage | metal-organic coordination cages | **both corpora being rebuilt from the public-domain COD** | |
 | surfactant | amphiphiles: anionic, cationic and nonionic | `surfactant` (**in-house, not on disk**) | |
 
 PROTAC is the largest program and the only one with six experiments; cage is the smallest in data
@@ -111,12 +111,13 @@ job raises or has no input; the blocker is named so nobody rediscovers it.
 ### cage — three experiments, 0 jobs
 
 Nothing exists yet: no `cage_prior`, `cage_transfer` or `cage_goal_directed` directory, and as of
-2026-12-14 **no corpus of either kind either.** Both were CSD-derived and were dropped on licensing
-grounds — CCDC's terms forbid using the data to train — and 95 MB of it was deleted from disk. The
+2026-12-14 **no corpus of either kind either** -- the previous ones were dropped for want of a
+licence and deleted. The
 replacement route is the public-domain COD: `scripts/cod-fetch-cages.py` fetches candidates and
 `scripts/cage-create-dataset.py --source organic|moc` converts them. **Nobody has run it, so the
 first question this program has to answer is how many discrete cages COD actually yields**, which
-decides whether the program is viable at all. Expect materially fewer than the CSD would have given.
+decides whether the program is viable at all. Expect materially fewer than the licensed collection
+would have given.
 
 Two things carry over regardless. Before the transfer arm is worth running, `cage_prior` must
 report its heavy-atom distribution against the cage corpus's — on the old corpus only 1.20% reached
