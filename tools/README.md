@@ -415,6 +415,57 @@ code and is recorded here rather than installed.
 
 ---
 
+## Jelfs cage precursor library — required for the organic cage prior
+
+| | |
+|---|---|
+| What | 191 precursor SMILES, each marking its reactive sites with `[AsH2]` as a placeholder |
+| Needed by | `scripts/cage-build-from-precursors.py`, which assembles them into `data/datasets/cage_organic/`. Nothing else |
+| Source | Supporting Information of the paper below, file `cm8b03572_si_002.zip`, free of charge from the ACS website |
+| On disk | `data/cages/cm8b03572_si_002/` — `database.smi` and the authors' `create_structs.py` |
+| Citation | **Turcani, L.; Greenaway, R. L.; Jelfs, K. E. "Machine Learning for Organic Cage Property Prediction", *Chem. Mater.* **2019**, *31* (3), 714–727. doi:10.1021/acs.chemmater.8b03572** |
+| BibTeX key | `turcani2019cageml` |
+| Required? | Required for the organic cage prior |
+
+**CITE IT FOR THE PRECURSOR LIBRARY, AND FOR NOTHING ELSE.** What this repository
+takes is the 191 precursor SMILES. What it does **not** take, and must not imply:
+
+- their **63,472-cage database**, which is not in this SI;
+- their **shape-persistence, cavity-size and symmetry models**, which are the
+  paper's actual contribution;
+- their **`create_structs.py`**, which targets the 2018 `stk` API
+  (`stk.StructUnit`, `stk.CACHE_SETTINGS`) and does not run against current
+  `stk`. It is kept beside `database.smi` as the authors shipped it, for
+  reference, and is not executed.
+
+The [4+6] imine assembly in `cage-build-from-precursors.py` is this
+repository's own: four tritopic vertices and six ditopic edges on a tetrahedron,
+twelve imine condensations, written as a molecular graph.
+
+**THE CAVEAT THE PAPER OBLIGES US TO CARRY.** Its central finding is that **most
+hypothetical organic cages are not shape persistent** — they collapse, and a
+collapsed cage has no intrinsic porosity. Shape persistence is a property of the
+3D structure and cannot be read off a graph, so `cage_organic` is a corpus of
+**constructible cage graphs, a majority of which would collapse if built**. For
+a generative prior over topology that is arguably the right training signal; it
+is not a set of usable cages and must not be described as one. The paper's own
+models predict shape persistence from the precursors alone at up to 93%
+accuracy, so filtering this corpus with them is the obvious next step.
+
+**Why this route exists at all.** Every crystal-structure route to a cage corpus
+runs through the CSD, and CCDC's licence forbids training on it. A precursor
+drawn in a paper's scheme is a chemical fact, and a cage assembled from two of
+them is our own construction, so nothing here touches a crystal database.
+
+**What it measured, against the corpus it replaced.** 6,018 unique [4+6] imine
+cages from 51 trialdehydes and 118 diamines, no failures. Heavy atoms: min 60,
+median **180**, 99th percentile 340, max 436, and **54.5% reach the 172-atom
+minimum of the real cage corpus against MCD's 1.20%**. That is the size-regime
+problem CLAUDE.md records as possibly fatal to the cage prior, and this corpus
+does not have it.
+
+---
+
 ## COD, the Crystallography Open Database — required for both cage corpora
 
 | | |
