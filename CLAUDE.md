@@ -113,17 +113,13 @@ The RL settings are fixed: BAR loss with `alpha = 0.5`, `sigma = 10` for propert
 and `20` for activity objectives, best agent updated every 5 learning steps, 200 learning steps, and
 a score of zero for invalid, improperly terminated and duplicate molecules.
 
-**The molecules-per-learning-step figure is unresolved and this paragraph used to assert a number
-the code does not use.** It read "1,000 molecules per learning step" until 2026-12-14, while every
-`rl_batch_size` in the repository is **256** and always has been — 42 of 42 campaigns, across all
-five programs and the benchmark. One of the two is wrong and fixing it is a hyperparameter decision,
-so neither was changed: raising the configs to 1,000 would quadruple the cost of every campaign and
-change every result, and lowering the prose silently would discard a figure taken from prior work.
-The number in force is 256, which is what the configs run and what the derived walltimes assume.
-**Resolve it before any campaign is reported**, and record which source won. The same edit should
-settle [Configuration](#configuration)'s claim that `rl_batch_size` is "set per experiment": it is
-uniform at 256 everywhere, so it is a constant that happens to live at the experiment layer, which
-`check-experiments.py` requires it to.
+**Molecules per learning step is 256, settled 2026-12-14.** This paragraph read "1,000 molecules
+per learning step" until then, while every `rl_batch_size` in the repository is 256 and always has
+been — 42 of 42 campaigns. The maintainer settled it at **256**, which is what the configs run and
+what the derived walltimes assume; the 1,000 came from prior work and is not what this project
+uses. `rl_batch_size` is therefore a constant that lives at the experiment layer because
+`check-experiments.py` requires a goal-directed job to name it, not because any experiment varies
+it.
 
 `max_n_nodes` is the exception, because the data sets it rather than anyone choosing it: take the 99th
 percentile heavy-atom count of the dataset and record the number. Measured values are 108 for the
@@ -361,17 +357,43 @@ consistency rather than necessity.
 graph-based model matches a SMILES-based one at the same task. Saturn
 (`github.com/schwallergroup/saturn`, Apache 2.0) asks whether it matches a model built specifically
 for **sample efficiency**, which is the sharper comparison for any claim indexed on an oracle
-budget — and every budget metric in this document is. Both are scored by this repository's own
-metric functions through `evaluate_external_sample`, and both mirror the benchmark task for task,
-with fairness conditions their `submit_*.py` asserts rather than documents.
+budget — and every budget metric in this document is.
 
-The two differ in one respect that matters for auditability. REINVENT4 has an `ExternalProcess`
-scoring component upstream, so our oracle plugs in with no change to the tool. Saturn does not:
-`oracles/utils.py::construct_oracle_component` is a hard-coded name chain with no generic
-subprocess component, so Saturn needs a patch adding one. That patch lives in this repository as a
-tracked diff applied at the pinned commit, and reimplementing our objective in Saturn's own
-configuration language instead is not permitted, for the reason this section already gives: a
-baseline scored by other code is not a comparison.
+**REINVENT4 is run here; Saturn is quoted.** Decided 2026-12-15 after checking what each has
+published, and the two differ:
+
+- **REINVENT4 has no PMO entry.** The leaderboard's "REINVENT" is the older SMILES RNN, which PMO
+  ranks 2 of 29 at a sum of AUC top-10 near 14.0. The only REINVENT4 top-10 AUC figures found are
+  on another paper's own low-budget protocol, not PMO's. A v4 comparison therefore has to be run,
+  and `reinvent4_benchmark` is a real experiment rather than a fallback.
+- **Saturn has published PMO numbers, at a budget of 1,000 oracle calls and not 10,000.** Its own
+  reproduction config sets `oracle.budget = 1000` for the PMO part and reserves 10,000 for the
+  constrained-synthesizability part. Quoting it therefore requires comparing at 1k.
+
+**So `auc_top10_at_1k` is reported alongside `auc_top10`**, integrating the top-10 mean over the
+first 1,000 oracle calls. The trajectory already checkpoints there -- `checkpoint_oracle_counts` is
+`[1000, 5000]` -- so this is a second integration over data already collected, not a second run.
+Quote Saturn against the 1k figure and never against the 10k one.
+
+The carve-out below, decided 2026-12-14, still governs what may be quoted at all. This is the one place where "a baseline scored by other code is not a comparison" does
+not apply, and the carve-out is narrow enough to state exactly: it holds only when the oracle
+artifact and the protocol are identical and that identity has been verified. It has been. TDC's
+oracle module, which is what the PMO leaderboard was computed with, featurizes DRD2 as
+`GetMorganFingerprint(mol, 3, useCounts=True, useFeatures=True)` folded modulo 2048 and JNK3 and
+GSK3β as `GetMorganFingerprintAsBitVect(mol, 2, nBits=2048)`, each scored by
+`predict_proba(...)[:, 1]` — which is what this repository's configs declare, and what its
+`SklearnOracle` was verified to reproduce bit-for-bit over 300 ZINC molecules. Same artifact, same
+featurization, same budget, same metric.
+
+**What that costs is the rest of the table.** A published number carries only what its paper
+reported, so the external arms have `auc_top10` and no diversity, no triage, no quality-filtered
+score. Say so rather than leaving a reader to assume those columns were simply omitted.
+
+**And the run count is not free.** Published numbers for the same method move between papers
+because the number of independent runs differs — PMO reports REINVENT over 5 runs and Augmented
+Memory reports it over 10, and their figures differ. Every quoted number therefore carries its
+source and its run count, and where two sources report the same baseline both are given so the
+spread is visible.
 
 **There is no external prior arm.** The distribution-matching question — does a graph model match a
 SMILES model at unconditional generation — was previously asked of three `reinvent4_<program>_prior`
@@ -505,9 +527,9 @@ config structure, and is never reachable from `submit.py` or from a `job_type`. 
 fairness conditions in machine-readable form: the mirrored job, the prior's split directory, the
 oracle block, the oracle-call budget, the sample size and the seeds. The launcher asserts each
 against the mirrored job's `results/config.resolved.yaml` and refuses to run on a mismatch, so the
-fairness conditions are a check rather than a paragraph. Generated molecules are scored by this
-repository's own metric functions through `evaluate_external_sample`, because a baseline scored by
-other code is not a comparison.
+fairness conditions are a check rather than a paragraph. **These two directories are needed only if
+the published-numbers route above fails** — if a baseline turns out to have no comparable published
+figure at the right budget, it is run here and scored by this repository's own metric functions.
 
 There is no external transfer arm, because comparing two different fine-tuning mechanisms measures
 the other tool's implementation rather than anything about GraphINVENT2, and the transfer claim
@@ -790,7 +812,9 @@ while `conditioning` is unset are an error, not a silent drop to an unconditiona
 
 Every metric has exactly one implementation and it lives in `src/metrics/`. Do not compute a metric
 inline anywhere else. A sample from an external model is scored by the same functions:
-`evaluate_external_sample` takes a `.smi` path and computes the core table, FCD, the triage stack and
+`evaluate_external_sample`, **which is specified and not implemented and is needed only if an
+external baseline has to be run rather than quoted**, takes a `.smi` path and computes the core
+table, FCD, the triage stack and
 the component metrics exactly as `evaluate_generation` does. It differs in one respect and it is the
 one that matters: novelty's reference corpora cannot be discovered by walking a checkpoint lineage,
 because there is no checkpoint, so they are passed explicitly and **asserted equal** to those of the
@@ -1198,6 +1222,7 @@ recorded in `metrics.json`, results are cached on disk by model, and the sensiti
 |---|---|
 | `best_at_<1k\|5k\|10k>`, `top10_mean_at_<...>`, `top100_mean_at_<...>` | oracle score statistics at fixed budgets |
 | `auc_top10` | area under top-10 mean against oracle calls, up to 10,000 |
+| `auc_top10_at_1k` | the same integral over the first 1,000 calls. Reported because Saturn's published PMO numbers are at a 1,000-call budget and the 10,000-call figure is not comparable to them |
 | `vs_baseline_top10_at_<...>` | the same top-10 mean for B molecules drawn uniformly at random from a declared screening library, same oracle, same seeds |
 | `vs_delta_top10_at_<...>` | generative minus virtual screening, the headline comparison |
 | `r4_baseline_top10_at_<...>` | the same top-10 mean for the mirrored REINVENT4 run, same oracle, same budget, same seeds. **`benchmark_sample_efficiency` only**; null with its reason everywhere else, since no program carries an external arm |
@@ -1850,6 +1875,18 @@ document and the code, in dependency order.
   whose replicates disagree sharply is raised rather than averaged.
 - **DC-200, DN-218, VISC-664 and MP-4K, the molecule lists.** Four of the five
   property datasets the paper fits surrogates on are not in the public release.
+  **Re-checked 2026-12-14 against the downloaded files, because the expectation
+  that they are labelled subsets of Batt-SLM is a natural one and is wrong.**
+  The three CSVs on disk carry these columns and no others:
+  `SolvFunc-87.csv` and `Features-NoF.csv` have `DN_Pred (kcal/mol)` and
+  `DC_Pred` for 87 and 46 molecules, and `KBS-409.csv` has `SAScore` and no
+  property at all. **No file on disk has a viscosity column**, the donor-number
+  and dielectric columns are `_Pred` — outputs of the unreleased models, not
+  measurements — and 87 and 46 rows are not 218 and 200. `Batt-SLM.smi` is
+  SMILES only. So the named datasets are subsets of Batt-SLM in the sense that
+  their molecules are drawn from it, but **which molecules, and with what
+  measured values, is what was not released**, and that is exactly the part a
+  surrogate needs.
   Verified against the complete upstream file tree, 2026-10-25: of 39
   non-checkpoint files, the only experimental labels are `RX-392.csv` with 392
   rows of redox potentials and the fitted CPI coefficients. Dielectric constant

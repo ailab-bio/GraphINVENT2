@@ -1,0 +1,17 @@
+# The sampling job that ends this experiment; nothing is reported from the
+# training job. For this program the headline is not the usual core table but
+# whether the generated graphs are cages at all: read `validity` beside the
+# `assembles` stage rate, which tests one connected component with at least two
+# metal vertices at supported coordination numbers.
+job_type: generate
+sample_mode: generate
+dataset_dir: cage_organic
+pretrained_model_path: experiments/cage_prior/jobs/prior_cages/checkpoints/model_restart_40.pth
+n_samples: 10000
+batch_size: 250
+device: cuda
+seed: 1
+slurm:
+  time: "04:00:00"
+  memory: 38G
+  gpus: 1

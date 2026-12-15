@@ -1,0 +1,21 @@
+job_type: preprocess
+# Built by:
+#   python scripts/cage-build-from-precursors.py \
+#       --output data/datasets/cage_organic/cage_organic.smi
+# No download, no crystal database: the precursors are a published library and
+# the assembly is ours. See data/datasets/cage_organic/SOURCES.md.
+smiles_file: data/datasets/cage_organic/cage_organic.smi
+dataset_dir: cage_organic
+max_n_nodes: 440
+train_frac: 0.8
+valid_frac: 0.1
+batch_size: 1000
+# WALLTIME DERIVED, NOT MEASURED. Procedure, the 1.5x margin and the
+# CPU-extrapolation caveat: RUN.md, "The walltime estimation procedure".
+# Derivation:
+#   6,018 molecules x 45 ms, scaled by median 180 heavy atoms against zinc250k's 23
+#   = 2.1 h x 1.5 -> 4 h
+slurm:
+  time: "04:00:00"
+  memory: 19G
+  gpus: 0

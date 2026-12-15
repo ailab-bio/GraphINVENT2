@@ -88,7 +88,7 @@ property_window:
 #    is written here, which is the safe case; an externally fitted pickle does
 #    not.
 #
-# 3. THE TRANSFORM, WHICH IS DELIBERATELY LEFT UNSET AND IS NOT OPTIONAL.
+# 3. THE TRANSFORM, NOW SET, AND NOT OPTIONAL.
 #    pCMC is a regression output on an unbounded scale and every score
 #    component reaching the composite must be a desirability in [0, 1]. Since
 #    2026-11-15 an oracle with no declared transform that returns a value
@@ -98,22 +98,35 @@ property_window:
 #    whole range collapsed to one value, and the BAR loss expressed no
 #    preference between molecules.
 #
-#    So this job will refuse to start until the block below is filled in, which
-#    is the intended behavior and not a defect. Fill it from the MODEL'S OWN
-#    LABEL RANGE rather than from a textbook: take the minimum and maximum pCMC
-#    in its training table and set `low` and `high` to them, so the score is
-#    linear in pCMC across exactly the range the model resolves. Record the two
-#    numbers and their source here when you do.
+#    It is `clipped_linear` from 0 to 8, the range the maintainer gives for pCMC
+#    in -log10(mol/L). Confirm it against the model's own label table when the
+#    model arrives: if the labels span a narrower range, this transform is
+#    flatter than it should be where it matters.
 oracles:
   pcmc:
     type: sklearn
     path: data/surrogates/surfactant_pcmc.pickle
     output: predict
     direction: maximize
-    # transform:
-    #   type: clipped_linear
-    #   low: <minimum pCMC in the model's training table>
-    #   high: <maximum pCMC in the model's training table>
+    # ============================================================
+    # REVISIT THIS RANGE WHEN THE pCMC MODEL ARRIVES. It is 0 to 8 on the
+    # maintainer's recollection, not from the model's label table, and it is
+    # the single number most likely to be wrong in this experiment.
+    # ============================================================
+    #
+    # SET 2026-12-14: pCMC spans 0 to 8 in -log10(mol/L), higher being more
+    # surface-active. 0 maps to a desirability of 0 and 8 to 1, linearly in
+    # pCMC across the stated range.
+    #
+    # CONFIRM AGAINST THE MODEL'S OWN LABEL TABLE when it arrives. If its
+    # training labels span a narrower range -- say 1.5 to 5.5, which is where
+    # most characterized surfactants sit -- then this transform wastes most of
+    # its output range and the reward is flatter than it should be in the region
+    # that matters. Widening is safe, narrowing is the thing to check.
+    transform:
+      type: clipped_linear
+      low: 0.0
+      high: 8.0
 
 # NO EVALUATION ORACLE AND NO `surrogate_training_set`, so
 # `eval_oracle_top10_mean` and `top100_outside_domain_rate` are categorized

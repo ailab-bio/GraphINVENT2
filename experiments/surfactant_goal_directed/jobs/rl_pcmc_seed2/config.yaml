@@ -10,15 +10,14 @@ pretrained_model_path: experiments/surfactant_prior/jobs/prior_surfactant/checkp
 # so it takes 10 rather than the 20 an activity objective takes.
 sigma: 10
 score_components: ["pcmc"]
-# STATED, NOT DERIVED, AND IT CANNOT BE DERIVED YET. success_rate compares the
-# TRANSFORMED composite score, so this threshold lives on the [0, 1] scale the
-# oracle's clipped_linear transform produces -- and that transform is
-# deliberately unset until the in-house model arrives, so what 0.5 corresponds
-# to in pCMC is not yet decidable. 0.5 is the midpoint of the model's own label
-# range, whatever that range turns out to be, which is a defensible default and
-# not a measurement. Revisit it together with the transform.
+# STATED, NOT DERIVED. success_rate compares the TRANSFORMED composite score, so
+# this threshold is on the [0, 1] scale the oracle's clipped_linear transform
+# produces: with low 0 and high 8, a threshold of 0.5 is a predicted pCMC of
+# 4.0, which is a CMC of 0.1 mM. That is a stated choice rather than a measured
+# boundary, and it should be revisited against the model's own label
+# distribution once that is known.
 success_threshold: 0.5
-success_definition: "transformed pCMC score >= 0.5, over unique valid molecules. The transform is UNSET pending the in-house model, so this is the midpoint of the model's eventual label range rather than a stated pCMC value; it must be restated in pCMC units once experiment.yaml's clipped_linear bounds are filled in"
+success_definition: "transformed pCMC score >= 0.5, which is a predicted pCMC >= 4.0 under the clipped_linear transform from 0 to 8 declared in experiment.yaml, over unique valid molecules. pCMC 4.0 is a CMC of 0.1 mM"
 device: cuda
 # WALLTIME AND MEMORY NOT DERIVED: the corpus does not exist, so neither the
 # per-unit cost nor max_n_nodes is known and RUN.md's procedure has nothing to

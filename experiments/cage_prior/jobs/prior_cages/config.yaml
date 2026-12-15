@@ -1,0 +1,25 @@
+# The organic cage prior: the starting point for cage_transfer and for nothing
+# else. It learns macrocyclic and cage topology at cage SIZE, which is the one
+# thing the corpus it replaced could not teach.
+job_type: unconditional
+dataset_dir: cage_organic
+max_n_nodes: 440
+epochs: 40
+batch_size: 500
+accumulation_steps: 16
+sample_every: 10
+n_samples: 10000
+device: cuda
+# batch_size 500 rather than 1000: the dense mini-batch is
+# batch_size x max_n_nodes^2 x n_edge_features floats, so 440 nodes at batch
+# 1000 is about 3.1 GB and at 500 about 1.6 GB. Both fit an H200; 500 is the
+# value that also fits a 16 GB card, which keeps the laptop path honest.
+#
+# WALLTIME DERIVED, NOT MEASURED. Procedure and caveat: RUN.md, "The walltime
+# estimation procedure". Derivation:
+#   40 epochs x ~867,000 subgraphs (6,018 molecules x median 180 x train_frac) x 1.61 ms
+#   = 15.5 h x 1.5 -> 24 h
+slurm:
+  time: "24:00:00"
+  memory: 38G
+  gpus: 1

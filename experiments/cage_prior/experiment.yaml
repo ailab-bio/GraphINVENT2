@@ -1,0 +1,62 @@
+# THE ORGANIC CAGE PRIOR.
+#
+# Trained on `cage_organic`: 6,018 [4+6] imine cages assembled by
+# `scripts/cage-build-from-precursors.py` from a published precursor library.
+# These are CONSTRUCTED cages, not measured ones; see
+# data/datasets/cage_organic/SOURCES.md for the citation and the caveat.
+#
+# Do not add MCD or CSD-derived structures: we have no licence for them.
+
+dataset_dir: cage_organic
+
+# 440, NOT the 99th percentile.
+#
+# CLAUDE.md derives max_n_nodes as the 99th percentile heavy-atom count, which
+# here is 340 and would silently drop the 60 largest cages. That rule exists
+# because the dense storage format made cost grow with the DECLARED maximum
+# rather than with the molecule, so a long tail was expensive. Sparse storage
+# removed that: a row now costs what its own molecule costs.
+#
+# What max_n_nodes still sets is the width of the dense mini-batch, which is
+# `batch_size x max_n_nodes^2 x n_edge_features` floats. At 440 and batch 1000
+# that is about 3.1 GB, which is nothing on an H200 and fine on any target GPU
+# at batch 500. So the tail is affordable and there is no reason to lose it:
+# the corpus maximum is 436, and 440 keeps every molecule.
+#
+# This is a deliberate departure from the percentile rule, taken because the
+# reason for the rule no longer applies at this corpus size. Do not copy it to
+# a corpus whose tail runs to thousands of atoms without redoing the
+# arithmetic above.
+max_n_nodes: 440
+
+bifunctional: false
+triage_stack: coordination_cage
+seed: 1
+slurm:
+  account: naiss2024-5-630-gpu
+
+split_type: scaffold
+
+# property_window_rate for the cage prior.
+#
+# ============================================================
+# REVISIT THESE BOUNDS. Not one of the eight is a measurement: the floor is
+# argued from the corpus minimum and the ceilings are round numbers chosen to
+# be non-binding. Do not report property_window_rate from this experiment
+# until all eight are re-derived as the 1st to 99th percentile over the
+# corpus, which is the procedure mg_prior used and recorded.
+# ============================================================
+#
+# PROVISIONAL, and the floors are what the metric rests on. The failure this
+# catches is a model collapsing toward small fragments, which a window with
+# ceilings only scores as perfect. The floor is set from the corpus: the
+# smallest assembled cage is 60 heavy atoms, so 400 Da admits every one of them
+# and rejects anything that is not a cage-sized molecule.
+#
+# RE-DERIVE all of these as the 1st to 99th percentile over the corpus before
+# reporting property_window_rate as a result; the procedure is mg_prior's.
+property_window:
+  mol_weight: [400.0, 6000.0]
+  logp: [null, 30.0]
+  hba: [0.0, 80.0]
+  hbd: [0.0, 40.0]

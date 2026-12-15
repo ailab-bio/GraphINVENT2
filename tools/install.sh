@@ -267,6 +267,34 @@ echo
 # probabilities from a mis-restored tree ensemble. So each one is checked for
 # BEHAVIOR below, and a failure here is fatal rather than a warning: a
 # benchmark number from a classifier that failed is not a number.
+#
+# EXPECT THEM TO FAIL ON A MODERN SCIKIT-LEARN, and know what the field does
+# about it. TDC -- which is what the published PMO numbers were computed with --
+# keeps a second, re-pickled copy of each and switches to it automatically:
+#
+#     if SKLEARN_VERSION >= version.parse("0.24.0"):
+#         gsk3_model_path = "oracle/gsk3b_current.pkl"
+#
+# and the same for drd2 and jnk3 (tdc/chem_utils/oracle/oracle.py, read
+# 2026-12-15). So the originals below are known not to load above sklearn 0.24,
+# and this project is on 1.6.
+#
+# If the verification fails, there are two routes and they are not equivalent:
+#
+#   (a) run the ORIGINALS in their own interpreter at a pinned old sklearn, the
+#       pattern PROTAC-Splitter and RetroTAC already use. Faithful to the
+#       published models, but then our scores are the originals' and the
+#       leaderboard's were TDC's re-pickles, which is an unquantified
+#       difference;
+#   (b) use TDC's re-pickled copies, which is exactly what the leaderboard used.
+#       They are public files on Harvard Dataverse and need no TDC install:
+#       drd2_current 6413411, jnk3_current 6413420, gsk3b_current 6413412.
+#       **This is a judgement call for the maintainer**, because the standing
+#       rule here is that TDC is not a dependency -- fetching a data file is not
+#       importing the package, but it is still TDC-sourced.
+#
+# Route (b) is the one that makes the published-numbers comparison exact. Do not
+# take either silently; record which was used beside the benchmark results.
 # ---------------------------------------------------------------------------
 mkdir -p "$TOOLS/pmo-oracles"
 PMO_STATE="already present"

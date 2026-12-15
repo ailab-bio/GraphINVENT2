@@ -126,6 +126,12 @@ oracle block, the oracle-call budget, the sample size and the seeds — are
 recorded in machine-readable form and asserted against the mirrored job's
 `results/config.resolved.yaml`, so they are a check rather than a paragraph.
 
+**The two arms are not symmetric, decided 2026-12-15.** REINVENT4 has no published PMO
+entry -- the leaderboard's "REINVENT" is the older SMILES RNN -- so **REINVENT4 must be run
+here**. Saturn does have published PMO numbers, but at a budget of **1,000** oracle calls
+(`oracle.budget = 1000` in its own reproduction config), so it is quoted against
+`auc_top10_at_1k` and never against the 10,000-call figure.
+
 **Neither arm exists yet and `evaluate_external_sample` is not implemented.**
 See CLAUDE.md § Status. Until they do, this experiment reports the GraphINVENT2
 arm against the virtual screening baseline only, and no REINVENT4 or Saturn
