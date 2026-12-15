@@ -1,5 +1,8 @@
 dataset_dir: tpddb_protac_cond
-max_n_nodes: 108
+# 150, matching protac_prior. max_n_nodes is a SHAPE_KEY read from the
+# checkpoint, so every PROTAC experiment carries the same value; see
+# protac_prior/experiment.yaml for why it is not the 99th percentile.
+max_n_nodes: 150
 bifunctional: true
 # The bifunctional triage stack: structural alerts, then RetroTAC >= 0.30 on the
 # whole molecule, then sa_score < 4.5 on the decomposed warhead. Named rather
@@ -30,8 +33,11 @@ conditioning:
 # AR / BTK / EGFR until 2026-12-13, which was the superseded grid: BTK and EGFR
 # are the tempting alternatives on molecule count and fail on endpoint pairing,
 # and neither has a campaign. Rebuilding moved the corpus from 6,721 molecules
-# (AR 4,286 / BTK 1,032 / EGFR 1,403) to 8,141 (AR 4,568 / SMARCA2 895 /
-# KRAS 2,678), so the panel is both correct and larger.
+# (AR 4,286 / BTK 1,032 / EGFR 1,403) to 8,141, and merging AutoTPD+ on
+# 2026-12-15 took it to 8,357 (AR 4,671 / KRAS 2,718 / SMARCA2 968), so the
+# panel is both correct and larger. All three clear the 300-molecule floor, and
+# 0 molecules are dropped for carrying more than one class: the disjointness
+# here is found rather than imposed, unlike the glue panel's.
 condition_classes: ["is_smarca2", "is_ar", "is_kras"]
 
 # property_window_rate for a bifunctional program. The Rule of 5 default is not

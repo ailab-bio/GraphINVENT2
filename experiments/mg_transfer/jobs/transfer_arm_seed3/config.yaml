@@ -18,7 +18,7 @@
 # against seed 1's control would mix two sources of variance in one number.
 
 job_type: unconditional
-resume_from: experiments/mg_prior/jobs/prior_zinc/checkpoints/model_restart_40.pth
+resume_from: experiments/prior_small/jobs/prior_zinc/checkpoints/model_restart_40.pth
 epochs: 20
 batch_size: 500
 accumulation_steps: 4

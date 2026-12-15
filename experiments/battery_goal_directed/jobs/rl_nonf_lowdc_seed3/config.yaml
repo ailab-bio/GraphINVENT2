@@ -13,7 +13,7 @@
 # Identical to rl_nonf_lowdc/config.yaml except for the seed and the screening
 # baseline path, which is per job because the screen is scored per trajectory.
 job_type: goal_directed
-pretrained_model_path: experiments/battery_prior/jobs/prior_battslm/checkpoints/model_restart_60.pth
+pretrained_model_path: experiments/battery_transfer/jobs/transfer_arm/checkpoints/model_restart_60.pth
 # The published fine-tuning schedule, mapped onto the rl_* keys. These differ
 # from the Atance et al. defaults CLAUDE.md gives (200 steps, best agent every
 # 5, eval every 5): the step count and cadence agree, the batch size is this

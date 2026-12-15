@@ -1,0 +1,86 @@
+{
+  "database": "TPDdb + AutoTPD+ (merged, deduplicated on canonical SMILES)",
+  "homepage": "https://tpddb.idrblab.net",
+  "citation": "Qin X, Zhang Y, Wang Y, et al. TPDdb: the comprehensive database of targeted protein degrader. Nucleic Acids Research 54(D1):D1683-D1691 (2026). doi:10.1093/nar/gkaf996",
+  "autotpd_homepage": "https://yaochenr.github.io/AutoTPDplus/",
+  "autotpd_citation": "Rao Y, Jalalypour F, Krishnan NMA, Mercado R. Agentic Literature Extraction Augments Targeted Protein Degradation Databases. arXiv:2605.11221. Data CC BY 4.0.",
+  "autotpd_is_living": "re-pull with `download_data.py --source autotpd` and rebuild before training; the sha256 in `sources` identifies the release",
+  "retrieved_utc": "2026-12-15T18:17:08.280461+00:00",
+  "sources": [
+    {
+      "modality": "protac",
+      "url": "https://tpddb.idrblab.net/sites/files/tpd_download/PROTAC_main_table.txt",
+      "filename": "PROTAC_main_table.txt",
+      "bytes": 6906520,
+      "sha256": "04d81f038ae976125cfae443f8f81f27e915d98d69446c4b2f70e3d5ce446f09",
+      "records_with_smiles": 21430
+    },
+    {
+      "modality": "protac",
+      "database": "AutoTPD+",
+      "filename": "AutoTPDplus-PROTAC.csv",
+      "path": "data/raw/autotpd/AutoTPDplus-PROTAC.csv",
+      "bytes": 10914911,
+      "sha256": "f986ae12bbe3d8dcdf17ff64f85f2aa35a76874ba4c4c15649210e1534fb5cda",
+      "records_with_smiles": 4559,
+      "records_without_structure": 2370
+    },
+    {
+      "modality": "protac",
+      "database": "PROTAC-Splitter enumerated library",
+      "filename": "Datasets.zip",
+      "path": "data/raw/protac_splitter/Datasets.zip",
+      "bytes": 223614574,
+      "sha256": "313e9dc22352c09a6d4439306357c4fd4efce97aa627e6a8ad5835a85fd0b5d2",
+      "records_with_smiles": 1320215,
+      "records_without_structure": 0
+    }
+  ],
+  "selection": {
+    "rule": "sorted by (heavy atom count, canonical SMILES); first N kept",
+    "n_molecules": 1326504,
+    "modality": "protac",
+    "max_heavy_atoms": 150,
+    "n_candidates_after_curation": 1326504
+  },
+  "curation": {
+    "allowed_elements": [
+      "B",
+      "Br",
+      "C",
+      "Cl",
+      "F",
+      "I",
+      "N",
+      "O",
+      "P",
+      "S",
+      "Se"
+    ],
+    "radicals_rejected": true,
+    "counts": {
+      "unparseable": 3,
+      "multi_fragment": 0,
+      "over_size_cap": 8,
+      "outside_element_vocabulary": 23,
+      "radical_bearing": 1,
+      "rejected_element_counts": {
+        "As": 4,
+        "Cr": 1,
+        "H": 14,
+        "Mc": 1,
+        "Ni": 3
+      }
+    }
+  },
+  "summary": {
+    "heavy_atoms_min": 3,
+    "heavy_atoms_max": 150,
+    "logp_min": -7.297,
+    "logp_max": 22.343,
+    "modalities": [
+      "protac"
+    ]
+  },
+  "regenerate_with": "python scripts/tpddb-create-dataset.py --modality protac --n-molecules None --output data/datasets/tpddb_protac_combined/"
+}

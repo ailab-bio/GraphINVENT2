@@ -121,12 +121,35 @@ uses. `rl_batch_size` is therefore a constant that lives at the experiment layer
 `check-experiments.py` requires a goal-directed job to name it, not because any experiment varies
 it.
 
-`max_n_nodes` is the exception, because the data sets it rather than anyone choosing it: take the 99th
-percentile heavy-atom count of the dataset and record the number. Measured values are 108 for the
-TPD-DB degrader corpus (median 63, maximum 141), 54 for molecular glues (median 34), and 16 for
-battery solvents, where the dataset criteria bound it. Preprocessing decomposes each molecule into
-one subgraph per construction action, so training-set size, HDF5 size and epoch time all grow
-superlinearly with molecule size. Measure on a small subset before committing to a full run.
+`max_n_nodes` is the exception, because the data sets it rather than anyone choosing it. The rule was
+the 99th percentile heavy-atom count of the dataset; **since 2026-12-15 it is the maximum of the TASK
+corpus plus headroom, and the 99th-percentile rule is retired.** Two things forced that. Sparse
+storage, built 2026-12-12, removed the reason for the percentile: cost grew with the *declared*
+maximum under the dense format, so a long tail taxed every molecule, and it no longer does — a row
+costs what its own molecule costs. And every prior now trains on ZINC250k while being fine-tuned onto
+a much larger task corpus, so the cap is set by a corpus the prior's own data says nothing about: a
+model capped below a task molecule's size cannot represent it at all.
+
+**Three values, one per prior, and every experiment in a program carries its program's.**
+
+| cap | corpus it is set by | measured | excluded at the cap |
+|---|---|---|---|
+| **75** | `tpddb_glue`, median 34, max **71** | 5,523 molecules, 2026-12-15 | none |
+| **150** | `tpddb_protac_combined`, median 63, p99 108, max **141** | 23,276 molecules, 2026-12-15 | **4** real degraders, 151–193 heavy atoms |
+| **440** | `cage_organic`, median 180, p99 340, max **436** | 6,018 cages | none |
+
+The 108 this paragraph used to give for degraders was that corpus's 99th percentile and excluded the
+real 1% tail between 108 and 141; 54 for glues excluded 1.59% of them. Battery's 16 is gone as a
+separate value — battery shares the small prior, so it runs at 75, which is far above anything its own
+corpus contains. **The corpora are built with `--max-heavy-atoms` set to the cap**, so an excluded
+molecule is excluded by the builder with the count in `PROVENANCE.json` rather than silently inside a
+preprocess run.
+
+Preprocessing decomposes each molecule into one subgraph per construction action, so training-set
+size, HDF5 size and epoch time all grow superlinearly with molecule size. Measure on a small subset
+before committing to a full run. What the cap still sets is the dense mini-batch,
+`batch_size x max_n_nodes^2 x n_edge_features` floats: at batch 1000 and four edge features that is
+0.09 GB at 75, 0.36 GB at 150 and 3.1 GB at 440.
 
 **Coordination cages break that advice rather than following it, and the number is 400.** The 23
 curated M4L6 cages run from 172 to 384 heavy atoms (Ahmad 2024, Table 2), so the 99th percentile *is*
@@ -143,20 +166,26 @@ of cages that failed to yield a parseable SMILES is not recoverable from the tab
 or three depending on how that merged row is read, and this document should not assert a figure the
 source does not support. The cost is why this is recorded as a hyperparameter
 rather than left to the rule above. In the dense representation the repository used until 2026-12-12,
-one subgraph cost `max_n_nodes^2 x n_edge_features` bytes of adjacency plus a dense APD, which at 400
-nodes with a dative bond type is **1.23 MB**; a 400-atom cage decomposes into roughly 460 subgraphs,
-so one cage was about **568 MB** of HDF5 and 100 cages **57 GB**. Those figures are computed from
-`get_tensor_dimensions` at 7 atom types, 3 formal charges, 5 implicit-H states and 5 bond types, and
-they replace a set quoted here until 2026-12-12 — 5.1 MB, 2.4 GB and 236 GB — that was about four
-times too high because it counted the adjacency as float32 when `_dataset_dtype` has always stored it
-as int8.
+one subgraph cost `max_n_nodes^2 x n_edge_features` bytes of adjacency plus a dense APD, which at the
+cage cap of 440 and the current four edge features is **945 KB** per stored construction step. A cage
+contributes one step per bond plus two, so a single cage was most of a gigabyte of HDF5 and a hundred
+of them tens of gigabytes. The per-row figures and the basis they are computed from are in
+[Sparse graph storage](#sparse-graph-storage); do not quote a dense-era size from anywhere else in
+this document without recomputing it, because two earlier sets were wrong — one quoted here until
+2026-12-12 (5.1 MB per row) counted the adjacency as float32 when `_dataset_dtype` has always stored
+it as int8, and the set that replaced it (1.23 MB at 400 nodes) cannot be reproduced from
+`get_tensor_dimensions` at the vocabulary it named.
 
-The real wall was never the 23 cages: it was the prior. The same arithmetic puts the 7,939-structure
-MCD corpus at **635 GB** at `max_n_nodes` 400, because a 60-atom macrocycle pays the 400-atom
-padding too. Sparse storage takes that to 3.3 GB; see
-[Sparse graph storage](#sparse-graph-storage). The thesis measured ">60 GB" for 20 cages at 220
-nodes and had to cut its corpus to 10, which this arithmetic puts nearer 2 GB and so does not
-reconcile; the gap is unexplained and that number should not be reused.
+The real wall was never the cages themselves: it was the corpus they are transferred onto from, where
+every molecule paid the largest molecule's padding — a 60-atom macrocycle in a 440-node dataset cost
+what a 440-atom cage cost. That is the property sparse storage removed, and the per-row ratio at the
+cage cap is **66-fold**; see [Sparse graph storage](#sparse-graph-storage).
+
+This paragraph quoted a 635 GB figure for the 7,939-structure MCD corpus until 2026-12-15. **Both
+halves of that are void**: MCD was dropped on 2026-12-14 for want of a licence and is not a corpus
+this project may use, and the arithmetic behind the number was the unreproducible dense-row figure
+above. The thesis's own measurement of ">60 GB" for 20 cages at 220 nodes never reconciled with our
+arithmetic either, and that number should not be reused.
 
 **Generation capped silently at 127 heavy atoms until 2026-12-12, whatever `max_n_nodes` said.**
 Both generators counted nodes in an `int8` buffer and incremented it one atom at a time, so the
@@ -268,17 +297,25 @@ one. Baselines are not experiments; they are arms of the experiment they are a b
 | `protac_selectivity` | the bonus campaign, optimizing a predicted SMARCA2-minus-SMARCA4 margin. Virtual screening is its only baseline. Its claim is methodological and it may not report selectivity; see its `instructions.md` |
 | `benchmark_sample_efficiency` | the external-baseline comparison, on five standard tasks rather than on any program's oracles. **The only experiment that carries one**; see [The external baseline](#the-external-baseline) |
 
-**Twenty result experiments.** PROTAC has six — prior, transfer, conditional, conditional_esm2,
-goal_directed, selectivity. MG has five, the same minus selectivity. Battery has three: prior,
-conditional, goal_directed, and **no transfer experiment**, because the source work has no transfer
-stage and its prior trains directly on Batt-SLM. Cage has three: prior, transfer, goal_directed, and
-**no conditional experiment**, because 23 cages carry no panel to condition on. Surfactant has two:
-prior and goal_directed, the smallest program here, with **no transfer experiment** for battery's
-reason — prior and downstream share one corpus — and no conditional experiment unless the in-house
-corpus turns out to carry pCMC values for enough molecules to condition on.
-`benchmark_sample_efficiency` is the twentieth and belongs to no program.
+**Twenty result experiments, and the shape changed on 2026-12-15** when every prior moved onto
+ZINC250k: there are now **three prior experiments rather than five**, and **five transfer
+experiments rather than three**. The count is unchanged at twenty and the composition is not.
 
-**Fifteen of those twenty exist on disk**, and the gap is cage's three plus the two
+| | prior | transfer | conditional | conditional_esm2 | goal_directed | selectivity |
+|---|---|---|---|---|---|---|
+| PROTAC | `protac_prior` | ✔ | ✔ | ✔ | ✔ | ✔ |
+| MG | `prior_small` | ✔ | ✔ | ✔ | ✔ | — |
+| battery | `prior_small` | ✔ | ✔ | — | ✔ | — |
+| surfactant | `prior_small` | ✔ | — | — | ✔ | — |
+| cage | `cage_prior` | ✔ | — | — | ✔ | — |
+
+So: three priors, five transfers, three conditionals, two `conditional_esm2`, five goal-directed,
+one selectivity — nineteen — plus `benchmark_sample_efficiency`, which belongs to no program. Cage has
+**no conditional experiment** because 23 cages carry no panel to condition on; battery has none
+beyond its dipole; surfactant has none unless the in-house corpus turns out to carry pCMC values for
+enough molecules; and there is no battery or cage `conditional_esm2`, because neither has a protein.
+
+**Seventeen of those twenty exist on disk**, and the gap is `cage_goal_directed` plus the two
 `conditional_esm2`. Four surrogate directories sit beside them, and they are **not** one per
 program: they are `surrogate_{protac,mg}_{optimization,evaluation}`, two apiece for the two programs
 whose oracles this repository fits. Battery has none because its oracle is unwritten, cage has none,
@@ -290,13 +327,19 @@ miscounted in both directions.
 **Five programs, five starting conventions, each for a stated reason.** This is not an
 inconsistency to tidy up; write it down in each `instructions.md`.
 
-| Program | Downstream models start from | Why |
+**Since 2026-12-15 there is ONE convention, not five**: every downstream model starts from
+`<program>_transfer/transfer_arm`, because every program now has a transfer experiment. The five
+different conventions this section used to list existed because three programs had no transfer step
+to start from; they do now. What still differs per program is *why the transfer matters*, and that
+belongs in each `instructions.md`.
+
+| Program | Downstream models start from | What the transfer is for |
 |---|---|---|
-| PROTAC | `protac_transfer/transfer_arm` | the synthetic library's 1,298,401 recombinations buy a better starting point than the 21,407 real degraders alone, and `protac_goal_directed` additionally runs a scratch-vs-transfer comparison on all three targets, so both checkpoints are built and `scratch_control` stays the control rather than the starting point. Seed 1 is the designated checkpoint; the seed 2 and 3 arms exist for Table 2's interval |
-| MG | `mg_transfer/transfer_arm` | ZINC250k is too far from glue chemistry to use directly. Measured: of `tpddb_glue`'s 2,538 Murcko scaffolds, 10 appear in a 25,000-molecule ZINC sample, median maximum ECFP4 Tanimoto 0.287, nothing above 0.6 |
-| battery | `battery_prior/prior_battslm` | prior and downstream share one corpus, so there is no transfer step to start from |
-| cage | `cage_transfer/transfer_arm` | metal-organic cages are too few to train a model of any kind, so the prior learns macrocyclic and cage topology from metal-free structures and the transfer arm supplies the coordination chemistry. This is the widest base-to-task ratio in the project and the from-scratch control is expected to fail outright rather than merely do worse — which is the result, not a defect. **Both corpora are being rebuilt from the public-domain COD**, so the ratio is unknown; it does not learn that topology at the right size, see below |
-| surfactant | `surfactant_prior/prior_surfactant` | prior and downstream share one corpus, as for battery, so there is no transfer step to start from |
+| PROTAC | `protac_transfer/transfer_arm` | the only route to degrader-sized chemistry: the prior maxes at 38 heavy atoms and the task corpus runs to 141. `protac_goal_directed` additionally runs a scratch-vs-transfer comparison on all three targets, so both checkpoints are built and `scratch_control` stays the control rather than the starting point. Seed 1 is the designated checkpoint; the seed 2 and 3 arms exist for Table 2's interval |
+| MG | `mg_transfer/transfer_arm` | ZINC250k is too far from glue chemistry to use directly. Measured: of `tpddb_glue`'s 2,538 Murcko scaffolds, 10 appear in a 25,000-molecule ZINC sample, median maximum ECFP4 Tanimoto 0.287, nothing above 0.6. **The cleanest measured domain shift in the project**, and now the cleanest demonstration of the transfer claim, since PROTAC's merge removed its own |
+| battery | `battery_transfer/transfer_arm` | gained a transfer step on 2026-12-15, when Batt-SLM stopped being the prior's corpus. `scratch_control` **is** the published direct-training procedure, so the funnel stays comparable to the paper's |
+| surfactant | `surfactant_transfer/transfer_arm` | as battery, and for the same reason |
+| cage | `cage_transfer/transfer_arm` | the widest boundary in the project and the one place the transfer claim is load-bearing rather than incremental: a 7.8× size step from a prior that maxes at 38 heavy atoms onto cages whose median is 180. The from-scratch control is expected to fail outright rather than merely do worse — which is the result, not a defect. **The metal-organic corpus is still being built from the public-domain COD**, so the second stage onto `cage_moc` is unreachable |
 
 **Every goal-directed experiment carries exactly one baseline arm, virtual screening.** The
 external comparison is not an arm of any program; it is its own experiment, on its own tasks.
@@ -469,9 +512,21 @@ and no numeric DC50 at all.
 ### The surfactant program
 
 **Optimization against an in-house pCMC model, and it is the smallest program here.** Two
-experiments, `surfactant_prior` and `surfactant_goal_directed`, and no others: prior and downstream
-share one corpus, so there is no transfer claim to make, and a conditional experiment needs pCMC
-values for enough molecules to condition on, which is not assumed.
+experiments, `surfactant_transfer` and `surfactant_goal_directed`, and no others. A conditional
+experiment needs pCMC values for enough molecules to condition on, which is not assumed.
+
+**It has a transfer experiment rather than a prior, since 2026-12-15.** This paragraph said
+`surfactant_prior`, on the reasoning that prior and downstream share one corpus so there is no
+transfer claim to make; the corpus stopped being the prior's when every prior moved onto ZINC250k.
+The program now resumes from `prior_small`, the shared small prior, and
+`surfactant_transfer/jobs/scratch_control` is the job the prior used to be — training directly on
+the surfactant corpus, which is the procedure that paragraph described.
+
+**And the absent corpus now blocks two other programs.** `prior_small`'s `extra_dataset` must scan
+the surfactant corpus, because it is the only corpus in the project whose `formal_charge` vocabulary
+carries -1 and +1; a prior built without it yields a checkpoint `surfactant_transfer` structurally
+cannot load. So the in-house corpus is a prerequisite for the molecular glue and battery programs
+too, which it was not before.
 
 **pCMC is the negative base-10 logarithm of the critical micelle concentration in mol/L**, so a
 higher pCMC is a lower CMC and a more surface-active molecule; the objective maximizes it. The model
@@ -538,33 +593,79 @@ conditional claim is falsified by `baseline_posthoc_`, not by another model. And
 external prior arm: distribution matching is already reported as `fcd` against the test split, which
 needs no second model.
 
-**The five program priors are never shared with each other.** A PROTAC prior is not a starting point
-for a glue model, and neither is a starting point for a solvent or a surfactant model: the size
-regimes, the atom vocabularies and the `max_n_nodes` values all differ, and a shared prior would
-silently impose one domain's geometry on another. The surfactant corpus makes that concrete — it is
-the only one here whose `formal_charge` vocabulary is expected to carry -1 and +1, because its head
-groups are charged. **`benchmark_sample_efficiency` is the one place a prior is reused**,
-and it reuses MG's: that experiment trains on ZINC250k at `max_n_nodes` 54 under a scaffold split,
-which is exactly what `mg_prior/jobs/prior_zinc` already is, so a dedicated benchmark prior would be
-a byte-for-byte duplicate of a 128-hour run. The rule is about crossing a domain boundary; this is
-one corpus used twice, and ZINC250k is also what PMO standardizes on, so sharing it is what makes
-the comparison fair rather than a shortcut.
+### The prior structure
 
-**The transfer-learning shape is PROTAC's and MG's, not a universal.** Where it applies it is a
-prior trained on a large base corpus, fine-tuned on the smaller task corpus with `resume_from`,
-against a from-scratch control trained on the task corpus alone, and both arms are always run
-because the comparison between them is the claim. The base-to-task ratios are PROTAC 1,298,401 to
-21,407 and MG 249,455 to 5,210. **Battery has no transfer experiment**: its prior and its downstream
-experiments share one corpus, so there is no second corpus to transfer onto, and the source work has
-no transfer stage either.
+**Every prior trains on ZINC250k and nothing else, and a program becomes itself at the transfer step.
+Three priors, differing only in `max_n_nodes`.** Settled 2026-12-15. This section said "the five
+program priors are never shared with each other" until then, and that rule is retired rather than
+qualified; `PROGRAM.md` § "The prior structure" carries the decision, the four costs it incurs and
+the build status, and is the document to read before changing any of it.
 
-One honesty requirement on PROTAC's pair. The synthetic base corpus is built by recombining the
-parts of 492 decomposed TPDdb degraders, and all 492 of those parents are in the task corpus, where
-they are 2.30% of it. The generator drops any recombination identical to a real degrader, so the two
-corpora are disjoint at the molecule level and share chemistry at the fragment level.
-`protac_transfer/instructions.md` says so, because a transfer gain measured on that pair is not a
-pure domain-shift result. MG's pair is the one with a measured domain shift and is the cleaner
-demonstration.
+| prior | experiment | `dataset_dir` | cap | serves | transfers onto |
+|---|---|---|---|---|---|
+| small | `prior_small` | `zinc250k_n75` | 75 | glue, battery, surfactant, the benchmark | `tpddb_glue`; the surfactant corpus; Batt-SLM |
+| medium | `protac_prior` | `zinc250k_n150` | 150 | PROTAC | `tpddb_protac_combined` |
+| large | `cage_prior` | `zinc250k_n440` | 440 | coordination cage | `cage_organic`, then `cage_moc` |
+
+`prior_small` is the only one renamed — it was `mg_prior` — because it is the only one serving more
+than its own program. `protac_prior` and `cage_prior` keep their names and serve exactly one program
+each.
+
+**Three `dataset_dir`s for one corpus file**, which is necessary rather than tidy. The corpus lives
+once at `data/datasets/zinc250k/zinc250k.smi` and each prior names it as `smiles_file`; a split set
+lives at `<dataset_dir>/split_<split_type>/` and `split_dir_for` derives that from `dataset_dir` and
+`split_type` alone, so three caps under one `dataset_dir` would each overwrite the last. It is caught
+rather than silent — `max_n_nodes` is in `Workflow.SPLIT_IDENTITY_KEYS` — and a directory per cap is
+the remedy that error recommends.
+
+**`extra_dataset` is a list**, and `prior_small` is why: a prior and its task corpus must share one
+feature vocabulary or the checkpoint cannot load into the task model, and `prior_small` has three task
+corpora. The surfactant corpus is what makes it load-bearing — it is the only corpus here whose
+`formal_charge` vocabulary carries -1 and +1, because its head groups are charged, so scanning only
+the glue corpus gave a prior that two of the three programs structurally could not use. The cost is
+that every program pays for the union: the action tensor is wider for each task model than its own
+corpus needs, most starkly for battery.
+
+**`benchmark_sample_efficiency` shares `prior_small`'s checkpoint**, at `max_n_nodes` 75 under a
+scaffold split, so a dedicated benchmark prior would be a byte-for-byte duplicate of a 128-hour run.
+That stays fair precisely because the small prior trains on ZINC250k alone — which is what PMO
+standardizes on — and Batt-SLM and the surfactants enter only at transfer.
+
+**The transfer-learning shape is now universal: every program has a `<program>_transfer` experiment**,
+with `transfer_arm` and `scratch_control`, and both arms are always run because the comparison is the
+claim. This section said the shape was "PROTAC's and MG's, not a universal" until 2026-12-15 and that
+battery had no transfer experiment; both became false when the corpora stopped being the priors'.
+
+| program | base : task | note |
+|---|---|---|
+| PROTAC | 249,455 : 1,326,504 | **inverted** — the task corpus is larger than the prior's |
+| MG | 249,455 : 5,523 | the cleanest measured domain shift in the project |
+| battery | 249,455 : 115,714 | `scratch_control` **is** the published procedure |
+| surfactant | 249,455 : pending | as battery |
+| cage | 249,455 : 6,018 | a 7.8× size boundary; the program most at risk |
+
+**For battery and surfactant the `scratch_control` is literally the job the prior used to be.** The
+source work for battery trains directly on Batt-SLM with no transfer stage anywhere in it, so
+reaching it by transfer from ZINC250k is a different procedure from the published one. Preserving the
+direct-training run as the control is what keeps that program's funnel comparable to the paper's: the
+funnel is reported from the arm that reproduces the publication, with the transfer arm beside it.
+
+**PROTAC does ONE transfer, onto a COMBINED corpus.** Settled 2026-12-15. The task corpus
+`tpddb_protac_combined` holds the 23,276 curated real degraders *and* the ~1.3M enumerated
+recombinations, merged and deduplicated on canonical SMILES; the rejected alternative was a second
+intermediate stage, ZINC250k → library → real, which costs a third training run. Three consequences
+are recorded rather than argued away. **This program no longer measures a synthetic-to-real domain
+shift**, because the model is never moved off the synthetic domain, so MG's pair becomes the cleaner
+demonstration of the transfer claim. **The active holdout now applies to this corpus** and did not
+before: the synthetic library carries no target annotations and so needed no filtering as a prior
+corpus, while the combined corpus contains the annotated real degraders. And the `warhead_scaffold`
+decomposition cost — tens of hours over 1.3M molecules, cached under `tools/splitter-cache/` — moved
+from `protac_prior` to `protac_transfer` with the library.
+
+One honesty requirement survives the merge. The synthetic rows are built by recombining the parts of
+492 decomposed TPDdb degraders, and all 492 of those parents are in the same corpus now, where they
+are 2.1% of the real subset. So the corpus shares chemistry with itself at the fragment level by
+construction, and `protac_transfer/instructions.md` says so.
 
 **Every optimization campaign is run from three seeds as three separate training jobs**, not one
 job sampled three times. A seed controls the optimization trajectory itself, so whether the three
@@ -762,18 +863,48 @@ syntax for one, RDKit's `->` extension is read by nothing else, and `MolToSmiles
 drops or re-interprets the coordination without failing. Serializing a cage through SMILES is
 precisely the step that reduced Ahmad (2024)'s 23 cages to disconnected ligands beside isolated
 metal atoms, so the cage corpora are connection tables from the crystal structure to the HDF5 and
-are never strings. `use_dative_bonds` then adds `BondType.DATIVE` to `bondtype_to_int` as one more
-edge feature, off by default so the other three programs keep their four and their checkpoints.
+are never strings.
 
-Three consequences. `use_dative_bonds` requires `use_aromatic_bonds`, because preprocessing
-kekulizes when aromatic bonds are off and kekulizing a metal complex fails on the aromatic rings
-bound to its metals — the ring is aromatic and the metal is not part of it, so the failure is not
-chemically meaningful but it is fatal; `resolve` refuses the combination. The direction of a dative
-bond is **not** in the stored graph, because the edge tensor is symmetric by construction, so
-`graph_to_mol` restores it by pointing the bond at the metal and raises when a dative bond joins two
-atoms that are both or neither in `DATIVE_ACCEPTORS`. And an SDF corpus cannot be conditional: the
-condition vector is built from the property columns of a tab-separated SMILES file and there is no
-SDF convention for it here, so `condition_dim > 0` with `sdf_file` raises.
+### The edge vocabulary
+
+**Four edge features, the same four for every program: SINGLE, DOUBLE, TRIPLE, DATIVE.** Settled
+2026-12-15. `use_aromatic_bonds` is **false** by default and `use_dative_bonds` is **true**, which is
+the reverse of both defaults before that date, and the two together keep `n_edge_features` at 4.
+
+The reason dative is on for programs that contain no metals is that **`use_dative_bonds` is a
+`SHAPE_KEY`**: it sets `n_edge_features` and therefore the width of every stored tensor, so a prior
+trained without it can never be fine-tuned onto a corpus that needs it. Under the old defaults a cage
+checkpoint had five features and every other program's had four, which made one shared ZINC250k prior
+per size regime — see [The prior structure](#the-prior-structure) — impossible to build. An organic
+corpus simply never populates the channel.
+
+Aromatic bonds are off, so **preprocessing kekulizes every molecule** and a ring is stored as its
+alternating Kekulé form. That happens in `PreprocessingGraph.__init__`, moved there from
+`DataProcessor.get_graph` on 2026-12-15 because that was only one of the routes into the class: any
+other caller skipped the step and then hit `mol_to_graph`'s `KeyError` on an AROMATIC bond, reported
+as a missing edge feature rather than as a skipped kekulization. A molecule RDKit cannot kekulize now
+raises naming the molecule rather than an atom index.
+
+**The guard that required `use_aromatic_bonds` whenever `use_dative_bonds` was set is deleted.** Its
+stated reason was that kekulizing a metal complex fails on the aromatic rings bound to its metals —
+the ring is aromatic and the metal is not part of it — and that did not reproduce: every realistic
+cage coordination motif tested by hand kekulized under RDKit 2026.09.1, metal-bound aromatic rings
+among them. **ZINC250k kekulizes 1500/1500 with zero failures. `cage_organic`, `tpddb_glue` and
+`tpddb_protac` are UNMEASURED** — the jobs were killed by memory pressure before reporting — which is
+the residual risk of this decision, and `RUN.md` checklist step B4 kekulizes each corpus as a cheap pre-flight so
+a failure costs minutes rather than hours.
+
+Three consequences. The direction of a dative bond is **not** in the stored graph, because the edge
+tensor is symmetric by construction, so `graph_to_mol` restores it by pointing the bond at the metal;
+in preprocessing an undecidable bond raises, because a curated corpus containing one is a corpus
+error, while in generation it **counts the molecule invalid** rather than repairing it into a single
+bond, which the validity definition forbids. Every program's model can therefore emit a dative bond
+and on an organic corpus every such bond is invalid, so a small non-zero validity cost is expected for
+the four organic programs — and a *systematic* rate would mean the channel is being learned as a
+generic bond, which is worth knowing before the cage program depends on it meaning coordination. And
+an SDF corpus cannot be conditional: the condition vector is built from the property columns of a
+tab-separated SMILES file and there is no SDF convention for it here, so `condition_dim > 0` with
+`sdf_file` raises.
 
 **Generated molecules are still written as SMILES, and for a metal complex those are RDKit's
 dialect.** `MolToSmiles` writes a dative bond with its `->` / `<-` extension, and that round-trips
@@ -783,7 +914,7 @@ from a cage run is therefore readable by this repository and by RDKit and by not
 worth knowing before one is handed to a collaborator.
 
 An SDF corpus is held in memory as molecules while a SMILES corpus is streamed as strings. That
-asymmetry is deliberate and not an oversight: a SMILES corpus here reaches 1,298,401 molecules,
+asymmetry is deliberate and not an oversight: a SMILES corpus here reaches 1,326,504 molecules,
 while an SDF corpus is derived from crystal structures and is bounded by how many exist — 7,395 for
 MCD and 23 for the cages.
 
@@ -917,7 +1048,7 @@ molecules that reached it, and `triage_pass_rate` end to end.
 | Dataset | Stages |
 |---|---|
 | drug-like | `structural_alerts` (MCF + PAINS), then `synthesizability` (`sa_score < 4.5`) |
-| battery solvent | `no_fluorine`, then `dielectric_constant` (`< 10.0`), then `chelation_propensity` (`cpi < 0.5`). **No structural-alert stage**, and that is deliberate: MCF and PAINS encode assay-interference and mammalian-toxicity liabilities for a compound that will enter an animal and carry no meaning for an electrolyte solvent. Measured, they reject 7 of the 15 reference solvents in this program's own oracle-validation set and 18.9% of a 2,000-molecule Batt-SLM sample, MCF19 taking the acyclic acetals that are the leading non-fluorinated weakly-solvating chemotype and the chemistry this campaign searches for. The published funnel has no such stage either, so adding one would make our funnel non-comparable to it. This row listed `structural_alerts` first until 2026-10-29; `src/metrics/_filters.py` never implemented it and records the measurement |
+| battery solvent | `no_fluorine`, then `synthesizability` (`sa_score < 4.5`, whole-molecule), then `dielectric_constant` (`< 10.0`), then `chelation_propensity` (`cpi < 0.5`). **`synthesizability` was added 2026-12-15**: the published funnel has an SA-score stage (SI section 5 lists permittivity, SA score, maximum Tanimoto, CPI) and this stack omitted it, so our funnel was short a gate the comparison depends on. It is not inert at solvent size — measured on a seeded 3,000-molecule Batt-SLM sample, median SA is 3.44 and `< 4.5` passes 91.87%, against 93.93% on drug-like ZINC. It runs **second rather than in the published position after permittivity**, because permittivity is not computable here and a stack stops at its first blocker, so the published ordering would mean the SA gate never ran; the per-stage denominators therefore differ from the published funnel's and that must be said when quoting them. **No structural-alert stage**, and that is deliberate: MCF and PAINS encode assay-interference and mammalian-toxicity liabilities for a compound that will enter an animal and carry no meaning for an electrolyte solvent. Measured, they reject 7 of the 15 reference solvents in this program's own oracle-validation set and 18.9% of a 2,000-molecule Batt-SLM sample, MCF19 taking the acyclic acetals that are the leading non-fluorinated weakly-solvating chemotype and the chemistry this campaign searches for. The published funnel has no such stage either, so adding one would make our funnel non-comparable to it. This row listed `structural_alerts` first until 2026-10-29; `src/metrics/_filters.py` never implemented it and records the measurement |
 | bifunctional | `structural_alerts`, then `retrotac` (`retrotac >= 0.30` on the whole molecule), then `warhead_synthesizability` (`sa_score < 4.5` on the decomposed warhead) |
 | coordination cage | `assembles` (a single connected component carrying at least two metal centers, each at a coordination number its element supports), then `enclosed_cavity` (a cavity of at least 50 A^3, so there is something to encapsulate), then `ligand_synthesizability` (`sa_score < 4.5` on each ligand after the metals are stripped). **No structural-alert stage**, for the same reason the battery stack has none: MCF and PAINS encode liabilities for a compound entering an animal, and a catalytic host is not one. **No whole-molecule SA stage either**, for the reason the bifunctional stack moves SA to the warhead and more so: SA score reads size as difficulty, and a cage is three to four times a PROTAC. The gate moves to the ligand, where the fragment is drug-sized and SA behaves, exactly as it moves to the warhead for a degrader |
 | surfactant | `synthesizability` (`sa_score < 4.5` on the whole molecule), then `amphiphilicity`. **No structural-alert stage**, for the battery and cage reason: a detergent does not enter an animal. **Whole-molecule SA, unlike the bifunctional and cage stacks**, because a surfactant is a head group on an alkyl chain and SA behaves on one the way it behaves on a drug-like molecule, so none of the reasons to move the gate apply. The cheap gate runs first and `amphiphilicity` raises `MissingStage`: it is the defining property and no criterion for it is declared here, since choosing a minimum apolar chain length and a set of polar head-group SMARTS is a scientific decision rather than an implementation detail |
@@ -1257,7 +1388,9 @@ single GNN refit `gnn_20260828_182305_final`, which the published 27-member ense
 `ailab-bio/RetroTAC` replaced on 2026-11-14. The ensemble is a different predictor with a different
 spread, so `QUALITY_RETROTAC_MIN = 0.30` in `src/metrics/_budget.py` is **currently uncalibrated**
 and the matched-permissiveness argument above is unsupported until it is re-measured on
-`manuscript/evidence/splitter_sample_500.smi`. Until that is done, no bifunctional
+`manuscript/evidence/splitter_sample_500.smi`, which a clone does not carry --
+`manuscript/` is gitignored in full, so this re-measurement needs the file from the maintainer
+or a recorded redraw from the committed degrader corpus. Until that is done, no bifunctional
 `quality_filtered_top10_mean`, `retrotac_pass_rate` or triage rate should be reported. Either
 confirm 0.30 or move it, and record which.
 
@@ -1415,9 +1548,19 @@ and none imports `src/metrics/`, which is where every reported number comes from
 behavior-selecting guard is correct code that does not run, and two shipped dead because the check
 sat where a value is read from a config layer while almost every parameter is inherited rather than
 set, so the check ran on the rare path and skipped the common one. Every case in it inherits the bad
-value from the experiment layer, which is the path that was dead. Any further test needs a one-line
-justification of the specific failure it catches, recorded at the top of the file. Delete tests that
-do not earn this.
+value from the experiment layer, which is the path that was dead. **A seventh,
+`tests/test_surrogate_cv.py`, is ratified on the justification recorded at its top** and was
+missing from this paragraph until 2026-12-15, which left the section naming six files against a tree
+holding seven: nothing in `tests/` imported `src/oracles/` or `scripts/train-surrogate.py` before
+it, and the three failures it guards are all silent — a group on both sides of a fold split reports
+a better R² rather than an error, fold models the oracle ignores still produce a plausible
+uncertainty in the same units, and the feature-width mismatch in the uncertainty path fires only
+once modulation is switched on. Any further test needs a one-line justification of the specific
+failure it catches, recorded at the top of the file. Delete tests that do not earn this.
+
+**Seven files and 192 tests as of 2026-12-15.** `CONTRIBUTING.md` carries the same list for
+contributors; it named nine files that do not exist until the same date, so if the two disagree
+again, this section is the authority and that one is the copy.
 
 `pytest-timeout` is in the dev extra with a default timeout, because a metric that stops terminating
 hangs the suite at 100% CPU with no error rather than failing. Every test that guards a fix is
@@ -1461,9 +1604,26 @@ vocabulary recorded under [Hyperparameters](#hyperparameters):
 
 | `max_n_nodes` | dense row | sparse row | one 100,000-row loader block, dense → sparse |
 |---|---|---|---|
-| 108 (PROTAC) | 174 KB | 2.3 KB | 17.4 GB → 0.23 GB |
-| 300 | 772 KB | 6.5 KB | 77.3 GB → 0.65 GB |
-| 400 (cage) | 1.23 MB | 8.8 KB | 123 GB → 0.88 GB |
+| 75 (small prior, glue / battery / surfactant) | 54.1 KB | 2.48 KB | 5.2 GB → 0.24 GB |
+| 150 (medium prior, PROTAC) | 152.2 KB | 4.90 KB | 14.5 GB → 0.47 GB |
+| 300 | 480.2 KB | 9.73 KB | 45.8 GB → 0.93 GB |
+| 440 (large prior, cage) | 944.9 KB | 14.24 KB | 90.1 GB → 1.36 GB |
+
+**Recomputed 2026-12-15 and the basis is stated because the previous figures
+could not be reproduced.** These come from `get_tensor_dimensions` and
+`_sparse_row_bytes` at the current defaults — **four edge features**, no
+chirality, 7 atom types, 3 formal charges, 5 implicit-H states, every stored
+array `int8` — summing `nodes`, `edges`, `f_add`, `f_conn` and `f_term` for the
+dense row. The rows this replaces were labeled 108 (PROTAC) and 400 (cage),
+which are not the caps any program uses now, and were computed at five edge
+features; their values (174 KB, 772 KB, 1.23 MB) do not follow from
+`get_tensor_dimensions` at the vocabulary they claimed, with or without
+chirality, so they are not merely stale but unreproducible. Recompute rather
+than adjust them, with:
+
+```python
+from parameters.config import get_tensor_dimensions, _sparse_row_bytes
+```
 
 Four consequences worth stating. It helps every program, not only cages, because every dataset paid
 `max_n_nodes^2` for its smallest molecule as much as its largest — a battery solvent at
@@ -1522,8 +1682,29 @@ changes the reported sample efficiency.
   no per-batch headers.
 - **The test split is not touched during development.** Not for early stopping, not for a quick
   sanity check, not for choosing a hyperparameter.
-- **Evidence outlives the session.** A number a reviewer might ask about has its source committed
-  under `manuscript/evidence/`. Numbers whose evidence has evaporated are not numbers.
+- **Evidence outlives the session, and a clone is what has to carry it.** Numbers whose evidence has
+  evaporated are not numbers. This rule said the source of such a number "has its source committed
+  under `manuscript/evidence/`", which was **impossible**: `manuscript/*` is gitignored on purpose —
+  the paper is deliberately not part of this repository — so nothing under it has ever been
+  committable, and a clone carries neither the paper nor any evidence filed beside it. Settled
+  2026-12-15. What the rule means now:
+  - **The script that regenerates a measurement lives in `scripts/` and is committed.** A number is
+    defensible when somebody with a clone can rerun it, not when a JSON file exists on one laptop.
+  - **Its output does not have to be committed**, and for anything large it must not be. The script
+    plus the committed corpus it reads are the artifact of record, exactly as a surrogate fit's log
+    is the artifact of record rather than its pickle.
+  - **`manuscript/` is the maintainer's working copy of the paper and is not shared by this
+    repository.** Do not file anything there that a reader of the code would need.
+  - **Committed files may still cite `manuscript/` paths, and those citations are maintainer-side.**
+    About a dozen do: several `experiment.yaml` property windows cite
+    `manuscript/experiment-plan.md` for the bounds they declare,
+    `scripts/battslm-create-dataset.py` cites the battery paper's supporting information for the
+    selection criteria it checks, and `src/metrics/_retrotac.py` cites the 500-degrader sample its
+    recalibration needs. None of them OPENS the path at runtime — they are "see this for the
+    reasoning" pointers, and nothing breaks without them — but a reader with only a clone cannot
+    follow any of them. Treat such a citation as a note to the maintainer rather than a lead to
+    chase, and do not add new ones where the reasoning could be written down in the repository
+    instead.
 
 ---
 
@@ -1536,10 +1717,12 @@ findings were fixed, and again on 2026-12-13 after the Berzelius defaults, the
 conditional panel rebuild and the container, and again on 2026-12-14 after the
 external baselines were moved out of the programs into
 `benchmark_sample_efficiency`, the surfactant program was added, and the
-optimization job configs were unified: **192 tests pass**, `check-manuscript.py`
-passes 32 of 32, and `check-experiments.py` reports **174**, which is its known
-133 plus the benchmark's thirty and the surfactant program's eleven, with no
-missing input and no silently inherited parameter. **ruff and pre-commit were both removed on 2026-12-13** and
+optimization job configs were unified, and again on **2026-12-15** after the
+PROTAC cap moved to 150, the edge vocabulary became four features with dative
+on by default, and every prior moved onto ZINC250k: **192 tests pass**,
+`check-manuscript.py` passes 32 of 32, and `check-experiments.py` reports
+**189**, with no missing input, no silently inherited parameter and no checkpoint named that its
+producer never writes. **ruff and pre-commit were both removed on 2026-12-13** and
 nothing replaces them: no formatter, no linter, and nothing at all runs on
 `git commit`.
 
@@ -1567,22 +1750,26 @@ element supports — and `enclosed_cavity` and `ligand_synthesizability` raise
 stack produced. Before this the stack existed only in the table above: a cage
 job either failed the behavior-key check or silently gated a 400-atom metal
 complex on MCF, PAINS and whole-molecule SA.
-`scripts/check-experiments.py` reports **174** configs failing to resolve, and
-names no missing input and no silently inherited parameter. **None is a
-configuration defect**: 162 are a `split_dir` that does not exist because the
-`preprocess` job writing it has not run, 11 are the surfactant program's absent
-corpus, and the 174th is the unwritten `protac_enumerated.smi`. It was 109 when this section was written and rose
-twice: to 133 when the PROTAC panel grew to five campaigns at three seeds, and
-to 163 on 2026-12-14 when `benchmark_sample_efficiency` added thirty jobs, all
-thirty naming the same absent `data/datasets/zinc250k/split_scaffold` that
-`mg_prior/preprocess_zinc` writes, and to 174 the same day with the surfactant
-program's eleven, all eleven naming the absent in-house corpus. No rise is a
-regression. The shape of
-that 109 is kept because it is still the shape
-of the failure, across eight datasets: `tpddb_protac` 24, `tpddb_glue` 18,
-`tpddb_glue_cond` 16, `tpddb_protac_cond` 16, `battpNk` 13, `battslm` 13,
-`zincNk` 4, `protac_enumerated` 4. Six entries here and in `TODO.md` described
-conditions the code no longer had and were corrected in that pass.
+**`check-experiments.py` grew a fourth check on 2026-12-15**, which reports the checkpoints a job
+resumes from whose restart number its producer never writes. A checkpoint path cannot be checked for
+existence like an input file, because it does not exist until the producing job runs, so nothing
+checked the restart number at all — and the prior restructure of that day pointed two `transfer_arm`
+jobs at a `model_restart_60.pth` carried over from the per-program priors they used to resume from,
+while `prior_zinc` trains 40 epochs. Both would have failed at submission, after their preprocess
+jobs had already run.
+
+`scripts/check-experiments.py` reports **189** configs failing to resolve, and
+names no missing input, no silently inherited parameter and no stale checkpoint. **None is a
+configuration defect**: nearly all are a `split_dir` that does not exist because
+the `preprocess` job writing it has not run, and the rest are the surfactant
+program's absent corpus. It was 109 when this section was written and has risen
+four times: to 133 when the PROTAC panel grew to five campaigns at three seeds;
+to 163 on 2026-12-14 when `benchmark_sample_efficiency` added thirty jobs; to
+174 the same day with the surfactant program's eleven; and to **189 on
+2026-12-15**, when the prior restructure added `cage_prior`'s three ZINC jobs
+and a `transfer_arm` plus `generate_transfer` set to each of cage, battery and
+surfactant, less the one that building the combined PROTAC corpus resolved. No rise is a regression, and each is a job that exists before the
+data it reads.
 
 **The design above was settled in a design review and the code has not caught
 up.** Everything this document specifies about the eighteen experiments, the
@@ -1640,11 +1827,27 @@ what has not been written.
 **Not yet built.** The decisions are made; these are the gaps between this
 document and the code, in dependency order.
 
-- **The 1,298,401-molecule synthetic PROTAC library is not on disk.**
-  `scripts/download_data.py --source protac_splitter` fetches the 223.6 MB
-  Zenodo archive, and no script extracts its `PROTAC SMILES` column into
-  `data/datasets/protac_enumerated/protac_enumerated.smi`. Its HDF5 at
-  `max_n_nodes` 108 is estimated at 27-31 GB.
+- **The synthetic PROTAC library is downloaded and extractable, and it is no
+  longer a corpus of its own.** `scripts/download_data.py --source
+  protac_splitter` fetched the 223.6 MB Zenodo archive on 2026-12-15, and
+  `tpddb-create-dataset.py --enumerated-zip` reads the `PROTAC SMILES` column of
+  its `smiles/dataset-synthetic-*.csv` members straight out of the zip and
+  merges them with the real degraders into `tpddb_protac_combined`. That
+  narrowness matters: the archive also carries
+  `smiles/dataset-curated-held-out.csv`, which is **real degraders the authors
+  deliberately held out**, and matching on "has a PROTAC SMILES column" would
+  pull it into the training corpus. `data/datasets/protac_enumerated/` is now
+  dead except for `curated_parts.csv`. Its HDF5 at `max_n_nodes` 150 is
+  **measured at about 7 GB**, and the `warhead_scaffold` decomposition over 1.3M
+  molecules is by far the larger cost. That size is a measurement rather than an
+  estimate, taken 2026-12-15 by preprocessing a seeded 2,000-molecule random
+  sample of the corpus at cap 150: 77.7 subgraphs per molecule, 5.52 KB per
+  molecule on disk, 73 bytes per stored row once gzipped. It replaces an
+  estimate of 27-31 GB and then 30-35 GB, both roughly five times too high
+  because neither accounted for the compression the datasets are created with.
+  **Draw any such sample randomly**: the corpus is sorted by heavy-atom count,
+  so taking the first N molecules measures the smallest ones and gave 20.7
+  subgraphs per molecule on the first attempt.
 - **The element-exclusion check exists**, at `_filters.py` in the
   `battery_solvent` branch: the `no_fluorine` stage rejects any molecule
   carrying an `F` atom and records its own pass rate. It is written there
@@ -1657,7 +1860,9 @@ document and the code, in dependency order.
   battery experiment used to set `bifunctional: false` and so run the
   drug-like stack in silence, where the MCF alerts reject the formates,
   formamides and acyclic acetals the solvent campaign searches for. Of its
-  three stages only `no_fluorine` is computable: `dielectric_constant` needs
+  **four** stages two are computable, `no_fluorine` and the
+  `synthesizability` gate added 2026-12-15, and two are not:
+  `dielectric_constant` needs
   LF-MLR-DC-200's coefficients, published only as raster Figure S15, and
   `chelation_propensity` needs four conformer-averaged features at 50 ETKDG
   embeddings per molecule with no cached implementation. Both are in
@@ -1672,12 +1877,31 @@ document and the code, in dependency order.
   `protac_selectivity` and `battery_goal_directed` still hold one campaign
   each at three seeds. **The conditional panels were moved onto the settled
   targets on 2026-12-13** and no longer name the superseded ones:
-  `protac_conditional` is SMARCA2 / AR / KRAS over 8,141 molecules and
-  `mg_conditional` is GSPT1 / VAV1 / CK1-alpha over 2,158, both resolved
-  through `target_symbol_map.tsv`, so a conditional class and a reward target
-  name the same molecules. Two MG classes sit below the 300-molecule floor this
-  document states, at 196 and 260 unique flattened molecules; see TODO 100,
-  which records the trade and what is still undecided about it.
+  `protac_conditional` is SMARCA2 / AR / KRAS and `mg_conditional` is
+  GSPT1 / VAV1 / CK1-alpha, both resolved through `target_symbol_map.tsv`, so a
+  conditional class and a reward target name the same molecules. **Rebuilt
+  2026-12-15** against TPDdb merged with AutoTPD+: the degrader panel is 8,357
+  molecules (AR 4,671 / KRAS 2,718 / SMARCA2 968) with none dropped for
+  multi-class annotation, and the glue panel is 2,261 (GSPT1 1,730 /
+  CSNK1A1 327 / VAV1 204) with 731 dropped.
+
+  **One MG class now sits below the 300-molecule floor rather than two, and the
+  maintainer ratified the exception on 2026-12-15**, so it is settled rather
+  than open and is not to be reopened as a defect. CK1-alpha was 260 and is 327, lifted
+  by the AutoTPD+ merge. VAV1 is 204 and stays, because it is the panel's
+  POSITIVE CONTROL and the floor governs conditional claims rather than
+  controls: a control's job is to fail loudly if the mechanism is broken, which
+  needs separability and not count. Measured
+  2026-12-15 by the committed `scripts/measure-mg-panel-separation.py`, VAV1
+  shares **none of its 102 Murcko scaffolds** with either other class and sits
+  at median maximum ECFP4 Tanimoto 0.356 and 0.329 from them, while GSPT1 and
+  CK1-alpha sit at 0.456 and 0.534 of each other and share three scaffolds. So
+  GSPT1 against CK1-alpha is the hard contrast and VAV1 is the control, which is
+  what `mg_conditional/instructions.md` asserted from 2026-12-13 without
+  measuring. VAV1 is additionally the only glue target whose two potency
+  endpoints are measured on the same compounds, 49 of 49. **Its per-class
+  numbers are still read against a denominator of 204 and are not a conditional
+  result on their own.** This replaces the open question TODO 100 left.
 
   All five PROTAC campaigns share one reward, `pooled/pdc50.pickle`, with the
   target selected at scoring time by `assay_context.poi`; adding a target is a
@@ -1817,19 +2041,28 @@ document and the code, in dependency order.
   all five tasks.
 - **The surfactant program is built as configuration and is blocked on two
   inputs, both of which are coming.** Both experiments, their `instructions.md`,
-  all eleven job directories, the `surfactant` triage stack and
+  their job directories, the `surfactant` triage stack and
   `scripts/surfactant-create-dataset.py` exist; the builder was exercised on a
   synthetic corpus covering the anionic, cationic and nonionic families as
   salts, and strips counterions while keeping the head-group charge. Missing:
-  **the in-house corpus**, so every job fails on `surfactant.smi` and
-  `max_n_nodes` is deliberately 0 — derive from the data — rather than a guess
-  that would silently exclude everything above it; and **the in-house pCMC
-  model** at `data/surrogates/surfactant_pcmc.pickle`, with its transform
-  bounds, without which the campaign refuses to start. Two numbers in
-  `surfactant_prior/experiment.yaml` are placeholders rather than measurements
-  and are marked as such: `property_window`'s ceilings, to be re-derived as the
-  1st-99th percentile of the corpus, and the walltimes, which cannot be sized
-  until the corpus exists.
+  **the in-house corpus**, so every job fails on `surfactant.smi`; and **the
+  in-house pCMC model** at `data/surrogates/surfactant_pcmc.pickle`, with its
+  transform bounds, without which the campaign refuses to start. Two numbers in
+  `surfactant_transfer/experiment.yaml` are placeholders rather than
+  measurements and are marked as such: `property_window`'s ceilings, to be
+  re-derived as the 1st-99th percentile of the corpus, and the walltimes, which
+  cannot be sized until the corpus exists.
+
+  **Since 2026-12-15 the absent corpus blocks one more thing, and it is the
+  sharper problem.** `max_n_nodes` is no longer 0-and-derive-from-the-data: the
+  program shares `prior_small`, so it is 75. But `prior_small`'s own
+  `extra_dataset` must scan the surfactant corpus, because that corpus is the
+  only one in the project whose `formal_charge` vocabulary carries -1 and +1.
+  So **the small prior cannot be built in its final form until the surfactant
+  corpus arrives** — building it without that entry yields a checkpoint
+  `surfactant_transfer` structurally cannot load, and the 128-hour run would
+  have to be repeated. That makes this corpus a blocker for the molecular glue
+  and battery programs too, which it was not before.
 - **`evaluate_external_sample` is not implemented and neither
   `reinvent4_benchmark` nor `saturn_benchmark` exists**, so both external arms
   are specified and unrunnable. Saturn additionally needs its scoring patch.
@@ -1847,7 +2080,10 @@ document and the code, in dependency order.
   the tip, `f2fe0b0` for the two deleted from it — and names
   `scripts/download_data.py --source battslm` rather than `install.sh`, since
   they are data and need `git-lfs`.
-- **`manuscript/experiment-plan.md` still describes the superseded grid.**
+- **`manuscript/experiment-plan.md` still describes the superseded grid in
+  places**, and now says so at the top. Its experiment list and its heavy-atom
+  size table were brought current on 2026-12-15; the rest of the file was not,
+  and `PROGRAM.md` is the index to read instead.
 
 **Decisions that are not mine to take.**
 
@@ -1862,7 +2098,11 @@ document and the code, in dependency order.
   pDC50 compounds will not support a per-target error estimate. Pooling across
   all 88 glue targets raises the training sets to 117 rows for pDC50 and 190 for
   Dmax, which is the reason the oracles are pooled. Whether that suffices
-  depends on what merging MolGlue-DB adds, which is unmeasured.
+  depends on what merging MolGlue-DB adds, which is unmeasured. **This is about
+  the ORACLE label sets and is still open.** The separate question of whether
+  the glue CONDITIONAL panel may carry a class below the 300-molecule floor was
+  decided on 2026-12-15 and is closed: VAV1 stays as the panel's positive
+  control. Do not read one as the other.
 
 **Blocked on something I cannot obtain.**
 
@@ -1933,13 +2173,17 @@ unsourced after all — it is exactly the SI's number. What is true is that it i
 a **chemical-space control** used for the comparison in Figures S3b and S3c, not
 a prior training corpus: the paper's prior trains **directly on Batt-SLM**,
 115,756 molecules, random split with a 5,000-molecule test set, and there is no
-transfer-learning stage anywhere in it. So deleting `battery_transfer` was
-right, for the right reason — it was reconstructing a stage the source work does
-not have — but the corpus it named is a real and reconstructible dataset, and if
-the chemical-space comparison is ever wanted, the sampling procedure is now
-known. `battery_prior` trains on `battslm`, its two jobs are
-`preprocess_battslm` and `prior_battslm`, and `battery_conditional` and
-`battery_goal_directed` resume from it.
+transfer-learning stage anywhere in it. **`battery_transfer` exists again as of
+2026-12-15, and that is not a reversal of the reasoning above — it is what
+preserves it.** The old `battery_transfer` was deleted because it reconstructed
+a stage the source work does not have. The new one keeps that stage as the
+*control*: `battery_transfer/jobs/scratch_control` is literally the job
+`battery_prior/jobs/prior_battslm` was, training directly on Batt-SLM exactly as
+the paper does, and `transfer_arm` is this project's own addition beside it. The
+funnel is therefore reported from the arm that reproduces the publication, and
+the comparison between the two arms is a separate claim. `battery_conditional`
+and `battery_goal_directed` resume from `transfer_arm`. If the chemical-space
+comparison is ever wanted, PubChem-120K's sampling procedure is now known.
 
 **`battp30k` is built.** `scripts/battp30k-create-dataset.py` reads all 29,519
 molecule groups of `data/raw/battslm/Batt-P30K.h5` — none unparseable,

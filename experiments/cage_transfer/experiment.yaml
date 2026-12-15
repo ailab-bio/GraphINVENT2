@@ -1,0 +1,54 @@
+# COORDINATION CAGE TRANSFER. Base corpus is ZINC250k at cap 440 (cage_prior);
+# task corpus is `cage_organic`.
+#
+# Created 2026-12-15, when every prior moved onto ZINC250k. The corpus and the
+# cap here were `cage_prior`'s until then, and the two arms are new: the
+# program previously had a prior on cages and no transfer comparison at all.
+#
+# `cage_organic`: 6,018 [4+6] imine cages assembled by
+# `scripts/cage-build-from-precursors.py` from a published precursor library.
+# These are CONSTRUCTED cages, not measured ones; see
+# data/datasets/cage_organic/SOURCES.md for the citation and the caveat.
+#
+# Do not add MCD or CSD-derived structures: we have no licence for them.
+dataset_dir: cage_organic
+
+# 440; the corpus maximum is 436. Derived in cage_prior/experiment.yaml, and
+# carried here because max_n_nodes is a SHAPE_KEY read FROM the checkpoint: the
+# two must agree or _check_dataset_features_match_checkpoint raises.
+max_n_nodes: 440
+
+bifunctional: false
+# The coordination-cage triage stack: `assembles`, then `enclosed_cavity`, then
+# `ligand_synthesizability`. Two of the three raise MissingStage naming why, so
+# every `_filtered` metric here is a categorized null rather than a number the
+# drug-like stack produced. That is the specified behavior, not a gap.
+triage_stack: coordination_cage
+seed: 1
+slurm:
+  account: naiss2024-5-630-gpu
+
+split_type: scaffold
+
+# property_window_rate for the cage corpus, moved here from cage_prior with the
+# corpus it describes.
+#
+# ============================================================
+# REVISIT THESE BOUNDS. Not one of the eight is a measurement: the floor is
+# argued from the corpus minimum and the ceilings are round numbers chosen to
+# be non-binding. Do not report property_window_rate from this experiment
+# until all eight are re-derived as the 1st to 99th percentile over the
+# corpus, which is the procedure prior_small used and recorded.
+# ============================================================
+#
+# PROVISIONAL, and the floors are what the metric rests on. The failure this
+# catches is a model collapsing toward small fragments, which a window with
+# ceilings only scores as perfect -- and under the ZINC250k prior that failure
+# is now the LIKELY one rather than a remote risk, because the prior terminates
+# at drug size. These bounds are the detector for exactly that, so re-deriving
+# them matters more here than it did when the prior trained on cages.
+property_window:
+  mol_weight: [400.0, 6000.0]
+  logp: [null, 30.0]
+  hba: [0.0, 80.0]
+  hbd: [0.0, 40.0]

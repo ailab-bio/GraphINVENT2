@@ -60,6 +60,61 @@ def own_keys(job_dir: Path) -> set:
     return keys
 
 
+def checkpoint_epoch_mismatches(jobs: list) -> list:
+    """
+    Every `model_restart_<n>.pth` a job resumes from must be one its producer
+    writes.
+
+    A checkpoint path cannot be checked for existence the way an input file can,
+    because it does not exist until the producing job runs -- so nothing checked
+    it at all, and the restart number is exactly the part that rots. Added
+    2026-12-15, after the prior restructure pointed two `transfer_arm` jobs at
+    `prior_small/jobs/prior_zinc/checkpoints/model_restart_60.pth`: the 60 came
+    from the per-program priors they used to resume from, and `prior_zinc` trains
+    40 epochs, so both references named a file that would never be written. Each
+    would have failed at submission time after its preprocess job had already run.
+    """
+    import re
+
+    import yaml
+
+    def epochs_of(experiment: str, job: str):
+        cfg = REPO / "experiments" / experiment / "jobs" / job / "config.yaml"
+        if not cfg.exists():
+            return None
+        own = yaml.safe_load(cfg.read_text()) or {}
+        if "epochs" in own:
+            return own["epochs"]
+        shared = REPO / "experiments" / experiment / "experiment.yaml"
+        if not shared.exists():
+            return None
+        return (yaml.safe_load(shared.read_text()) or {}).get("epochs")
+
+    pattern = re.compile(
+        r"experiments/([^/]+)/jobs/([^/]+)/checkpoints/model_restart_(\d+)\.pth"
+    )
+    found = []
+    for cfg in jobs:
+        declared = yaml.safe_load(cfg.read_text()) or {}
+        name = f"{cfg.parent.parts[-3]}/{cfg.parent.name}"
+        for key in ("resume_from", "pretrained_model_path"):
+            value = declared.get(key)
+            if not isinstance(value, str):
+                continue
+            match = pattern.match(value)
+            if not match:
+                continue
+            experiment, job, restart = match.group(1), match.group(2), int(match.group(3))
+            epochs = epochs_of(experiment, job)
+            if epochs is None:
+                found.append((name, key, f"{experiment}/{job} declares no epochs"))
+            elif epochs != restart:
+                found.append(
+                    (name, key, f"wants restart_{restart}, {experiment}/{job} trains {epochs}")
+                )
+    return found
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--tutorials", action="store_true")
@@ -133,7 +188,14 @@ def main() -> int:
     for name, job_type, key in inherited:
         print(f"  {name:46} {job_type:14} {key}")
 
-    return 1 if (failures or missing_inputs) else 0
+    stale_checkpoints = checkpoint_epoch_mismatches(jobs)
+    print(
+        f"\n=== {len(stale_checkpoints)} checkpoints named that their producer never writes ==="
+    )
+    for name, key, why in stale_checkpoints:
+        print(f"  {name:46} {key:22} {why}")
+
+    return 1 if (failures or missing_inputs or stale_checkpoints) else 0
 
 
 if __name__ == "__main__":

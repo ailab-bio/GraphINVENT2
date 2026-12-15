@@ -1,0 +1,54 @@
+job_type: preprocess
+# The raw release is a CSV whose SMILES field is quoted and spans two physical
+# lines, which the whitespace-delimited reader cannot parse: it fails on line 1.
+# scripts/zinc-create-dataset.py parses it once and writes a plain .smi.
+#
+# The corpus is shared with prior_small and cage_prior and lives outside this
+# dataset_dir, which holds only the split set; see
+# data/datasets/zinc250k_n150/SOURCES.md.
+smiles_file: data/datasets/zinc250k/zinc250k.smi
+dataset_dir: zinc250k_n150
+# 150, matching the experiment layer. Set here as well because max_n_nodes
+# identifies a split set -- it is in Workflow.SPLIT_IDENTITY_KEYS and drops
+# oversized molecules before splitting -- so the value this job writes into
+# split_scaffold/ is the one every later job must declare. It excludes nothing
+# from THIS corpus, whose largest molecule is 38 heavy atoms; it is set for the
+# task corpus the prior is fine-tuned onto.
+max_n_nodes: 150
+train_frac: 0.8
+valid_frac: 0.1
+batch_size: 1000
+# WALLTIME DERIVED, NOT MEASURED. Procedure, the 1.5x margin and the
+# CPU-extrapolation caveat: RUN.md, "The walltime estimation procedure".
+# Derivation:
+#   249,455 molecules (corpus) x 45 ms
+#   = 3.12 h x 1.5 -> 5 h
+# The cap does not enter it: sparse storage charges per molecule rather than per
+# declared maximum, so this is the same cost as prior_small's run at cap 75.
+slurm:
+  time: "05:00:00"
+  memory: 19G
+  gpus: 0
+
+# The transfer chain shares one feature vocabulary. Without this the base and
+# task corpora are scanned separately, their atom-type and formal-charge sets
+# differ, and the node feature width and action tensor differ with them, so the
+# base checkpoint cannot load into the task model at all. Measured on toy
+# subsets of two of these corpora: 116 against 113 node features and a 12960
+# against 3840 action tensor, which is a loud RuntimeError rather than a silent
+# fallback, but it stops the transfer arm dead.
+#
+# A LIST since 2026-12-15. This prior is fine-tuned onto the COMBINED PROTAC
+# corpus -- real degraders plus the enumerated recombinant library -- so the
+# vocabulary has to cover both, and the enumerated corpus is listed separately
+# because it is not a subset of the real one at the atom-type level.
+#
+# BLOCKER on the second entry: `python scripts/download_data.py --source
+# protac_splitter` fetches the 223.6 MB Datasets.zip, and
+# `tpddb-create-dataset.py --enumerated-zip` merges it, but neither has been
+# run, so protac_combined.smi does not exist yet. Until it does, build the
+# combined corpus without the library and drop the second entry here; the
+# vocabulary is then the real degraders' alone and the prior must be rebuilt
+# when the library arrives.
+extra_dataset:
+  - data/datasets/tpddb_protac_combined/tpddb_protac_combined.smi

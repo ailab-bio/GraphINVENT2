@@ -240,8 +240,30 @@ TRIAGE_STAGES = {
     # section 5). Including an alert stage would make our funnel
     # un-comparable to the published one, which is the comparison the battery
     # claim rests on.
+    # `synthesizability` added 2026-12-15. The published funnel has an SA-score
+    # stage -- SI section 5 lists permittivity, SA score, maximum Tanimoto, CPI,
+    # then the literature and manual checks -- and this stack omitted it, so our
+    # funnel was missing a gate the comparison depends on. It is whole-molecule
+    # SA, as for the drug-like and surfactant stacks: an electrolyte solvent is
+    # small and structurally simple, so none of the reasons the bifunctional and
+    # cage stacks move the gate onto a fragment apply.
+    #
+    # It is NOT inert at this size. Measured on a seeded 3,000-molecule sample
+    # of the real Batt-SLM corpus: median SA 3.44, and `sa_score < 4.5` passes
+    # 91.87%, so it rejects 8.13% of molecules that were actually selected as
+    # solvents. That is close to the 93.93% it passes on drug-like ZINC, which
+    # is the matched-permissiveness figure CLAUDE.md quotes.
+    #
+    # It runs SECOND rather than in the published position after permittivity,
+    # because permittivity is not computable here and a stack stops at its first
+    # blocker: ordered the published way, the SA gate would never run and would
+    # report nothing. This is the same convention the surfactant and cage stacks
+    # use -- compute what is computable, then stop loudly -- and it means the
+    # per-stage denominators differ from the published funnel's. Say so when
+    # quoting them.
     "battery_solvent": (
         "no_fluorine",
+        "synthesizability",
         "dielectric_constant",
         "chelation_propensity",
     ),
@@ -525,12 +547,23 @@ def triage(
                 survivors.append(smi)
         kept = record("no_fluorine", survivors, reached)
 
+        # Whole-molecule SA score, the published funnel's own gate. Second
+        # rather than in its published position, because the stage that would
+        # precede it there is not computable; see TRIAGE_STAGES.
+        reached = len(kept)
+        survivors = []
+        for smi in kept:
+            mol = Chem.MolFromSmiles(smi)
+            if mol is not None and sa_score(mol) < QUALITY_SA_MAX:
+                survivors.append(smi)
+        kept = record("synthesizability", survivors, reached)
+
         blocked = "; ".join(
             f"{stage}: {reason}" for stage, reason in _BATTERY_STAGE_BLOCKERS.items()
         )
         raise MissingStage(
-            "the battery_solvent triage stack stops after no_fluorine, because "
-            f"{len(_BATTERY_STAGE_BLOCKERS)} of its stages are not "
+            "the battery_solvent triage stack stops after synthesizability, "
+            f"because {len(_BATTERY_STAGE_BLOCKERS)} of its stages are not "
             f"implemented -- {blocked}. Every battery `_filtered` metric is "
             "null until they are, rather than a number produced by another "
             "dataset's stack.",

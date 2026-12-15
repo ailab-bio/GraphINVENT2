@@ -1,0 +1,112 @@
+# THE SURFACTANT TASK CORPUS: the in-house surfactant set.
+#
+# RESTRUCTURED 2026-12-15. This was `surfactant_prior`, training directly on
+# this corpus, and the header said there is "no transfer experiment ... prior and
+# downstream share one corpus". That stopped being true when every prior moved
+# onto ZINC250k: the corpus is no longer the prior's, so the program gained a
+# transfer step. `transfer_arm` resumes from `prior_small`, the shared small
+# prior, and `scratch_control` is the direct-training job this experiment used to
+# be -- which is what keeps the old procedure available as the control rather
+# than discarding it. There is still no conditional experiment.
+#
+# The checkpoint `surfactant_goal_directed` starts from is `transfer_arm`'s.
+#
+# THE CORPUS IS NOT ON DISK. `data/datasets/surfactant/surfactant.smi` is built
+# by `scripts/surfactant-create-dataset.py` from the in-house file, which is not
+# in this repository and has no public substitute. Every job here fails on that
+# missing input, loudly, which is the correct first failure.
+
+dataset_dir: surfactant
+# 75, AND IT IS NO LONGER DERIVED FROM THIS CORPUS. This key was deliberately 0
+# -- "derive from the data" -- until 2026-12-15, on the reasoning that guessing
+# a cap is worse than deriving one because a max_n_nodes BELOW the corpus's real
+# maximum excludes the molecules above it SILENTLY. That reasoning was right and
+# it no longer decides the value: the program resumes from `prior_small`, the
+# shared small prior, and max_n_nodes is a SHAPE_KEY read FROM the checkpoint,
+# so this must be the prior's 75 or
+# _check_dataset_features_match_checkpoint raises.
+#
+# CHECK IT AGAINST THE CORPUS THE MOMENT THE CORPUS ARRIVES, because the old
+# failure mode is still live, only inverted in likelihood: 75 is expected to be
+# far ABOVE this corpus's maximum -- a C12-C18 chain plus a head group is in the
+# twenties to forties, with the oligo-ethoxylate nonionics as the long tail --
+# so the risk is a slack cap rather than a tight one. `surfactant-create-dataset.py`
+# prints the heavy-atom distribution; if anything in it exceeds 75, say so rather
+# than letting preprocessing drop it, because the cap cannot be raised without
+# retraining the shared prior and that affects the glue and battery programs too.
+max_n_nodes: 75
+# Surfactants are not bifunctional: no decomposition, no RetroTAC. SA score
+# applies at the whole-molecule level, because a surfactant is a head group on
+# an alkyl chain and SA behaves on one the way it behaves on a drug-like
+# molecule.
+bifunctional: false
+# The surfactant triage stack: whole-molecule sa_score < 4.5, then
+# amphiphilicity. NAMED rather than derived from the boolean above, and the two
+# are cross-checked. Without a named stack this experiment would set
+# `bifunctional: false` and silently run the DRUG-LIKE stack, gating a detergent
+# on MCF and PAINS -- alerts that encode assay-interference and mammalian
+# toxicity for a compound that will enter an animal. The amphiphilicity stage is
+# not implemented and raises `MissingStage` naming why, so every surfactant
+# `_filtered` metric is a categorized null rather than a drug-like number.
+triage_stack: surfactant
+seed: 1
+slurm:
+  account: naiss2024-5-630-gpu
+  # partition left unset on purpose: submit.py uses partition_gpu when
+  # gpus > 0 and partition_cpu otherwise, so a preprocess job with gpus: 0
+  # does not occupy a GPU node.
+
+# Names the split directory every job here reads; see Data splits.
+split_type: scaffold
+
+# property_window_rate for the surfactant prior.
+#
+# MEASURED AGAINST EIGHT REFERENCE SURFACTANTS, 2026-12-14, after the first
+# version of this block rejected three of them. That version set floors on logP
+# and on `hba` and called them "definitional"; both claims were false, and the
+# window scored 0.625 over the eight rather than 1.000:
+#
+#   * `hba: 1.0` EXCLUDED THE WHOLE CATIONIC FAMILY. A quaternary ammonium head
+#     group has ZERO hydrogen-bond acceptors by RDKit's count -- the N+ is not
+#     one -- so CTAB and DTAB both failed a bound that was supposed to be
+#     definitional of an amphiphile.
+#   * `logp: 1.0` EXCLUDED THE ALKYL POLYGLUCOSIDES. Octyl glucoside is 0.16:
+#     sugar-based nonionics are a major commercial class and are genuinely
+#     hydrophilic overall, so there is no floor on whole-molecule logP that a
+#     surfactant must clear.
+#
+# The reference set: SDS, sodium laurate and SDBS (anionic), CTAB and DTAB
+# (cationic), C12E8 and octyl glucoside (nonionic), cocamidopropyl betaine
+# (zwitterionic). All eight are inside the window below.
+#
+# **The molecular-weight floor is the only definitional bound**, and it is what
+# the metric rests on. The drift that matters is DOWNWARD -- an autoregressive
+# model collapsing toward short fragments -- and a window with upper bounds only
+# scores that exact failure as perfect; CLAUDE.md records a toy run of
+# single-atom fragments scoring 1.0 against the inherited Ro5 default. 150 Da
+# rejects methane and benzene and admits every reference surfactant.
+#
+# **The logP ceiling is this campaign's reward-hacking detector and is now
+# derived rather than guessed.** pCMC rises with chain length, so the cheapest
+# hack is an ever-longer alkyl chain. Measured: the reference set tops out at
+# CTAB 6.17, a plausible C18 alkyl sulfate is 5.72, a C22 is 7.29, a C30 alkyl
+# sulfate is 10.41 and a C40 alkane is 15.85. A ceiling of 8.0 therefore keeps
+# every real surfactant with 1.8 of margin and rejects the hack region. The
+# first version's 12.0 let the C30 sulfate through, which is the molecule the
+# detector exists to catch.
+#
+# Still to re-derive from the corpus once it exists, as the 1st to 99th
+# percentile over a seeded 20,000-molecule subsample -- the procedure prior_small
+# used and recorded. Eight reference molecules bound the window; they do not
+# describe the corpus.
+#
+# The Rule of 5 default is not merely unmeasured here, it is wrong in kind: a
+# C16 surfactant has a logP well outside Ro5 by design, and the rule describes
+# oral bioavailability for a drug. A detergent is not one.
+property_window:
+  mol_weight: [150.0, 900.0]
+  # No logP floor: see the alkyl polyglucosides above. The ceiling is the detector.
+  logp: [null, 8.0]
+  # No hba floor: a quaternary ammonium head group has none.
+  hba: [0.0, 20.0]
+  hbd: [0.0, 10.0]

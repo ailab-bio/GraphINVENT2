@@ -10,9 +10,11 @@ n_samples: 10000
 batch_size: 500
 device: cuda
 # WALLTIME AND MEMORY DERIVED, NOT MEASURED ON THE CLUSTER. From the equivalent
-# PROTAC sampler (0.42 h for 10,000 molecules at max_n_nodes 108, before the
-# 1.5x margin), scaled linearly by 54 against 108 and with no decomposition
+# PROTAC sampler (0.42 h for 10,000 molecules at max_n_nodes 150, before the
+# 1.5x margin), scaled linearly by 75 against 150 and with no decomposition
 # term, the figure is 0.21 h x 1.5 = 0.32 h. Rounded up to the one-hour floor.
+# The caps cited here were 54 and 108 until 2026-12-15; they are 75 and 150 now,
+# the ratio is unchanged at one half, and so is the derived figure.
 slurm:
   time: "01:00:00"
   memory: 16G

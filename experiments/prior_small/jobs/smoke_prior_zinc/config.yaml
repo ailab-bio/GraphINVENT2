@@ -1,0 +1,15 @@
+# SMOKE TEST of the real prior_zinc job, size overridden.
+job_type: unconditional
+dataset_dir: dev_zinc
+# No max_n_nodes. It named 54, which was the small prior's cap before 2026-12-15
+# and is now nothing, and it never had any effect either way: a non-preprocess
+# job reads max_n_nodes from the dataset's preprocessing.yaml, and dev_zinc is
+# preprocessed at 34. Deleted rather than updated to 75, which would be just as
+# inert and just as misleading.
+epochs: 2
+batch_size: 16
+accumulation_steps: 16
+sample_every: 2
+n_samples: 50
+device: cpu
+block_size: 1000

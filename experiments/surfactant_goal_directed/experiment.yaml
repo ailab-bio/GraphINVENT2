@@ -1,15 +1,18 @@
 # SURFACTANT OPTIMIZATION AGAINST THE IN-HOUSE pCMC MODEL.
 #
-# One campaign at three seeds, resuming from surfactant_prior. Virtual screening
+# One campaign at three seeds, resuming from surfactant_transfer. Virtual screening
 # is its only baseline, as it is for every program experiment; the external
 # comparison against REINVENT4 and Saturn lives in
 # experiments/benchmark_sample_efficiency and nowhere else.
 
 dataset_dir: surfactant
-# 0 means derive from the corpus. Architecture keys come from the checkpoint
-# when one is loaded, so the value that matters here is whatever
-# surfactant_prior recorded; this is stated for the preprocess-time scan only.
-max_n_nodes: 0
+# 75, matching prior_small through surfactant_transfer. max_n_nodes is a
+# SHAPE_KEY read FROM the checkpoint, so every experiment in a program that
+# resumes from a prior declares the prior's value; it was 0 ("derive from the
+# corpus") until 2026-12-15, which stopped being possible when the program
+# started resuming from a shared prior. See surfactant_transfer/experiment.yaml
+# for the derivation and for what to check once the corpus arrives.
+max_n_nodes: 75
 bifunctional: false
 triage_stack: surfactant
 seed: 1
@@ -37,12 +40,12 @@ oracle_budget: 10000
 checkpoint_oracle_counts: [1000, 5000]
 
 # property_window_rate for the optimization campaign. Taken from
-# surfactant_prior/experiment.yaml unchanged, so the campaign is measured
+# surfactant_transfer/experiment.yaml unchanged, so the campaign is measured
 # against the same window its prior was: a change here would make the two
 # incomparable, and the question this metric answers is whether optimization
 # drifted off surfactant-like chemistry.
 #
-# READ THE NOTE IN surfactant_prior/experiment.yaml BEFORE QUOTING IT. The
+# READ THE NOTE IN surfactant_transfer/experiment.yaml BEFORE QUOTING IT. The
 # molecular-weight floor is the only definitional bound; the logP ceiling is the
 # reward-hacking detector and is derived from eight reference surfactants; and
 # every number is still to be re-derived from the corpus once it exists.

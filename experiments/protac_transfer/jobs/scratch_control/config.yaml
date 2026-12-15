@@ -1,5 +1,5 @@
 job_type: unconditional
-dataset_dir: tpddb_protac
+dataset_dir: tpddb_protac_combined
 # No resume_from. This is the control that makes transfer_arm a result.
 # Every other key matches transfer_arm, or the comparison is confounded.
 epochs: 20

@@ -745,7 +745,7 @@ somewhere to put the pin.
 jobs under `experiments/*_goal_directed/`", when every program specified a
 REINVENT4 arm against its own surrogate. The comparison is now one experiment on
 five standard tasks — see `experiments/benchmark_sample_efficiency` — and the
-four programs carry virtual screening alone. The prior arms are gone with them:
+five programs carry virtual screening alone. The prior arms are gone with them:
 distribution matching is reported as `fcd` against the test split and needs no
 second model.
 

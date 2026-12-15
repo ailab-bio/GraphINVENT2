@@ -1,0 +1,12 @@
+{
+  "files": {
+    "Datasets.zip": {
+      "bytes": 223614574,
+      "retrieved_utc": "2026-12-15T17:51:03+00:00",
+      "sha256": "313e9dc22352c09a6d4439306357c4fd4efce97aa627e6a8ad5835a85fd0b5d2",
+      "url": "https://zenodo.org/api/records/15797310/files/Datasets.zip/content"
+    }
+  },
+  "retrieved_utc": "2026-12-15T17:50:03+00:00",
+  "source": "data/raw/protac_splitter"
+}

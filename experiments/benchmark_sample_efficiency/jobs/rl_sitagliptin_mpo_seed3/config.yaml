@@ -16,12 +16,12 @@
 # ../../instructions.md and ../../experiment.yaml for why the comparison lives
 # here rather than inside the four application programs.
 job_type: goal_directed
-# The shared ZINC250k prior. mg_prior trains the same corpus at the same
+# The shared ZINC250k prior. prior_small trains the same corpus at the same
 # max_n_nodes under the same split, so this is one prior used twice rather than
 # a prior crossing a domain boundary; experiment.yaml says why that is allowed
 # here and nowhere else. Architecture keys come from the checkpoint and cannot
 # be overridden.
-pretrained_model_path: experiments/mg_prior/jobs/prior_zinc/checkpoints/model_restart_40.pth
+pretrained_model_path: experiments/prior_small/jobs/prior_zinc/checkpoints/model_restart_40.pth
 # The RL schedule uses its own keys. Setting `epochs` or `sample_every` here is
 # rejected: a learning step is not an epoch.
 # sigma 10 for a property-shaping objective, per CLAUDE.md's fixed RL settings.

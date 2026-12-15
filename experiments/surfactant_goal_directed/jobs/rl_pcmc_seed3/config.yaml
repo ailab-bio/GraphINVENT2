@@ -4,7 +4,7 @@
 # from experiment.yaml and are not restated here. What this file sets is the
 # checkpoint, the success definition, the screen and the seed.
 job_type: goal_directed
-pretrained_model_path: experiments/surfactant_prior/jobs/prior_surfactant/checkpoints/model_restart_40.pth
+pretrained_model_path: experiments/surfactant_transfer/jobs/transfer_arm/checkpoints/model_restart_40.pth
 # sigma 10 for a property-shaping objective, per CLAUDE.md's fixed RL settings.
 # pCMC is a physical property of the molecule, not an activity against a target,
 # so it takes 10 rather than the 20 an activity objective takes.

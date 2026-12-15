@@ -1,0 +1,18 @@
+{
+  "files": {
+    "AutoTPDplus-MG.csv": {
+      "bytes": 1220608,
+      "retrieved_utc": "2026-12-15T13:45:44+00:00",
+      "sha256": "c9df2a8b52bac7f330832c3949f4be2a21cad112ab83bc9ef2948ffc3d1fbb2e",
+      "url": "https://yaochenr.github.io/AutoTPDplus/data/AutoTPDplus-MG.csv"
+    },
+    "AutoTPDplus-PROTAC.csv": {
+      "bytes": 10914911,
+      "retrieved_utc": "2026-12-15T13:45:44+00:00",
+      "sha256": "f986ae12bbe3d8dcdf17ff64f85f2aa35a76874ba4c4c15649210e1534fb5cda",
+      "url": "https://yaochenr.github.io/AutoTPDplus/data/AutoTPDplus-PROTAC.csv"
+    }
+  },
+  "retrieved_utc": "2026-12-15T13:45:43+00:00",
+  "source": "data/raw/autotpd"
+}

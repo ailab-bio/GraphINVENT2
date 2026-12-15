@@ -67,22 +67,38 @@ does is worse than no comment, because it has to be maintained and it will drift
 
 ## Tests
 
-Tests live in `tests/` and use pytest without `unittest.TestCase` subclasses. They fall into two
-groups. `test_model.py`, `test_metrics.py`, `test_metrics_module.py`, `test_scoring.py`,
-`test_oracles.py`, `test_uncertainty.py`, `test_graph_roundtrip.py`, and
-`test_conditioning.py` are self-contained and run anywhere.
-`test_preprocessing.py` verifies a *completed preprocessing job*, so it needs
-`tests/config.py` to point at a dataset directory that already holds the `.smi` and `.h5`
-files; it defaults to `data/datasets/dev_zinc`.
+Tests live in `tests/` and use pytest. **There are seven files and the list is deliberately
+short** — `CLAUDE.md` § Tests is the authority on which are allowed and why, and a new file needs a
+one-line justification of the specific failure it catches, recorded at the top of the file.
+
+| file | what it catches |
+|---|---|
+| `test_preprocessing_roundtrip.py` | silent corruption in the graph representation: SMILES → HDF5 → graph → SMILES must return the same canonical SMILES, and the whole split must match the decoding routes recomputed from the corpus |
+| `test_split_disjointness.py` | the leakage described under Data splits — no molecule in two splits, and no subgraph deriving from a molecule in another |
+| `test_conditioning.py` | a condition signal that is silently ignored, which looks exactly like a model that failed to learn |
+| `test_smoke.py` | interface breakage: a few steps of every job type on a tiny dataset |
+| `test_metric_sanity.py` | the four above exercise `src/graphinvent/` and none imports `src/metrics/`, which is where every reported number comes from |
+| `test_guards_fire.py` | a behavior-selecting guard that is correct code and never runs; every case inherits the bad value from the experiment layer, which is the path that was dead |
+| `test_surrogate_cv.py` | the cross-validation and grouping logic the oracles' reported performance rests on |
+
+Every test runs anywhere, needs no network and needs no GPU, and the suite passes on a laptop with
+no accelerator. Any test that guards a fix is mutation-tested: break the thing deliberately, confirm
+the test fails, revert. A test that passes against the broken code is worse than no test.
 
 ```bash
 pytest tests/ -v
-pytest tests/test_preprocessing.py::TestSMILESReconstruction -v
+pytest tests/test_preprocessing_roundtrip.py -v
 ```
 
-No test needs network access. The oracle tests build their models in-process or inject a
-stub docking backend through `VinaOracle(dock_fn=...)`, so a contributor can run the whole
-suite without a docking installation or any downloaded model.
+This section named nine files until 2026-12-15 — `test_model.py`, `test_metrics.py`,
+`test_metrics_module.py`, `test_scoring.py`, `test_oracles.py`, `test_uncertainty.py`,
+`test_graph_roundtrip.py`, `test_preprocessing.py` — and a `tests/config.py` pointing at a
+preprocessed dataset. **None of them exists**, and the suite has needed no such configuration for a
+long time: the tests that want a preprocessed dataset build one into a temporary directory. It also
+described oracle tests injecting a stub docking backend; there are none.
+
+`pytest-timeout` is in the dev extra with a default timeout, because a metric that stops terminating
+hangs the suite at 100% CPU with no error rather than failing.
 
 ## Development install
 

@@ -1,0 +1,60 @@
+{
+  "files": {
+    "Batt-P30K.h5": {
+      "bytes": 183771012,
+      "retrieved_utc": "2026-10-19T08:47:26+00:00",
+      "sha256": "587f1490613a008b91f45ee9de607a2e057c88c301fa9e5c9d7785b1968d118d",
+      "url": "git+https://github.com/Teoroo-CMC/Batt-SLM.git@HEAD#Batt-P30K/Batt-P30K.h5"
+    },
+    "Batt-SLM.smi": {
+      "bytes": 1879361,
+      "retrieved_utc": "2026-10-19T08:46:57+00:00",
+      "sha256": "c2ec78256ce6189366aebd9f7f0403e669c963e911cf51f7732083bce6374a1d",
+      "url": "git+https://github.com/Teoroo-CMC/Batt-SLM.git@HEAD#Batt-SLM/Batt-SLM.smi"
+    },
+    "Features-NoF.csv": {
+      "bytes": 11124,
+      "retrieved_utc": "2026-10-19T08:46:57+00:00",
+      "sha256": "aceec4c3c985d4a898ef9c31584af2ed9d4db593281f68663addfd70bc9463ff",
+      "url": "git+https://github.com/Teoroo-CMC/Batt-SLM.git@HEAD#CPI/Input/Features-NoF.csv"
+    },
+    "KBS-409.csv": {
+      "bytes": 81737,
+      "retrieved_utc": "2026-10-19T08:46:57+00:00",
+      "sha256": "71156896e9adeeae1df3aeb425656a9526f82ca628c869f3bb249427aa4a3c40",
+      "url": "git+https://github.com/Teoroo-CMC/Batt-SLM.git@f2fe0b0#Batt-SLM/KBS-409.csv"
+    },
+    "KBS-FP-174.smi": {
+      "bytes": 3302,
+      "retrieved_utc": "2026-10-19T08:46:57+00:00",
+      "sha256": "1a55959834abf3f5917fd11d2a56a973c3fc965a06b60b88c0ca2555e3594856",
+      "url": "git+https://github.com/Teoroo-CMC/Batt-SLM.git@f2fe0b0#Batt-SLM/KBS-FP-174.smi"
+    },
+    "SolvFunc-87.csv": {
+      "bytes": 20753,
+      "retrieved_utc": "2026-10-19T08:46:57+00:00",
+      "sha256": "1031abc49ee4f15d46211a519be6b5cdee3b68115e5e2f5141f7d155342ba493",
+      "url": "git+https://github.com/Teoroo-CMC/Batt-SLM.git@HEAD#CPI/SolvFunc-87.csv"
+    },
+    "chelation_propensity_index.py": {
+      "bytes": 16178,
+      "retrieved_utc": "2026-10-19T08:46:57+00:00",
+      "sha256": "4787e07cc4c8e519a6e585bd4036d6ee0ee3a8730140e50c5a82449037c3653b",
+      "url": "git+https://github.com/Teoroo-CMC/Batt-SLM.git@HEAD#CPI/chelation_propensity_index.py"
+    },
+    "filter_smiles.py": {
+      "bytes": 9262,
+      "retrieved_utc": "2026-10-19T08:46:57+00:00",
+      "sha256": "cfa4a7e24cfd319df845d02289990f23fa92990f4c4001143e987ffca9cf5e67",
+      "url": "git+https://github.com/Teoroo-CMC/Batt-SLM.git@HEAD#Batt-SLM/filter_smiles.py"
+    },
+    "redox_potential.py": {
+      "bytes": 2615,
+      "retrieved_utc": "2026-10-19T08:46:57+00:00",
+      "sha256": "a9581ea3572113cea7d816c8e0fc7245cacd22af6dd4093db2d8514fe75392bc",
+      "url": "git+https://github.com/Teoroo-CMC/Batt-SLM.git@HEAD#Redox-Pot/redox_potential.py"
+    }
+  },
+  "retrieved_utc": "2026-10-19T08:46:31+00:00",
+  "source": "data/raw/battslm"
+}

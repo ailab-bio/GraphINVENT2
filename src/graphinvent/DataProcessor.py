@@ -1392,8 +1392,8 @@ class DataProcessor:
         """
         if mol is None:
             return None
-        if not constants.use_aromatic_bonds:
-            rdkit.Chem.Kekulize(mol, clearAromaticFlags=True)
+        # Kekulization is `PreprocessingGraph.__init__`'s, since 2026-12-15: it
+        # was here, which meant every other route into that class skipped it.
         return PreprocessingGraph(molecule=mol, constants=constants)
 
     def get_molecule_subset(self) -> None:

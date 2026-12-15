@@ -1,13 +1,33 @@
-# PROTAC design. Task corpus is the curated TPD-DB PROTAC set; the base corpus
-# is the PROTAC-Splitter enumerated recombinant library.
+# PROTAC design. ONE transfer stage, onto ONE combined task corpus.
 #
-# max_nodes 108 is the 99th-percentile heavy-atom count MEASURED on the curated
-# set (21,429 RDKit-parsable rows: median 63, p99 108, max 141). The Prompt E
-# brief said 120; 108 is what CLAUDE.md's 99th-percentile rule gives. Using 120
-# would pad every stored tensor by 11% in the node dimension and 23% in the
-# edge dimension for no gain.
-dataset_dir: tpddb_protac
-max_n_nodes: 108
+# RESTRUCTURED 2026-12-15, and both halves changed:
+#
+#   * The base corpus is now ZINC250k at cap 150 (protac_prior), not the
+#     enumerated recombinant library.
+#   * The task corpus is the COMBINED set -- the curated real degraders from
+#     TPDdb and AutoTPD+ TOGETHER WITH the 1.3M enumerated recombinations,
+#     merged into one corpus and deduplicated on canonical SMILES.
+#
+# So the chain is ZINC250k -> combined, in one step, rather than
+# enumerated -> real. The alternative considered and rejected was a second
+# intermediate stage (ZINC250k -> enumerated -> real), which costs a third
+# training run; one transfer onto a combined corpus was chosen instead.
+#
+# What that buys and what it costs. The synthetic library is no longer a
+# separate domain the model is moved OFF, so there is no longer a measurable
+# synthetic-to-real domain shift in this program -- MG's transfer pair is now
+# the only one with a cleanly measured shift, and it is the cleaner
+# demonstration. What it buys is that the real degraders are seen during
+# transfer rather than only after it, and that the 2.30% of the task corpus
+# which are the 492 decomposed parents of the synthetic library are no longer
+# split across two training stages.
+#
+# max_n_nodes 150, settled 2026-12-15. The combined corpus is built with
+# --max-heavy-atoms 150, so the corpus and the cap agree and the four degraders
+# above it are excluded by the builder with the count in PROVENANCE.json. See
+# protac_prior/experiment.yaml for the full derivation.
+dataset_dir: tpddb_protac_combined
+max_n_nodes: 150
 
 # Bifunctional: RetroTAC scores the whole PROTAC, SA score scores the warheads,
 # and quality_filtered_top10_mean gates on RetroTAC.
@@ -48,4 +68,12 @@ property_window:
 # PROTAC contains every ring system and is nearly unique per compound, so a
 # whole-molecule scaffold split degenerates to random and leaks analogues.
 # It names the split directory every job here reads, so it is declared once.
+#
+# COST, and it is the largest single cost of the restructure: this decomposes
+# the whole corpus to group it, and the corpus is now 1.3M molecules rather
+# than 23,276, so at the xgboost splitter's 0.143 s per molecule that is tens of
+# hours even with the interpreter pool. It is cached under
+# tools/splitter-cache/ and keyed by splitter model, so it is paid once per
+# model rather than once per run. Budget it before submitting the preprocess
+# job; it used to be protac_prior's cost and has moved here with the library.
 split_type: warhead_scaffold

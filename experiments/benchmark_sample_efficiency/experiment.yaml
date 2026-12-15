@@ -10,7 +10,7 @@
 # gap is confounded with how well that one surrogate happens to rank.
 #
 # So the comparison moved here, onto the tasks the field already uses, and the
-# four programs kept only the virtual screening baseline. This experiment is the
+# five programs kept only the virtual screening baseline. This experiment is the
 # whole of the REINVENT4 and Saturn comparison.
 #
 # THE TASKS ARE NOT OURS AND THAT IS THE POINT. Five standard 2D optimization
@@ -23,8 +23,13 @@
 # is the empirical ceiling of the measure rather than a result -- so it
 # discriminates nothing and is excluded along with the other saturated tasks.
 
-dataset_dir: zinc250k
-max_n_nodes: 54
+dataset_dir: zinc250k_n75
+# 75, tracking prior_small, whose checkpoint this experiment shares. max_n_nodes is
+# a SHAPE_KEY read from the checkpoint, so this is not an independent choice:
+# the two must agree or every rl_* job here raises. ZINC250k maxes at 38, so no
+# benchmark molecule is affected either way and the only cost is a 1.9x dense
+# mini-batch, 0.05 GB to 0.09 GB at batch 1000.
+max_n_nodes: 75
 # Drug-like: whole-molecule SA score, no RetroTAC, no component decomposition.
 bifunctional: false
 triage_stack: drug_like
@@ -39,18 +44,19 @@ slurm:
 # directory every job here reads; see Data splits.
 split_type: scaffold
 
-# THE PRIOR IS mg_prior/jobs/prior_zinc AND IS SHARED ON PURPOSE.
+# THE PRIOR IS prior_small/jobs/prior_zinc AND IS SHARED ON PURPOSE.
 #
-# CLAUDE.md says the program priors are never shared, because the size regimes,
-# atom vocabularies and max_n_nodes differ and a shared prior would impose one
-# domain's geometry on another. None of that applies here: this experiment and
-# mg_prior train on the SAME corpus at the SAME max_n_nodes under the SAME
-# split, so a dedicated benchmark prior would be a byte-for-byte duplicate of a
-# 128-hour training run. The rule is about crossing a domain boundary, and this
-# is one corpus used twice. Each rl_* job names the checkpoint directly.
+# The rule this comment used to argue against is gone: CLAUDE.md said the
+# program priors are never shared, and since 2026-12-15 every prior trains on
+# ZINC250k and three programs share prior_small outright, so reusing it here
+# needs no special pleading. What still makes this the cleanest case is that
+# this experiment and prior_small agree on everything -- same corpus, same
+# max_n_nodes, same split -- so a dedicated benchmark prior would be a
+# byte-for-byte duplicate of a 128-hour run. ZINC250k is also what PMO
+# standardizes on, so sharing it is what makes the comparison fair.
 
 # property_window_rate for a ZINC-prior model. Taken verbatim from
-# mg_prior/experiment.yaml, where it was derived on 2026-11-15 as the 1st to
+# prior_small/experiment.yaml, where it was derived on 2026-11-15 as the 1st to
 # 99th percentile over a seeded 20,000-molecule subsample of
 # data/datasets/zinc250k/zinc250k.smi, the corpus this experiment's prior is
 # trained on; 92.7% of that subsample clears all six jointly.

@@ -140,6 +140,27 @@ def load_target_map(path: Path) -> dict[str, tuple[frozenset[str], str]]:
                 "two canonical symbol sets; delete the wrong row."
             )
         table[raw] = (resolved, kind)
+
+    # Every canonical POI symbol resolves to itself, added here rather than as
+    # 69 hand-written rows.
+    #
+    # The map was curated against TPDdb, whose `Target Symbols` column is free
+    # text and never writes a bare gene symbol: CK1-alpha arrives as `CK1α`,
+    # so `CSNK1A1 -> CSNK1A1` was never needed. AutoTPD+ emits
+    # `Degradation_Target_Gene`, which IS the gene symbol, so merging it made
+    # 69 of the 191 canonical symbols unresolvable -- including CSNK1A1, a
+    # conditional panel class, where 128 glue records would have been counted
+    # as unmapped and silently contributed no class.
+    #
+    # This is not a chemistry judgment and so does not belong in the file: it
+    # says only that a string already in canonical form maps to itself, which
+    # is mechanically true and stays true as the map grows. A curated row still
+    # wins, because it is inserted first and this never overwrites.
+    for symbols, kind in list(table.values()):
+        if kind != "poi":
+            continue
+        for symbol in symbols:
+            table.setdefault(symbol, (frozenset({symbol}), "poi"))
     return table
 
 

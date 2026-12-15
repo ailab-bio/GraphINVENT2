@@ -11,7 +11,7 @@ experiment. The external comparison against REINVENT4 and Saturn lives in
 
 ## Job order
 
-1. All of `surfactant_prior` — the campaign resumes from its checkpoint.
+1. All of `surfactant_transfer` — the campaign resumes from its checkpoint.
 2. `rl_pcmc`, `rl_pcmc_seed2`, `rl_pcmc_seed3` — three separate training runs.
    The seed controls the optimization *trajectory*, so whether the three
    converge on the same chemistry is a result, not noise to average away.

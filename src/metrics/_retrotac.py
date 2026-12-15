@@ -48,8 +48,13 @@ of which have to be settled before a number from this module is reported:
   real TPD-DB degraders under the single GNN, matching the permissiveness of
   `SA < 4.5` on drug-like ZINC. The ensemble is a different predictor with a
   different spread, so that 94.0% is a measurement of a model this module no
-  longer runs. Re-measure on `manuscript/evidence/splitter_sample_500.smi`
-  and either confirm 0.30 or move it, recording which.
+  longer runs. Re-measure on
+  `manuscript/evidence/splitter_sample_500.smi` -- which is NOT in the
+  repository, because `manuscript/` is gitignored in full. Ask the maintainer
+  for it, or redraw a 500-molecule seeded sample from the committed
+  `data/datasets/tpddb_protac/tpddb_protac.smi` and record which you used: a
+  redraw is not the sample the figures above were measured on, and the corpus
+  has grown since. Either way, confirm 0.30 or move it, recording which.
 - Every cached and committed `retrotac_*` number predates the change and
   is not comparable with one computed after it.
 """

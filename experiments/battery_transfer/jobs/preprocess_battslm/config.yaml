@@ -1,0 +1,21 @@
+job_type: preprocess
+smiles_file: data/datasets/battslm/battslm.smi
+dataset_dir: battslm
+train_frac: 0.8
+valid_frac: 0.1
+batch_size: 1000
+# WALLTIME AND MEMORY ARE UNVERIFIED ESTIMATES. Nothing here has run on
+# Arrhenius. Re-measure by the RUN.md Part 1 walltime procedure.
+# Basis: 115,714 molecules at max_nodes 16, which is small per molecule.
+slurm:
+  time: "04:00:00"
+  gpus: 0
+  memory: "32G"
+
+# The transfer pair shares one feature vocabulary with the small prior; see
+# prior_small/jobs/preprocess_zinc/config.yaml, which scans this corpus from
+# the other side. Both halves are needed: the scan there puts this corpus's
+# atom types and formal charges into the prior, and the scan here puts
+# ZINC250k's into the task model, so the two tensors are the same width.
+extra_dataset:
+  - data/datasets/zinc250k/zinc250k.smi

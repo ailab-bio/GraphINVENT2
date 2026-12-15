@@ -13,7 +13,7 @@ bespoke in-house surrogate. None was ever run, and the design answered the
 question badly: a reader asking whether a graph-based generator keeps up with
 SMILES-based ones cannot learn it from a PROTAC pDC50 surrogate whose
 within-target R² is +0.390, because any gap is confounded with how well that
-one surrogate ranks. The comparison moved here and the four programs kept only
+one surrogate ranks. The comparison moved here and the five programs kept only
 their virtual screening baseline.
 
 ## The five tasks
@@ -48,9 +48,9 @@ for the same reason.
 
 ## Job order
 
-1. `preprocess_zinc` in **`mg_prior`** — builds `data/datasets/zinc250k/split_scaffold/`,
+1. `preprocess_zinc` in **`prior_small`** — builds `data/datasets/zinc250k/split_scaffold/`,
    which every job here reads. Not duplicated in this experiment.
-2. `prior_zinc` in **`mg_prior`** — the shared prior. See
+2. `prior_zinc` in **`prior_small`** — the shared prior. See
    [The shared prior](#the-shared-prior).
 3. `rl_<task>` and `rl_<task>_seed{2,3}` — fifteen campaigns, independent, any order.
 4. `scripts/screen-library.py` against each `rl_*` job — the virtual screening arm.
@@ -67,15 +67,16 @@ The external arms are not jobs here and are not reachable from `submit.py`; see
 ## The shared prior
 
 Every `rl_*` job resumes from
-`experiments/mg_prior/jobs/prior_zinc/checkpoints/model_restart_40.pth`.
+`experiments/prior_small/jobs/prior_zinc/checkpoints/model_restart_40.pth`.
 
-CLAUDE.md says the program priors are never shared, because the size regimes,
-atom vocabularies and `max_n_nodes` values differ and a shared prior would
-impose one domain's geometry on another. **None of that applies here.** This
-experiment and `mg_prior` train on the same corpus, at the same `max_n_nodes`,
-under the same split — a dedicated benchmark prior would be a byte-for-byte
-duplicate of a 128-hour run. The rule is about crossing a domain boundary; this
-is one corpus used twice.
+**The rule this paragraph used to argue against is gone.** CLAUDE.md said the
+program priors are never shared, because the size regimes, atom vocabularies and
+`max_n_nodes` values differ; since 2026-12-15 every prior trains on ZINC250k and
+three programs share `prior_small` outright, so sharing it here needs no special
+pleading at all. What still makes this case the cleanest of the four is that
+this experiment and `prior_small` agree on everything: the same corpus, the same
+`max_n_nodes`, the same split. A dedicated benchmark prior would be a
+byte-for-byte duplicate of a 128-hour run.
 
 ZINC250k is also what PMO standardizes on, so sharing it is what makes the
 comparison fair rather than a shortcut taken to save the run.

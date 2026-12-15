@@ -1,11 +1,12 @@
 # Molecular glue design. Task corpus is the curated TPD-DB glue set; base corpus
 # is ZINC250k, because glues are drug-like and small.
 #
-# max_nodes 54 is the 99th-percentile heavy-atom count MEASURED on the curated
-# set (5,998 RDKit-parsable rows: median 34, p99 54, max 85). The brief said to
-# measure it rather than assume; this is the measurement.
+# max_n_nodes 75, settled 2026-12-15, raised from the 99th-percentile 54 so the
+# cap covers the whole task corpus. Measured on the corpus as built: median 34,
+# p99 54, max 71, and 54 leaves the top 1.59% unrepresentable. See
+# prior_small/experiment.yaml for the derivation and the cost.
 dataset_dir: tpddb_glue
-max_n_nodes: 54
+max_n_nodes: 75
 # Glues are drug-like: SA score at the whole-molecule level, no RetroTAC, no
 # component decomposition.
 bifunctional: false
@@ -22,23 +23,38 @@ split_type: scaffold
 
 # property_window_rate for the glue task corpus. INHERITING THE RULE-OF-5
 # DEFAULT WOULD BE WRONG HERE for the same reason it is wrong for the
-# bifunctional programs, if less dramatically: measured on all 5,210 molecules
-# of data/datasets/tpddb_glue/tpddb_glue.smi, only 53.2% fall inside the
-# default window, so half of a corpus of real, made-and-tested degraders would
+# bifunctional programs, if less dramatically: measured on all 5,523 molecules
+# of data/datasets/tpddb_glue/tpddb_glue.smi, only 52.9% fall inside the
+# default window, so half of a corpus of real, made-and-tested glues would
 # score as drift. The default also carries upper bounds only, which inverts the
 # metric: a model collapsing toward small fragments scores 1.0 on it, and
 # catching that collapse is what the metric is for.
 #
-# These are the 1st to 99th percentile of that corpus, which is the rule
-# mg_goal_directed's window already follows. The windows combine with AND, so
-# the joint rate is the one that matters: 94.0% of the real corpus clears all
-# six, against 69.7% at the 5th-95th percentile, which would leave the metric
-# no attainable ceiling. Derived 2026-11-15; re-derive if the corpus changes.
+# These are the 1st to 99th percentile of that corpus. The windows combine with
+# AND, so the joint rate is the one that matters: 94.1% of the real corpus
+# clears all six, against 69.7% at the 5th-95th percentile, which would leave
+# the metric no attainable ceiling.
+#
+# RE-DERIVED 2026-12-15 on the corpus rebuilt from TPDdb merged with AutoTPD+,
+# which the previous note asked for in as many words ("re-derive if the corpus
+# changes"). Derived 2026-11-15 on 5,210 molecules before that, and two of the
+# six bounds moved: the molecular-weight ceiling from 738.9 to 788.7 and the
+# rotatable-bond ceiling from 11 to 12. Under the old bounds the rebuilt corpus
+# cleared 92.7% rather than the 94.0% the window was set to admit, so the metric
+# had drifted into rejecting 1.3% of real glues as drift.
+#
+# NOT the same window as mg_goal_directed's, and the two are not meant to match:
+# that one is derived from the GSPT1-SELECTIVE POSITIVE CLASS's own range, as
+# the detector for this program's predictable reward hack, while this one is
+# derived from the whole task corpus and asks whether a conditional model still
+# generates glue-like molecules. An earlier version of this comment said these
+# follow "the rule mg_goal_directed's window already follows", which read as
+# though the numbers should agree. They should not.
 property_window:
-  mol_weight: [291.2, 738.9]
-  logp: [0.2, 6.2]
-  tpsa: [58.9, 171.5]
-  rotatable_bonds: [2.0, 11.0]
+  mol_weight: [286.5, 788.7]
+  logp: [0.2, 6.4]
+  tpsa: [59.1, 178.9]
+  rotatable_bonds: [2.0, 12.0]
   hba: [3.0, 11.0]
   hbd: [0.0, 5.0]
 

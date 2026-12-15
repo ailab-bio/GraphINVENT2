@@ -22,7 +22,7 @@ depend on each other. The **detail** column points at the section further down t
 | A1 | Log in, check quotas, pick a project filesystem | you know where `data/` and `experiments/` will live | [Step 1](#step-1-log-in-and-check-your-quotas) |
 | A2 | Clone into a path with **no spaces** | `pwd` has no spaces in it | [Step 2](#step-2-clone-the-repository-somewhere-with-no-spaces-in-the-path) |
 | A3 | **Build the Apptainer image**, on the login node | `apptainer run --nv graphinvent.sif -c "import torch; print(torch.version.cuda)"` prints a version, not `None` | [Step 3](#step-3-build-the-environment) |
-| A4 | Set `slurm.container` to the `.sif` and `slurm.account` to your project | a rendered `run.sbatch` names your image, and submission stops failing with "account unset" | [Step 5](#step-5-set-the-project-account) |
+| A4 | Set `slurm.container` to the `.sif` and `slurm.account` to your project | a rendered `run.sbatch` names your image, and submission stops failing with "account unset" | [Step 5](#step-5-point-the-config-at-your-account-and-your-image) |
 | A5 | Submit the self-test | it reports CUDA true | [Step 4](#step-4-submit-the-self-test) |
 | A6 | Run one tutorial job through SLURM | a `metrics.json` appears | [Step 6](#step-6-run-one-development-job-through-slurm) |
 | A7 | **Measure one epoch on the GPU** and update the anchors | `scripts/estimate-walltime.py` numbers come from your hardware | [Step 7](#step-7-measure-one-epoch-on-the-gpu-before-trusting-any-walltime) |
@@ -36,21 +36,134 @@ ensemble while it still has a network. A compute node with no outbound network c
 mid-job, and before the image that meant warming a cache on the login node and remembering to.
 
 One thing the build cannot do for you. **`QUALITY_RETROTAC_MIN` is not calibrated.** Its 0.30 was set
-so that `retrotac >= 0.30` passed 94.0% of `manuscript/evidence/splitter_sample_500.smi` under the
+so that `retrotac >= 0.30` passed 94.0% of `manuscript/evidence/splitter_sample_500.smi` -- a file
+your clone does NOT have, since `manuscript/` is gitignored in full, so ask for it or redraw and
+record the redraw -- under the
 single-GNN model the published ensemble replaced on 2026-11-14. Re-measure the pass rate on the
 ensemble and either confirm 0.30 or move it, recording which in `src/metrics/_budget.py`. Until then
 no bifunctional `quality_filtered_top10_mean` or triage rate should be reported. It has to happen on
 the cluster: xgboost cannot initialize its OpenMP runtime under the dev machine's sandbox, so the
 splitter and the ensemble are both untested there.
 
-## B. Get the data (about an hour, mostly waiting)
+## B. Get the data and check it will preprocess (about two hours, mostly waiting)
 
 | | Do this | Done when | Detail |
 |---|---|---|---|
-| B1 | `python scripts/download_data.py --source tpddb --source zinc --source battslm` | a `MANIFEST.json` in each `data/raw/*` | [Step 2.2](#step-22-the-downloads) |
-| B2 | Build the four corpora and the two conditional ones | the row counts in Step 2.3 match | [Step 2.3](#step-23-build-the-degrader-datasets) |
+| B1 | `python scripts/download_data.py --source tpddb --source autotpd --source zinc --source battslm --source protac_splitter` | a `MANIFEST.json` in each `data/raw/*` | [Step 2.2](#step-22-the-downloads) |
+| B2 | Build the corpora (commands below) | the row counts below match | [Step 2.3](#step-23-build-the-degrader-datasets) |
 | B3 | Re-render the sbatch scripts with cluster paths | `run.sbatch` files carry your project path | [Step 2.1](#step-21-re-render-every-sbatch-with-cluster-paths) |
-| B4 | `python scripts/check-experiments.py` | far fewer "RESOLVE FAILED" lines than before B2 | — |
+| B4 | **Kekulize every corpus as a pre-flight** (command below) | 0 failures on each, or you know which molecules to drop | [B4 below](#b4-the-kekulization-pre-flight) |
+| B5 | `python scripts/check-experiments.py` | far fewer "RESOLVE FAILED" lines than before B2 | — |
+
+**Re-pull AutoTPD+ immediately before B2 and do not reuse a cached copy.** It is a
+*living* database that Yaochen updates monthly; two pulls hours apart on
+2026-12-15 returned different files, different sha256 and different row counts
+(MG 856 → 869, PROTAC 6,766 → 6,929). The `MANIFEST.json` is the only record of
+which release a corpus was built from, and it **is** committed while the raw
+files are not.
+
+### B2: the build commands
+
+```bash
+# The PROTAC task corpus: real degraders AND the enumerated recombinant library,
+# merged into ONE corpus and deduplicated on canonical SMILES. This is what the
+# single transfer stage trains on.
+python scripts/tpddb-create-dataset.py --modality protac \
+    --max-heavy-atoms 150 \
+    --enumerated-zip data/raw/protac_splitter/Datasets.zip \
+    --output data/datasets/tpddb_protac_combined/
+
+# The real degraders alone. Still needed: the conditional, goal-directed and
+# selectivity experiments all read it.
+python scripts/tpddb-create-dataset.py --modality protac \
+    --max-heavy-atoms 150 --output data/datasets/tpddb_protac/
+
+# The glue task corpus.
+python scripts/tpddb-create-dataset.py --modality glue \
+    --max-heavy-atoms 75 --output data/datasets/tpddb_glue/
+
+# The two CONDITIONAL corpora, which are different datasets and not a flag on
+# the ones above: the class columns change the HDF5.
+python scripts/tpddb-create-dataset.py --modality protac --max-heavy-atoms 150 \
+    --conditioning-classes SMARCA2,AR,KRAS \
+    --output data/datasets/tpddb_protac_cond/
+python scripts/tpddb-create-dataset.py --modality glue --max-heavy-atoms 75 \
+    --conditioning-classes GSPT1,VAV1,CSNK1A1 \
+    --output data/datasets/tpddb_glue_cond/
+
+# Battery and cages.
+python scripts/battslm-create-dataset.py
+python scripts/battp30k-create-dataset.py
+```
+
+**`--max-heavy-atoms` is set to the program's `max_n_nodes` on purpose.** It
+makes the corpus and the model's cap agree, so an oversized molecule is excluded
+by the *builder* — with the count in `PROVENANCE.json` — rather than silently
+inside a preprocess run. Measured on the 2026-12-15 pull:
+
+| corpus | molecules | heavy atoms | excluded by the cap |
+|---|---|---|---|
+| `tpddb_protac` (real only) | **23,276** | 3–141 | **4**, at 151–193 |
+| `tpddb_glue` | **5,523** | 13–71 | none |
+| `tpddb_protac_combined` | ~1.32M | 3–141 | the same 4 |
+
+The four excluded PROTACs are real published degraders rather than extraction
+artifacts. Excluding them is a stated cost of the cap, not a claim they are wrong.
+
+### B4: the kekulization pre-flight
+
+**Run this before submitting any preprocess job.** The edge vocabulary is
+SINGLE / DOUBLE / TRIPLE / DATIVE as of 2026-12-15 — four features, no aromatic
+channel — so preprocessing kekulizes every molecule, and a molecule RDKit cannot
+kekulize raises and stops the whole run. Finding that out 40 hours into a 1.3M
+molecule job is the failure this step exists to prevent.
+
+```bash
+.venv/bin/python - <<'EOF'
+from rdkit import Chem, RDLogger
+RDLogger.DisableLog("rdApp.*")
+corpora = {
+    "zinc250k": "data/datasets/zinc250k/zinc250k.smi",
+    "tpddb_glue": "data/datasets/tpddb_glue/tpddb_glue.smi",
+    "tpddb_protac": "data/datasets/tpddb_protac/tpddb_protac.smi",
+    "tpddb_protac_combined": "data/datasets/tpddb_protac_combined/tpddb_protac_combined.smi",
+    "battslm": "data/datasets/battslm/battslm.smi",
+    "cage_organic": "data/datasets/cage_organic/cage_organic.smi",
+}
+for name, path in corpora.items():
+    bad, n = [], 0
+    try:
+        handle = open(path)
+    except FileNotFoundError:
+        print(f"{name:<24} not built"); continue
+    with handle:
+        for line in handle:
+            smi = line.split()[0].strip() if line.split() else ""
+            if not smi or smi.upper() == "SMILES":
+                continue
+            mol = Chem.MolFromSmiles(smi)
+            if mol is None:
+                continue
+            n += 1
+            try:
+                Chem.Kekulize(mol, clearAromaticFlags=True)
+            except Exception:
+                bad.append(smi)
+    print(f"{name:<24} {n:>9} parsed, {len(bad):>5} cannot kekulize")
+    for smi in bad[:5]:
+        print(f"    {smi}")
+EOF
+```
+
+**Expected: 0 failures everywhere.** ZINC250k was measured at 1500/1500 with
+zero failures; the other corpora were queued and the measuring jobs were killed
+by memory pressure before reporting, so **they are genuinely unmeasured** and
+this is the step that measures them. If a corpus reports failures, drop those
+molecules from it and rebuild — a molecule RDKit cannot kekulize is almost
+always a valence-broken extraction artifact. Setting `use_aromatic_bonds: true`
+for one dataset is the other option and it is a bad one: it widens
+`n_edge_features` to 5 and makes that dataset's checkpoints incompatible with
+every other dataset's, which breaks the shared-prior structure entirely.
 
 ## C. The kill point (45 minutes, and it can end the program)
 
@@ -63,79 +176,141 @@ splitter and the ensemble are both untested there.
 **If C3 fails, `protac_goal_directed` and `protac_selectivity` do not run.** That is a result, and it gets
 reported rather than retried.
 
-## D. Train (days of wall clock, minutes of yours)
+C is independent of D and E. It gates the optimization campaigns only, so start
+it whenever and do not let it hold up the priors.
 
-Submit in this order. Everything in one row can go at once; a row waits on the row above it.
+## D. Train the three priors (days of wall clock, minutes of yours)
+
+**There are three priors, and every one of them trains on ZINC250k.** They differ
+only in `max_n_nodes`, and a program becomes itself at the transfer step. See
+`PROGRAM.md` § "The prior structure" for why, and for the four costs it incurs.
+
+| | Submit | `dataset_dir` | cap | Serves |
+|---|---|---|---|---|
+| D1 | `prior_small/jobs/preprocess_zinc`, then `prior_small/jobs/prior_zinc` | `zinc250k_n75` | 75 | glue, battery, surfactant, the benchmark |
+| D2 | `protac_prior/jobs/preprocess_zinc`, then `protac_prior/jobs/prior_zinc` | `zinc250k_n150` | 150 | PROTAC |
+| D3 | `cage_prior/jobs/preprocess_zinc`, then `cage_prior/jobs/prior_zinc` | `zinc250k_n440` | 440 | coordination cage |
+
+The three rows are **independent of each other** and can run at once. Within a
+row the preprocess job must finish before the training job starts.
+
+**Three preprocess runs of one corpus is not a mistake.** `max_n_nodes` sets the
+width of every stored tensor, so one split set cannot serve two caps; the three
+write to three `dataset_dir`s and share one `smiles_file`. Pointing two of them
+at one directory **raises** rather than corrupting it, because `max_n_nodes` is
+in `Workflow.SPLIT_IDENTITY_KEYS`. `data/datasets/zinc250k_n75/SOURCES.md`
+carries this.
+
+**D1 has a blocker you must decide about before submitting it.**
+`prior_small/jobs/preprocess_zinc` names three corpora in `extra_dataset` —
+the glue corpus, Batt-SLM and **the surfactant corpus, which has not arrived**.
+That list is what gives the prior and its three task models one feature
+vocabulary, and the surfactant corpus is the only one in the project whose
+`formal_charge` vocabulary carries −1 and +1. So:
+
+- **Wait for the corpus** if you can. Building without it yields a checkpoint
+  `surfactant_transfer` structurally cannot load.
+- **Or drop the entry and accept a rebuild.** The glue and battery programs then
+  work immediately and the ~128-hour prior run has to be repeated once the
+  surfactant corpus lands.
+
+There is no third option: the vocabulary is baked into the checkpoint.
+
+## E. The first real test: the PROTAC transfer-learning program
+
+**Do this before anything else downstream.** It is the shortest path from a
+trained prior to a number that means something, it exercises the whole chain —
+preprocess, transfer, control, sample, report — and it is the program whose
+restructure is newest and therefore least proven.
+
+| | Submit | Waits on | Note |
+|---|---|---|---|
+| E1 | `protac_transfer/jobs/preprocess_combined` | B2, B4 | **Start this first; it is the long pole of the whole run.** |
+| E2 | `protac_transfer/jobs/scratch_control` | E1 | needs no prior |
+| E3 | `protac_transfer/jobs/transfer_arm` | E1 **and** D2 | |
+| E4 | `protac_transfer/jobs/generate_transfer`, `generate_scratch` | E2, E3 | **these produce the reported numbers** |
+| E5 | `python scripts/aggregate-seeds.py experiments/protac_transfer` | E4 | |
+
+**E1 is measured in days, not hours, and you should submit it before you submit
+anything in D.** `split_type: warhead_scaffold` decomposes **every molecule in
+the corpus** with PROTAC-Splitter to group it by warhead scaffold — decomposition
+is not only a metric — and the corpus is now ~1.32M molecules rather than 23,276,
+because the enumerated library is merged into it. At the `xgboost` splitter's
+0.143 s per molecule that is tens of hours even across the 8 interpreters
+`metrics._components.splitter_workers()` uses. The on-disk cache at
+`tools/splitter-cache/` is keyed by splitter model and holds `adaptive.json`
+with 2,933 entries and **no `xgboost.json`**, so it starts cold. Submit it, let
+the cache fill, and do not re-run it casually.
+
+`protac_conditional` uses `split_type: scaffold` and is unaffected, as are MG,
+battery and cage, which are not bifunctional.
+
+**What "it worked" looks like.** `transfer_arm` reaches a lower validation loss
+in fewer epochs than `scratch_control`, and its `generate_transfer` sample has a
+heavy-atom distribution overlapping the degrader corpus's rather than ZINC's.
+**What a real negative looks like:** both arms converge to the same loss in the
+same number of epochs. That is a reportable result about transferring from a
+38-heavy-atom prior onto a 141-heavy-atom corpus, not a bug — and it is a live
+possibility, because the base:task ratio is now inverted at 0.19 : 1.
+
+## F. Everything else (submit once E has reported)
 
 | | Submit | Jobs | Waits on |
 |---|---|---|---|
-| D1 | the preprocess jobs for every corpus you built | `*/jobs/preprocess_*` | B2 |
-| D2 | the base priors **(parallel)** | `mg_prior/jobs/prior_zinc` **and `battery_prior/jobs/prior_battslm`**; `protac_prior/jobs/prior_enumerated` is blocked, see below. There is no `prior_pubchem120k` job | D1 |
-| D3 | the transfer pairs **(parallel)** | each `*_transfer/jobs/transfer_arm` **and** `scratch_control` | D2 for transfer, D1 for scratch |
-| D4 | the conditional models **(parallel)** | the three `*_conditional/jobs/train` | D1 |
-| D5 | the optimization campaigns | **`mg_goal_directed/jobs/rl_gspt1`** is the one that runs today. `protac_goal_directed/jobs/rl_smarca2` is blocked behind `protac_prior`, and `protac_selectivity/jobs/rl_selectivity` and `battery_goal_directed/jobs/rl_nonf_lowdc` are blocked on artifacts nothing writes — see below | C3 passed, D3 |
-| D6 | the benchmark campaigns, **15 jobs**, five standard tasks at three seeds | `benchmark_sample_efficiency/jobs/rl_*`. Blocked: three tasks need the vendored classifiers verified by `tools/install.sh`, two need `oracles.guacamol_bridge`, which is unwritten. They resume from `mg_prior/jobs/prior_zinc`, not from a prior of their own | D2 (`prior_zinc`) |
+| F1 | the remaining preprocess jobs | `*/jobs/preprocess_*` | B2 |
+| F2 | the four other transfer pairs **(parallel)** | each `{mg,battery,surfactant,cage}_transfer/jobs/transfer_arm` **and** `scratch_control` | D for the arm, F1 for the control |
+| F3 | the conditional models **(parallel)** | the three `*_conditional/jobs/train` | F1 |
+| F4 | the optimization campaigns | **`mg_goal_directed/jobs/rl_gspt1`** is the one that runs today. `protac_goal_directed/jobs/rl_smarca2` needs E and C3. `protac_selectivity/jobs/rl_selectivity` and `battery_goal_directed/jobs/rl_nonf_lowdc` are blocked on artifacts nothing writes — see below | C3, F2 |
+| F5 | the benchmark campaigns, **15 jobs**, five standard tasks at three seeds | `benchmark_sample_efficiency/jobs/rl_*`. Blocked: three tasks need the vendored classifiers verified by `tools/install.sh`, two need `oracles.guacamol_bridge`, which is unwritten. They resume from `prior_small/jobs/prior_zinc`, not from a prior of their own | D1 |
 
-`scratch_control` is the from-scratch control and does **not** wait on a prior. Submitting it in D1 alongside the
-preprocess jobs is fine and saves a day.
+`scratch_control` is the from-scratch control and does **not** wait on a prior.
+Submitting it alongside the preprocess jobs is fine and saves a day.
 
-**D1 got more expensive on 2026-11-14 for the PROTAC corpus, and you should start it first.**
-`SPLITTER_MODEL` changed from `adaptive` to `xgboost`, and four of the five PROTAC experiments
-set `split_type: warhead_scaffold`, which decomposes **every molecule in the corpus** to group it
-by warhead scaffold — decomposition is not only a metric. The on-disk cache is keyed by splitter
-model: `tools/splitter-cache/` holds `adaptive.json` with 2,933 entries and **no `xgboost.json`**,
-so the cache starts cold. At 21,407 molecules in `tpddb_protac.smi` and about 2 s each that is
-roughly **12 hours single-threaded**, or about 3 hours across the 8 interpreters
-`metrics._components.splitter_workers()` will use. Submit `protac_transfer/jobs/preprocess_tpddb`
-before anything else in D1, or set `SPLITTER_MODEL` back to `"adaptive"` and keep the warm cache.
-`protac_conditional` uses `split_type: scaffold` and is unaffected; so are MG and battery, which
-are not bifunctional.
+**For battery and surfactant the `scratch_control` IS the published procedure.**
+The source work for battery trains directly on Batt-SLM with no transfer stage,
+so that arm is the reproduction and `transfer_arm` is this project's addition.
+Report the funnel from the control; report the comparison separately.
 
-## E. Sample and report (an hour of yours, hours of wall clock)
+## G. Sample and report (an hour of yours, hours of wall clock)
 
 | | Do this | Jobs |
 |---|---|---|
-| E1 | Submit every sampling job: **102 sampler job directories**, 34 sampler families at three seeds, 15 directories of them `benchmark_sample_efficiency`'s | `*/jobs/generate_*` |
-| E2 | Run the screening baselines. Not jobs: a random draw plus surrogate calls, so no allocation is needed | `python scripts/screen-library.py experiments/<exp>/jobs/<rl_job> --library <name>`, then set that job's `screening_baseline_results` to the `results/screening_<name>.json` it wrote |
-| E3 | Aggregate across seeds, per experiment | `python scripts/aggregate-seeds.py experiments/<name>` |
-| E4 | Open `experiments/<name>/results/report.html` | — |
+| G1 | Submit every remaining sampling job | `*/jobs/generate_*` |
+| G2 | Run the screening baselines. Not jobs: a random draw plus surrogate calls, so no allocation is needed | `python scripts/screen-library.py experiments/<exp>/jobs/<rl_job> --library <name>`, then set that job's `screening_baseline_results` to the `results/screening_<name>.json` it wrote |
+| G3 | Aggregate across seeds, per experiment | `python scripts/aggregate-seeds.py experiments/<name>` |
+| G4 | Open `experiments/<name>/results/report.html` | — |
 
 Nothing is reported from a training job. Each experiment's `instructions.md` names the sampling job that
 produces its numbers.
 
-E1 read "31 samplers at three seeds each, 93 jobs" until 2026-12-14 and was wrong before
-`benchmark_sample_efficiency` was added: there were 29 sampler families in 87 directories, not 31 in
-93. Counted from `experiments/*/jobs/generate_*` excluding `smoke_*`, which is what the command in
-this row matches.
-
 ## What is NOT in this checklist, and why
 
-*Re-checked against the tree on 2026-11-14. Three rows of this table were out
-of date and are corrected below; `mg_goal_directed` and most of the battery
-program have become runnable since it was written.*
+*Re-checked against the tree on 2026-12-15.*
 
 | | Why it is absent |
 |---|---|
-| the REINVENT4 baselines | they are not jobs and `submit.py` cannot run them. They live in the six `experiments/reinvent4_*` directories, are launched by `submit_reinvent.py` with REINVENT4's own config structure, and their molecules are scored by `evaluate_external_sample`. Each needs REINVENT4's Zenodo prior specialized onto our corpus and a wrapper exposing our scorer as its `ExternalProcess` component |
-| `protac_prior`, and therefore `protac_transfer/transfer_arm` and **all of `protac_goal_directed`** | `preprocess_enumerated` reads `data/datasets/protac_enumerated/protac_enumerated.smi`, which **does not exist** — that directory holds only `curated_parts.csv`. `download_data.py --source protac_splitter` fetches the Zenodo archive but no script extracts its `PROTAC SMILES` column. `transfer_arm` resumes from `prior_enumerated/checkpoints/model_restart_40.pth` and `rl_smarca2` starts from `transfer_arm/checkpoints/model_restart_20.pth`, so the whole chain is blocked at the root. `scratch_control` needs no prior and is unaffected |
-| `protac_selectivity`, all three `rl_selectivity` jobs | they name `data/surrogates/protac_delta_pdc50_oracle.pickle`, which is **not on disk and no `fit.sh` writes it**. The delta-pDC50 model is specified nowhere. **D5 below still lists this job; do not submit it** |
+| the REINVENT4 and Saturn baselines | they are not jobs and `submit.py` cannot run them. They live in `experiments/reinvent4_benchmark` and `experiments/saturn_benchmark`, **neither of which exists yet**, are launched by their own `submit_*.py` with those tools' config structures, and their molecules would be scored by `evaluate_external_sample`, which is unimplemented. Saturn's published PMO numbers are at a **1,000**-call budget, so quote them against `auc_top10_at_1k` and never against `auc_top10` |
+| `protac_selectivity`, all three `rl_selectivity` jobs | they name `data/surrogates/protac_delta_pdc50_oracle.pickle`, which is **not on disk and no `fit.sh` writes it**. The delta-pDC50 model is specified nowhere. **F4 above still lists this job; do not submit it** |
 | `battery_goal_directed`, all three `rl_nonf_lowdc` jobs | `score_components: ["battery_s7"]` with no `oracles:` block, and the six S7 scoring terms are unimplemented. It raises at startup by design and stays failing until they exist |
+| the whole surfactant program | the in-house corpus and the pCMC model have not arrived. **As of 2026-12-15 this also blocks `prior_small` from being built in its final form** — see D1 |
+| `cage_goal_directed` | no directory, no objective specified. `cage_transfer` runs; the optimization stage does not exist |
+| the `cage_moc` second transfer stage | the metal-organic corpus does not exist. `scripts/cod-fetch-cages.py` and `cage-create-dataset.py --source moc` are written, and the CIF reader **has never been validated end to end against a known structure** — see `cage_transfer/instructions.md`, which makes that a gate on the entire metal-organic half |
 
-**Two rows that used to be here are gone, because the work landed:**
+**Rows that used to be here are gone, because the work landed:**
 
-- **`mg_goal_directed` is runnable.** Its reward is no longer an unfittable
-  per-target regression: it is the chemotype-selectivity classifier at
-  `experiments/surrogate_mg_optimization/gspt1_selectivity.pickle`, which is on
-  disk, and all three `rl_gspt1` jobs point at it. Read that directory's
-  `PERFORMANCE.md` before quoting `success_rate` — the label is an annotation,
-  the operating point is per PUBLICATION and not per molecule, and
-  `success_threshold: 0.7` is a stated choice rather than a derivation.
+- **`protac_prior` is unblocked.** It no longer waits on
+  `protac_enumerated.smi`: it trains on ZINC250k at cap 150, and the enumerated
+  library is read straight out of the Zenodo zip into the combined task corpus
+  by `tpddb-create-dataset.py --enumerated-zip`.
+- **`mg_goal_directed` is runnable.** Its reward is the chemotype-selectivity
+  classifier at `experiments/surrogate_mg_optimization/gspt1_selectivity.pickle`,
+  which is on disk. Read that directory's `PERFORMANCE.md` before quoting
+  `success_rate` — the label is an annotation, the operating point is per
+  PUBLICATION and not per molecule, and `success_threshold: 0.7` is a stated
+  choice rather than a derivation.
 - **The battery program runs as far as `battery_conditional`.**
-  `scripts/battp30k-create-dataset.py` exists and
-  `data/datasets/battp30k/battp30k_dipole.smi` is built (29,519 molecules).
-  PubChem-120K is not needed: `battery_prior` trains on **Batt-SLM**
-  (`data/datasets/battslm/battslm.smi`, 115,714 molecules), and there is no
-  `prior_pubchem120k` job — D2 below names one that does not exist.
+  `data/datasets/battp30k/battp30k_dipole.smi` is built (29,519 molecules), and
+  Batt-SLM is 115,714 molecules. PubChem-120K is not needed.
 
 ---
 
@@ -467,8 +642,10 @@ training is dense linear algebra and should gain the most, generation is a
 sequential loop with a Python-level decode and will gain least. Measure the one
 number that decides the schedule.
 
-`mg_prior/jobs/prior_zinc` is the long pole of the whole project, so measure
-that one. Build a subset, preprocess it, and time a single epoch:
+`prior_small/jobs/prior_zinc` is the long pole of the training work, so measure
+that one. (The single longest job is `protac_transfer/jobs/preprocess_combined`,
+but that is splitter decomposition on CPU rather than GPU epochs, so it tells
+you nothing about the schedule below.) Build a subset, preprocess it, and time a single epoch:
 
 ```bash
 # A seeded 3,000-molecule subset of the corpus you already built.
@@ -1018,16 +1195,20 @@ bash experiments/surrogate_mg_optimization/fit.sh
 Three experiments plus the selectivity showcase, 21 jobs. Each has its own `instructions.md` carrying the
 prerequisites, the submit command, what to check, and the failure mode; this part gives the order and the gates.
 
-Order: `protac_transfer` jobs `preprocess_tpddb` → `scratch_control`, and in parallel `preprocess_enumerated`
-→ `prior_enumerated` → `transfer_arm`, then the two generate jobs. Then `protac_conditional`. Then, gated,
-`protac_goal_directed` and the showcase.
+Order, as of 2026-12-15: `protac_prior` jobs `preprocess_zinc` → `prior_zinc`, and in parallel
+`protac_transfer/jobs/preprocess_combined` → `scratch_control`; then `transfer_arm`, then the two generate
+jobs. Then `protac_conditional`. Then, gated, `protac_goal_directed` and the showcase.
 
-**The enumerated library is a blocker for the base prior.** It is not in `download_data.py`. Until it is, the
-PROTAC program can run `preprocess_tpddb`, `scratch_control` and `generate_scratch` only, which means no transfer
-result for degraders.
+**The enumerated library is no longer a blocker, and it is no longer the prior.** `download_data.py --source
+protac_splitter` fetches the Zenodo archive and `tpddb-create-dataset.py --enumerated-zip` reads its
+`PROTAC SMILES` column straight out of the zip, merging it with the real degraders into one corpus.
+`protac_prior` trains on ZINC250k at cap 150; `protac_transfer` makes **one** transfer onto that combined
+corpus. See `PROGRAM.md` § "The prior structure".
 
-**max_nodes is 108, not 120.** Measured as the 99th percentile on the curated set. The brief said 120; using it
-would pad every tensor by 11% in the node dimension and 23% in the edge dimension for nothing.
+**max_n_nodes is 150.** Set by the task corpus maximum of 141 plus headroom, not by a percentile: the 99th
+percentile is 108 and would make the real 1% tail between 108 and 141 unrepresentable. The corpus is built
+with `--max-heavy-atoms 150` so the two agree, which excludes 4 degraders of 23,280 and records the count in
+`PROVENANCE.json`.
 
 **The conditioning panel is SMARCA2, AR and KRAS**, the same trio the goal-directed campaigns use, so a
 conditional class and a reward target name the same molecules. 8,141 molecules, 7,449 unique once flattened,
@@ -1084,7 +1265,10 @@ What is available from `github.com/Teoroo-CMC/Batt-SLM`: `Batt-SLM/Batt-SLM.smi`
 `Batt-SLM/filter_smiles.py`, the CPI implementation with `SolvFunc-87.csv`, and `Redox-Pot/redox_potential.py`.
 
 So `battery_transfer` can run `preprocess_battslm`, `scratch_control` and `generate_scratch` once the download
-is wired, and nothing else in the program can run yet.
+is wired, plus `transfer_arm` and `generate_transfer` once `prior_small` has trained, and nothing else in the
+program can run yet. **`scratch_control` is the arm that reproduces the published procedure** — the source work
+trains directly on Batt-SLM with no transfer stage — so report the funnel from it and the transfer comparison
+separately.
 
 ## KILL POINT: validate the oracle chain before it scores anything
 
@@ -1124,8 +1308,10 @@ random draw at matched budget has not demonstrated anything.
 This paragraph said screening was unimplemented until 2026-12-13, which stopped being true when
 `scripts/screen-library.py` landed and `_run.py` began reading `screening_baseline_results`. What is still
 unimplemented is the second and harder PROTAC screen, surrogate-ranked enumeration over the recombinant library,
-which is what a medicinal chemistry team would do and which a reviewer will ask for. It is blocked twice over:
-nothing implements it, and `protac_enumerated.smi` is not built.
+which is what a medicinal chemistry team would do and which a reviewer will ask for. **It is now blocked only
+once**: nothing implements it. The library itself is on disk as of 2026-12-15, inside
+`data/raw/protac_splitter/Datasets.zip`, and `tpddb-create-dataset.py --enumerated-zip` shows how to stream its
+`PROTAC SMILES` column without extracting the archive.
 
 **REINVENT4 and Saturn are specified and neither can run.** Two external baselines rather than one, because they
 answer different questions: REINVENT4 asks whether a graph-based model matches a SMILES-based one at the same

@@ -12,17 +12,24 @@ needs one of them it points rather than repeating, so a number is defined in exa
 ## 1. The assignment
 
 Five programs, since surfactant was added on 2026-12-14. A pair owns a program end to end: its
-corpora, its priors, its downstream experiments, its baselines and its numbers. Nobody owns a job type across programs, because the
-unit that has to be internally consistent is the program — one `max_n_nodes`, one atom vocabulary,
-one split set, one prior.
+corpora, its downstream experiments, its baselines and its numbers. Nobody owns a job type across
+programs, because the unit that has to be internally consistent is the program — one `max_n_nodes`,
+one atom vocabulary, one split set.
 
-| Program | Chemistry | Corpora | Owners |
-|---|---|---|---|
-| PROTAC | bifunctional degraders | `protac_enumerated` (1,298,401, **not built**), `tpddb_protac` (21,407), `tpddb_protac_cond` | |
-| MG | molecular glues | `zinc250k` (249,455), `tpddb_glue` (5,210), `tpddb_glue_cond` | |
-| battery | electrolyte solvents | `battslm` (115,714), `battp30k` (29,519) | |
-| cage | metal-organic coordination cages | **both corpora being rebuilt from the public-domain COD** | |
-| surfactant | amphiphiles: anionic, cationic and nonionic | `surfactant` (**in-house, not on disk**) | |
+**That list used to end "one prior", and since 2026-12-15 it does not.** All three priors train on
+ZINC250k, and MG, battery and surfactant share one of them. A program's prior is no longer its own.
+
+| Program | Chemistry | Prior | Task corpora | Owners |
+|---|---|---|---|---|
+| PROTAC | bifunctional degraders | `protac_prior` — ZINC250k @ 150 | `tpddb_protac_combined` (~1.32M: 23,276 real **+** the enumerated library), `tpddb_protac` (23,276), `tpddb_protac_cond` | |
+| MG | molecular glues | `prior_small` — ZINC250k @ 75 | `tpddb_glue` (5,523), `tpddb_glue_cond` | |
+| battery | electrolyte solvents | `prior_small` (shared) | `battslm` (115,714), `battp30k` (29,519) | |
+| cage | coordination cages | `cage_prior` — ZINC250k @ 440 | `cage_organic` (6,018); `cage_moc` **not built** | |
+| surfactant | amphiphiles: anionic, cationic and nonionic | `prior_small` (shared) | `surfactant` (**in-house, not on disk**) | |
+
+ZINC250k is 249,455 molecules and lives once at `data/datasets/zinc250k/zinc250k.smi`; the three
+caps read it through three `dataset_dir`s, because `max_n_nodes` sets the width of every stored
+tensor and one split set cannot serve two caps.
 
 PROTAC is the largest program and the only one with six experiments; cage is the smallest in data
 and the largest in unknowns. Neither is a half-time assignment. Surfactant is the newest and the
@@ -76,16 +83,31 @@ refuses an unprivileged build.
 
 ## 2. The experiments, per program
 
-Status is as of 2026-12-13 and is the honest state of the tree, not the design. "Blocked" means a
+**Restructured 2026-12-15, and the shape of the ownership changed with it.** Every prior now trains
+on ZINC250k and nothing else, so there are **three priors rather than five** and **five transfer
+experiments rather than three**; a program becomes itself at the transfer step. `PROGRAM.md`
+§ "The prior structure" is the document to read before touching any of it. Two practical
+consequences for whoever owns a program:
+
+- **You no longer own your prior.** MG, battery and surfactant share `prior_small`; PROTAC owns
+  `protac_prior` and cage owns `cage_prior`, but both train the same corpus at a different cap. A
+  change to a prior is a change to somebody else's program.
+- **`prior_small` cannot be built until the surfactant corpus arrives.** Its `extra_dataset` must
+  scan all three task corpora to give them one feature vocabulary, and the surfactant corpus is the
+  only one carrying charged head groups. Building without it yields a checkpoint
+  `surfactant_transfer` cannot load. So the surfactant corpus is now a blocker for the glue and
+  battery programs too.
+
+Status is as of 2026-12-15 and is the honest state of the tree, not the design. "Blocked" means a
 job raises or has no input; the blocker is named so nobody rediscovers it.
 
 ### PROTAC — six experiments, 79 jobs
 
 | Experiment | What it claims | Numbers come from | Status |
 |---|---|---|---|
-| `protac_prior` | unconditional training on the synthetic library | `generate_prior` ×3 seeds | **Blocked.** `data/datasets/protac_enumerated/protac_enumerated.smi` does not exist; `download_data.py --source protac_splitter` fetches the Zenodo archive and no script extracts its `PROTAC SMILES` column |
-| `protac_transfer` | transfer beats from-scratch on the real degraders | `generate_transfer` and `generate_scratch`, ×3 seeds | **Half blocked.** `transfer_arm` waits on `protac_prior`; `scratch_control` needs only `preprocess_tpddb` and can run now |
-| `protac_conditional` | one model conditions on target class | `generate_panel`, `generate_<class>`, `generate_unconditional`, ×3 | **Runnable.** Panel is SMARCA2 / AR / KRAS, the same trio the campaigns use; 8,141 molecules |
+| `protac_prior` | the MEDIUM prior: unconditional training on **ZINC250k at cap 150** | `generate_prior` ×3 seeds | **Runnable.** Repointed from the synthetic library 2026-12-15 |
+| `protac_transfer` | transfer beats from-scratch on the **combined** corpus — real degraders *and* the ~1.3M enumerated recombinations, merged and deduplicated | `generate_transfer` and `generate_scratch`, ×3 seeds | **Runnable, and the long pole of the project.** `preprocess_combined` decomposes 1.32M molecules with PROTAC-Splitter to group them by warhead scaffold: tens of hours, cold cache. Submit it first |
+| `protac_conditional` | one model conditions on target class | `generate_panel`, `generate_<class>`, `generate_unconditional`, ×3 | **Runnable.** Panel is SMARCA2 / AR / KRAS, the same trio the campaigns use; 8,357 molecules, none dropped for multi-class annotation |
 | `protac_conditional_esm2` | zero-shot to a target never trained on | — | **Does not exist.** Needs its own `conditioning.source`; `condition_dim` is bound to named property columns in four validations |
 | `protac_goal_directed` | RL finds potent chemistry within an oracle budget | `generate_best_agent_<target>` ×3 | **Blocked** behind `protac_transfer`. Five targets × 3 seeds = 15 `rl_*` jobs; the reward `pooled/pdc50.pickle` is fitted and on disk |
 | `protac_selectivity` | a SMARCA2-minus-SMARCA4 margin can be optimized | `generate_best_agent` ×3 | **Blocked.** Names `data/surrogates/protac_delta_pdc50_oracle.pickle`, which no `fit.sh` writes and which is specified nowhere |
@@ -94,38 +116,45 @@ job raises or has no input; the blocker is named so nobody rediscovers it.
 
 | Experiment | What it claims | Numbers come from | Status |
 |---|---|---|---|
-| `mg_prior` | unconditional training on ZINC250k | `generate_prior` ×3 | **Runnable** |
+| `prior_small` | the SMALL prior: unconditional training on **ZINC250k at cap 75**. **Shared with battery, surfactant and the benchmark** — it was `mg_prior` until 2026-12-15 | `generate_prior` ×3 | **Blocked on the surfactant corpus**, which its `extra_dataset` must scan; see the note above |
 | `mg_transfer` | transfer beats from-scratch on glues | `generate_transfer`, `generate_scratch`, ×3 | **Runnable.** The cleanest transfer demonstration in the project: a measured domain shift, median max ECFP4 Tanimoto 0.287 |
 | `mg_conditional` | conditions on target class | `generate_panel`, `generate_<class>`, `generate_unconditional`, ×3 | **Runnable, but read §6 first.** Panel is GSPT1 / VAV1 / CK1α; two classes are under the 300 floor |
 | `mg_conditional_esm2` | zero-shot to an unseen target | — | **Does not exist** |
 | `mg_goal_directed` | RL finds GSPT1-selective chemotypes | `generate_best_agent` ×3 | **Runnable.** Read `experiments/surrogate_mg_optimization/PERFORMANCE.md` before quoting `success_rate`: the label is an annotation, not a measurement, and the operating point is per publication, not per molecule |
 
-### battery — three experiments, 28 jobs. No transfer experiment: prior and downstream share one corpus
+### battery — three experiments. Gained a transfer experiment on 2026-12-15
 
 | Experiment | What it claims | Numbers come from | Status |
 |---|---|---|---|
-| `battery_prior` | unconditional training on Batt-SLM | `generate_prior` ×3 | **Runnable** |
+| `battery_transfer` | transfer from `prior_small` beats training on Batt-SLM alone | `generate_transfer` and `generate_scratch`, ×3 | **Half runnable.** `scratch_control` — which is literally the job `battery_prior/prior_battslm` was, and **is the published procedure**: the source work trains directly on Batt-SLM with no transfer stage — runs now. `transfer_arm` waits on `prior_small`. **Report the funnel from the control; report the comparison separately.** `max_n_nodes` rose from 16 to 75 because the shared prior sets it, so the action space now extends far above anything in the corpus and drift to larger molecules is a live reward-hacking route |
 | `battery_conditional` | conditions on a continuous dipole moment | `generate_low`, `generate_high`, `generate_from_train`, `generate_unconditional`, ×3 | **Runnable** to the sample. Measuring the *achieved* dipole needs PiNet2, which is inventoried and not installed |
 | `battery_goal_directed` | a non-fluorinated weakly-solvating solvent survives the funnel | `generate_best_agent` ×3 at **60,000** molecules | **Blocked.** `score_components: ["battery_s7"]` with no `oracles:` block; the six S7 terms are unimplemented and it raises at startup by design |
 
-### cage — three experiments, 0 jobs
+### cage — two experiments exist, one does not
 
-Nothing exists yet: no `cage_prior`, `cage_transfer` or `cage_goal_directed` directory, and as of
-2026-12-14 **no corpus of either kind either** -- the previous ones were dropped for want of a
-licence and deleted. The
-replacement route is the public-domain COD: `scripts/cod-fetch-cages.py` fetches candidates and
-`scripts/cage-create-dataset.py --source organic|moc` converts them. **Nobody has run it, so the
-first question this program has to answer is how many discrete cages COD actually yields**, which
-decides whether the program is viable at all. Expect materially fewer than the licensed collection
-would have given.
+| Experiment | What it claims | Numbers come from | Status |
+|---|---|---|---|
+| `cage_prior` | the LARGE prior: unconditional training on **ZINC250k at cap 440** | `generate_prior` | **Runnable.** Repointed from `cage_organic` 2026-12-15 |
+| `cage_transfer` | transfer beats from-scratch on 6,018 constructed imine cages | `generate_transfer` ×3 and `generate_scratch` | **Runnable.** `scratch_control` is the job `cage_prior/prior_cages` was |
+| `cage_goal_directed` | — | — | **Does not exist.** No directory and no oracle: see TODO 112–115, where the conclusion is that cage-affinity labels do not exist in quantity and the data-rich alternative is guest design against a fixed cage |
 
-Two things carry over regardless. Before the transfer arm is worth running, `cage_prior` must
-report its heavy-atom distribution against the cage corpus's — on the old corpus only 1.20% reached
-the cages' 172-atom minimum and the prior learned to stop at about 59 atoms, and nothing about COD
-makes large macrocycles more common. And `cage_goal_directed` has no oracle: see TODO 112–115, where
-the conclusion is that cage-affinity labels do not exist in quantity and the data-rich alternative
-is guest design against a fixed cage. This is the program where the result may be that the approach
-does not work, which is a reportable result.
+**This is the program the restructure put at risk, and the risk is specific.** The prior now trains
+on ZINC250k, which maxes at **38** heavy atoms, while this corpus's median is **180** — a 7.8× step,
+against 1.5× for glues and 2.7× for degraders. A model learns from its corpus above all *when to
+stop*, so the prior terminates at drug size and every bit of cage-scale assembly is learned from
+6,018 transfer examples. That is the same failure mode already on record for the superseded MCD
+prior, which stopped at about 59 atoms.
+
+**The first measurement to make is `cage_prior/jobs/generate_prior`'s heavy-atom distribution against
+this corpus's.** If the prior stops at ~25 atoms, the comparison against `scratch_control` becomes
+the whole story, and a scratch model that does no worse means the prior bought nothing — a
+reportable result about transferring across a size boundary.
+
+The metal-organic half is separately blocked. `cage_moc` does not exist; the route is the
+public-domain COD (`scripts/cod-fetch-cages.py`, then `cage-create-dataset.py --source moc`), nobody
+has run it, and **the CIF reader has never been validated end to end against a known structure** —
+which `cage_transfer/instructions.md` makes a gate on the entire metal-organic half. This is the
+program where the result may be that the approach does not work, which is a reportable result.
 
 ## 3. What a finished experiment looks like
 
@@ -231,9 +260,15 @@ baseline column is virtual screening, which is implemented.
   GSPT1 / VAV1 / CK1α, both resolved through `data/surrogates/target_symbol_map.tsv` so a
   conditional class and a surrogate label set name the same molecules. The `smoke_*` jobs still
   declare the old three columns, because they run on a 300-molecule `dev_*_classes` fixture that
-  was not rebuilt; each pins its own panel explicitly and says why. Two MG classes sit below the
-  300-molecule floor — VAV1 at 196 and CK1α at 260 unique flattened molecules — which is a cost
-  `CLAUDE.md` names in advance and which is reported with denominators rather than hidden.
+  was not rebuilt; each pins its own panel explicitly and says why. **One MG class sits below the
+  300-molecule floor, and it is there on purpose.** CK1α was under it and is not since AutoTPD+ was
+  merged, at 327. VAV1 is at 204 and stays, because it is the panel's positive control: the floor
+  governs conditional claims, a control's job is to fail loudly if the mechanism is broken, and that
+  needs separability rather than count. VAV1 shares none of its 102 Murcko scaffolds with either
+  other class, where GSPT1 and CK1α share three with each other — measured, and committed at
+  `scripts/measure-mg-panel-separation.py`, which is committed and rerunnable. Read its
+  per-class numbers against their denominator
+  and do not quote them as a conditional result on their own.
 - **A stale container image is a silently old environment.** It carries its own copy of
   `uv.lock`, `pyproject.toml` and `tools/install.sh`, and nothing warns you when one of them moves.
   Rebuild after a `git pull` that touches any of the three. Nobody can hand you a `.sif`: the
@@ -250,9 +285,19 @@ baseline column is virtual screening, which is implemented.
   evaluated on different test sets are not comparable, and there is no force-resplit flag.
 - **The test split stays closed** until the model is fixed. Not for early stopping, not for a
   sanity check, not for choosing a hyperparameter.
-- **`python scripts/check-experiments.py` reports 133 failures today and that is expected**: 132
-  are a `split_dir` that does not exist because its `preprocess` job has not run, and the 133rd is
-  the unwritten `protac_enumerated.smi`. It names no missing input and no silently inherited
+- **The edge vocabulary is SINGLE / DOUBLE / TRIPLE / DATIVE — four features, the same four for
+  every program**, since 2026-12-15. `use_aromatic_bonds` is false, so preprocessing kekulizes;
+  `use_dative_bonds` is true everywhere, including the four programs with no metals, because it is
+  a `SHAPE_KEY` and a prior trained without it could never be fine-tuned onto a cage corpus. Two
+  things follow for you: run the **kekulization pre-flight** (RUN.md step B4) before any new corpus
+  is preprocessed, and expect a small dative-bond contribution to invalidity on organic corpora —
+  `graph_to_mol` counts such a molecule invalid rather than repairing it.
+- **`check-experiments.py` has four checks and only the first is expected to be non-zero.** The
+  other three — missing inputs, silently inherited parameters, and checkpoints whose producer never
+  writes them — must all read zero, and a non-zero there is a real defect rather than a to-do.
+- **`python scripts/check-experiments.py` reports 189 failures on the first check today and that is expected**: nearly
+  all are a `split_dir` that does not exist because its `preprocess` job has not run, and the rest
+  are the surfactant program's absent corpus. It names no missing input and no silently inherited
   parameter. Read the count as a to-do list, not a defect list.
 
 ## 7. Your first day

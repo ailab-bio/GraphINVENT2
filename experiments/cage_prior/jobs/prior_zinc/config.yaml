@@ -1,0 +1,18 @@
+# The large prior: the starting point for cage_transfer and for nothing else.
+job_type: unconditional
+dataset_dir: zinc250k_n440
+epochs: 40
+batch_size: 500
+accumulation_steps: 16
+sample_every: 10
+n_samples: 10000
+device: cuda
+# WALLTIME AND MEMORY ARE UNVERIFIED ESTIMATES. Nothing in this experiment has
+# run. Basis: ZINC250k, 249,455 molecules. batch_size 500 rather than 1000
+# because the dense mini-batch is batch_size x 440^2 x 4 floats -- about 1.5 GB
+# at 500 and 3.1 GB at 1000 -- and the cap is set by the task corpus, not by
+# this one, so the padding is paid on every drug-sized ZINC molecule too.
+slurm:
+  time: "48:00:00"
+  gpus: 1
+  memory: 38G

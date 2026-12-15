@@ -1,0 +1,60 @@
+# The molecular glue base corpus: ZINC250k drug-like space. The prior
+# trained here is the starting point for mg_transfer and for nothing
+# else.
+dataset_dir: zinc250k_n75
+# 75, settled 2026-12-15, raised from the 99th-percentile 54.
+#
+# The cap has to cover the TASK corpus, not this one: ZINC250k maxes at 38, but
+# the prior trained here is fine-tuned onto tpddb_glue, and a model capped below
+# a task molecule's size cannot represent it at all. Measured on the built glue
+# corpus: median 34, p99 54, max 71. At 54 the top 1.59% of glues -- 88 of
+# 5,522 once AutoTPD+ is merged in -- are unrepresentable. 75 excludes none of
+# them and leaves room above the maximum.
+#
+# Cost is the dense mini-batch alone, since sparse storage charges per molecule
+# rather than per declared maximum: 0.05 GB at 54 against 0.09 GB at 75, batch
+# 1000. max_n_nodes is in config.SHAPE_KEYS, so every experiment resuming from
+# this prior carries 75 too -- the three mg_* experiments and
+# benchmark_sample_efficiency, which shares this checkpoint.
+max_n_nodes: 75
+# Glues are drug-like: SA score at the whole-molecule level, no RetroTAC, no
+# component decomposition.
+bifunctional: false
+seed: 1
+slurm:
+  account: naiss2024-5-630-gpu
+  # partition left unset on purpose: submit.py uses partition_gpu when
+  # gpus > 0 and partition_cpu otherwise, so a preprocess or screening job
+  # with gpus: 0 does not occupy a GPU node. Hard-coding gpu here sent 13
+  # CPU-only jobs to the GPU partition, one of them for 24 hours.
+
+# Names the split directory every job here reads; see Data splits.
+split_type: scaffold
+
+# property_window_rate for the ZINC prior. Derived from this experiment's OWN
+# training corpus rather than from the task corpus: the prior is trained on
+# data/datasets/zinc250k/zinc250k.smi and the metric here asks whether the
+# prior still generates drug-like molecules, not whether it generates glues.
+#
+# The 1st to 99th percentile over a seeded 20,000-molecule subsample of that
+# corpus; 92.7% of the subsample clears all six jointly. Lower bounds are
+# included on purpose: the inherited default has upper bounds only, which
+# scores a model collapsing toward single-atom fragments as perfect.
+# Derived 2026-11-15.
+property_window:
+  mol_weight: [186.3, 482.4]
+  logp: [-1.5, 5.1]
+  tpsa: [16.6, 122.0]
+  rotatable_bonds: [1.0, 7.0]
+  hba: [1.0, 8.0]
+  hbd: [0.0, 3.0]
+
+# The drug-like triage stack: MCF and PAINS structural alerts, then
+# sa_score < 4.5 on the whole molecule. DECLARED rather than inherited, and that
+# is the point of the key: a behavior-selecting value must never fall through to
+# a default. `drug_like` happens to be both the default and the right stack for
+# a glue -- glues are drug-sized, so SA behaves at the whole-molecule level and
+# there is no decomposition -- so inheriting it was correct and silent, which is
+# the combination the key exists to rule out. Named here since 2026-12-14; the
+# four mg_* experiments were the only result experiments still inheriting it.
+triage_stack: drug_like

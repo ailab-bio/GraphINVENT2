@@ -1,18 +1,64 @@
-# The PROTAC base corpus: the PROTAC-Splitter enumerated recombinant
-# library. The prior trained here is the starting point for
-# protac_transfer and for nothing else; a PROTAC prior is not a starting
-# point for a glue or a solvent model, because the size regimes, the atom
-# vocabularies and max_nodes all differ.
-dataset_dir: protac_enumerated
-max_n_nodes: 108
+# The MEDIUM prior: ZINC250k at max_n_nodes 150, and the starting point for
+# protac_transfer and for nothing else.
+#
+# RESTRUCTURED 2026-12-15. This experiment trained on the 1,298,401-molecule
+# PROTAC-Splitter enumerated recombinant library until then. Every prior now
+# trains on ZINC250k and nothing else, and a program becomes itself at the
+# transfer step; see PROGRAM.md "The prior structure" for the decision and for
+# what it costs. The enumerated library is not deleted -- it is merged into the
+# single PROTAC task corpus that protac_transfer trains on, so it is still used,
+# just one stage later.
+#
+# The corpus file is shared with the other two priors and lives at
+# data/datasets/zinc250k/. This dataset_dir holds only the split set, because
+# max_n_nodes is a SPLIT_IDENTITY_KEY and three caps cannot share one split
+# directory; data/datasets/zinc250k_n150/SOURCES.md records why.
+dataset_dir: zinc250k_n150
 
-# Bifunctional: RetroTAC scores the whole PROTAC, SA score scores the warheads,
-# and quality_filtered_top10_mean gates on RetroTAC.
-bifunctional: true
-# The bifunctional triage stack: structural alerts, then RetroTAC >= 0.30 on the
-# whole molecule, then sa_score < 4.5 on the decomposed warhead. Named rather
-# than derived from the boolean above, and the two are cross-checked.
-triage_stack: bifunctional
+# 150, settled 2026-12-15, and it is a departure from CLAUDE.md's
+# 99th-percentile rule with the same justification cage_prior uses.
+#
+# The cap has to cover the TASK corpus, not this one: ZINC250k maxes at 38
+# heavy atoms, but the prior trained here is fine-tuned onto the combined PROTAC
+# corpus, and a model capped below a task molecule's size cannot represent it at
+# all. Measured on the rebuilt corpus (TPDdb 2026-12-15 + AutoTPD+ 2026-12-15,
+# built with --max-heavy-atoms 150): 23,276 molecules, median 63, p99 108,
+# maximum 141. The p99 rule gives 108, which excludes the 1% of real degraders
+# between 108 and 141 -- a model capped at 108 cannot represent them at all, and
+# that tail is real chemistry rather than a curation artifact.
+#
+# 150 keeps every one of them with nine atoms of headroom above the maximum. The
+# corpus is built with --max-heavy-atoms 150 as well, so the four molecules
+# above the cap are excluded by the BUILDER, with the count in PROVENANCE.json,
+# rather than silently inside a preprocess run. The uncapped build maxes at 193;
+# the four excluded are real published degraders rather than extraction
+# artifacts, and excluding them is a stated cost, not a claim they are wrong.
+#
+# The 99th-percentile rule exists because the OLD dense storage made every
+# stored tensor pay `max_n_nodes^2` whether the molecule needed it or not, so a
+# raised cap taxed the whole corpus. Sparse storage removed that, and what the
+# cap still sets is the dense mini-batch, `batch_size x max_n_nodes^2 x
+# n_edge_features` floats: at batch 1000 that is 0.19 GB at 108 and 0.36 GB at
+# 150. Both are negligible on any GPU this project targets, so the tail costs
+# nothing to keep.
+#
+# max_n_nodes is in config.SHAPE_KEYS, so this value is read FROM the checkpoint
+# by every job that resumes from this prior. All five PROTAC experiments
+# therefore carry 150 and must be changed together; a mismatch raises in
+# _check_dataset_features_match_checkpoint rather than failing quietly.
+max_n_nodes: 150
+
+# FALSE here, and true in the four downstream PROTAC experiments. This prior's
+# corpus is ZINC250k, which is drug-like: SA score behaves at the whole-molecule
+# level, there is nothing to decompose, and RetroTAC scores a degrader rather
+# than a drug. The program becomes bifunctional at protac_transfer, where the
+# corpus does.
+bifunctional: false
+# The drug-like triage stack, matching the corpus: MCF and PAINS structural
+# alerts, then sa_score < 4.5 on the whole molecule. DECLARED rather than
+# inherited, because a behavior-selecting value must never fall through to a
+# default even when the default is right.
+triage_stack: drug_like
 
 # Seeds 1, 2, 3 and NOT 0, 1, 2: main.py guards seeding on `seed > 0`, so seed 0
 # is never applied. Verified: two seed-0 generate runs produced different
@@ -27,36 +73,37 @@ slurm:
   # with gpus: 0 does not occupy a GPU node. Hard-coding gpu here sent 13
   # CPU-only jobs to the GPU partition, one of them for 24 hours.
 
-# property_window_rate for a bifunctional program. The Rule of 5 default is not
-# merely wrong here, it is inverted: measured on 2,000 real TPD-DB degraders
-# only 10.2% fall inside the Ro5 window, while a toy run that generated
-# single-atom fragments scored 1.0. The metric exists to catch a model drifting
-# toward smaller non-degrader-like molecules, and with only upper bounds it
-# scores that exact failure as perfect. These are the TACFormer PROTAC-like
-# bounds from manuscript/experiment-plan.md, lower bounds included.
+# property_window_rate for the ZINC prior, NOT for a degrader. Derived from this
+# experiment's OWN training corpus: the question here is whether the prior still
+# generates drug-like molecules, not whether it generates PROTACs -- it cannot,
+# and measuring it against the degrader window would score a correctly-trained
+# prior as a total failure. The degrader window lives in the four downstream
+# PROTAC experiments, whose corpus it describes.
+#
+# The 1st to 99th percentile over a seeded 20,000-molecule subsample of
+# data/datasets/zinc250k/zinc250k.smi; 92.7% of the subsample clears all six
+# jointly. Lower bounds are included on purpose: the inherited default has upper
+# bounds only, which scores a model collapsing toward single-atom fragments as
+# perfect. Derived 2026-11-15, shared with prior_small, which trains on the same
+# corpus at a different cap.
 property_window:
-  mol_weight: [650.0, 1200.0]
-  tpsa: [120.0, 320.0]
-  rotatable_bonds: [12.0, 45.0]
-  hba: [8.0, 24.0]
-  hbd: [0.0, 8.0]
+  mol_weight: [186.3, 482.4]
+  logp: [-1.5, 5.1]
+  tpsa: [16.6, 122.0]
+  rotatable_bonds: [1.0, 7.0]
+  hba: [1.0, 8.0]
+  hbd: [0.0, 3.0]
 
 # Names the split directory every job here reads; see Data splits.
 #
-# `warhead_scaffold`, not `scaffold`. This corpus is bifunctional
-# (`bifunctional: true` above), and CLAUDE.md is explicit that a whole-molecule
-# Bemis-Murcko scaffold of a PROTAC contains every ring system in it and so is
-# nearly unique per compound -- 95.4% singletons on a measured sample -- which
-# makes a scaffold split degenerate into a random one and leak analogues: 44.7%
-# of test molecules shared a warhead scaffold with training, against 0% under
-# `warhead_scaffold`. This corpus is the worst case for that, because it is
-# built by recombining the parts of 492 decomposed degraders, so each warhead
-# recurs in thousands of molecules. The other four PROTAC experiments all
-# declare `warhead_scaffold`.
+# `scaffold`, not `warhead_scaffold`, and that is a CHANGE from the enumerated
+# library this experiment used to train on. ZINC250k is not bifunctional: it has
+# no warheads to decompose, PROTAC-Splitter would fail on all 249,455 molecules,
+# and a Bemis-Murcko scaffold of a drug-like molecule is exactly what
+# `scaffold` is for. The four downstream PROTAC experiments all keep
+# `warhead_scaffold`, because their corpora ARE bifunctional.
 #
-# COST, before re-running preprocessing: this decomposes the whole corpus to
-# group it, and the corpus is the 1,298,401-molecule enumerated library, so at
-# the xgboost splitter's 0.143 s per molecule that is tens of hours even with
-# the interpreter pool. The library is not on disk yet, so nothing is blocked
-# on it today.
-split_type: warhead_scaffold
+# This also deletes the cost the old setting carried: decomposing 1,298,401
+# enumerated molecules to group them was tens of hours even with the interpreter
+# pool. Scaffold grouping on ZINC250k is minutes.
+split_type: scaffold

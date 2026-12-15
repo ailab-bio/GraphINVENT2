@@ -12,14 +12,15 @@ disagree; `[UNVERIFIED]` inferred from one site. An unmarked entry is one I was 
 ## Programs and corpora
 
 **Program** — one of the five design domains the project runs end to end: PROTAC, molecular glue
-(MG), battery solvent, coordination cage, surfactant. A program fixes its corpora, its `max_n_nodes`, its triage stack and its
-starting-checkpoint convention. A documentation and directory-naming concept, not a config key.
+(MG), battery solvent, coordination cage, surfactant. A program fixes its task corpora, its `max_n_nodes`, its triage stack and its
+starting-checkpoint convention. It does **not** fix its prior: since 2026-12-15 all three priors
+train on ZINC250k and MG, battery and surfactant share one of them. A documentation and directory-naming concept, not a config key.
 `[AMBIGUOUS]` also used in the ordinary sense of "this running program" at
 `src/graphinvent/Workflow.py:2138`.
 → CLAUDE.md § What one experiment is
 
 **PROTAC** — a bifunctional degrader: one end binds the target protein, the other recruits an E3
-ubiquitin ligase, joined by a linker. Corpora `tpddb_protac` and `protac_enumerated`.
+ubiquitin ligase, joined by a linker. Corpora `tpddb_protac` and `tpddb_protac_combined`.
 → CLAUDE.md § Component-level metrics, for bifunctional molecules
 
 **Molecular glue (MG)** — a small, monovalent degrader that induces a ternary complex without a
@@ -37,9 +38,11 @@ The only program whose corpus is expected to carry charged head groups, so the o
 `formal_charge` vocabulary should contain −1 and +1.
 → CLAUDE.md § The surfactant program
 
-**Base corpus / task corpus** — the pair a transfer experiment spans: the large corpus the prior is
-trained on, and the smaller domain corpus it is fine-tuned onto. PROTAC's pair is
-`protac_enumerated` → `tpddb_protac`; MG's is `zinc250k` → `tpddb_glue`.
+**Base corpus / task corpus** — the pair a transfer experiment spans: the corpus the prior is
+trained on, and the domain corpus it is fine-tuned onto. **Since 2026-12-15 the base corpus is
+`zinc250k` for every program**, at one of three `max_n_nodes` caps, and the task corpus is what
+differs: `tpddb_protac_combined`, `tpddb_glue`, `battslm`, the surfactant corpus, `cage_organic`.
+"Smaller" no longer holds in general — PROTAC's task corpus is five times the prior's.
 → CLAUDE.md § What one experiment is
 
 **TPDdb / TPD-DB** — the targeted-protein-degradation database, the only bioactivity source wired
@@ -49,8 +52,10 @@ into this repository. Supplies the degrader and glue molecule corpora
 → `scripts/tpddb-activity-labels.py:1-55`
 
 **`protac_enumerated`** — the synthetic PROTAC library built by recombining fragments of decomposed
-real degraders; `data/datasets/protac_enumerated/curated_parts.csv` holds the parts.
-`[UNVERIFIED]` I read the directory and the spec, not a generator script.
+real degraders. **No longer a corpus of its own as of 2026-12-15**: it is read straight out of the
+PROTAC-Splitter Zenodo archive and merged with the real degraders into `tpddb_protac_combined`, which
+is what the single PROTAC transfer stage trains on. `data/datasets/protac_enumerated/` now holds only
+`curated_parts.csv`.
 → CLAUDE.md § What one experiment is (the honesty requirement on PROTAC's pair)
 
 **Batt-SLM** — the published battery solvent-like corpus. `data/datasets/battslm/` is the version
@@ -103,8 +108,11 @@ an `if` and the other four through a dict, and `_run.py` defines four public eva
 treatment arm of this experiment" and for "a baseline arm mirroring it from another experiment".
 → CLAUDE.md § What one experiment is
 
-**Prior** — `[AMBIGUOUS]` three senses. (1) The `<program>_prior` experiment: unconditional training
-on the base corpus. (2) The checkpoint a downstream job starts from, via `resume_from` or
+**Prior** — `[AMBIGUOUS]` three senses. (1) A prior EXPERIMENT: unconditional training on the base
+corpus. **There are three of these and not one per program, since 2026-12-15**: `prior_small`
+(cap 75, shared by molecular glues, battery solvents, surfactants and the benchmark),
+`protac_prior` (cap 150) and `cage_prior` (cap 440), all on `zinc250k`. The `<program>_prior`
+naming survives only where the prior serves that one program. (2) The checkpoint a downstream job starts from, via `resume_from` or
 `pretrained_model_path`. (3) In the RL loop, the frozen copy of the starting model that anchors the
 augmented likelihood — which is periodically *replaced* by the best agent, so it is not fixed across
 a campaign.
@@ -204,8 +212,11 @@ logits. The only model architecture here.
 emits one flat distribution over all of them, split in code into `f_add`, `f_conn`, `f_term`.
 → `src/graphinvent/GraphGenerator.py:1-16,620-703`
 
-**`max_n_nodes`** — the heavy-atom cap on a graph, set from the dataset's 99th-percentile heavy-atom
-count rather than chosen. The config key is `max_n_nodes` (`config/defaults.yaml:58`). CLAUDE.md
+**`max_n_nodes`** — the heavy-atom cap on a graph, set from the data rather than chosen: **the TASK
+corpus's maximum plus headroom since 2026-12-15**, which retired the 99th-percentile rule when
+sparse storage removed the reason for it. Three values are in use — 75, 150 and 440 — and every
+experiment in a program carries its program's, because this is a `SHAPE_KEY` read back from the
+checkpoint. The config key is `max_n_nodes`. CLAUDE.md
 called it `max_nodes` throughout until 2026-10-29, when the spec was corrected to the real key;
 `max_nodes` survives only as a local variable in the preprocess figure function.
 → CLAUDE.md § Hyperparameters; `src/metrics/_figures.py:87`
@@ -595,6 +606,29 @@ measurement of anything.
 ---
 
 ## Chemistry
+
+**Edge feature** — one channel of the bond vocabulary, and therefore one slice of the stored edge
+tensor. There are **four** and they are the same four for every program: single, double, triple,
+dative. The count is `n_edge_features` and it is derived, not configured — it is the length of
+`bondtype_to_int`, which `use_aromatic_bonds` and `use_dative_bonds` decide between them.
+→ CLAUDE.md § The edge vocabulary
+
+**Dative bond** — a bond in which both electrons come from one atom, which in coordination chemistry
+is the ligand donor, and which RDKit represents as `BondType.DATIVE`. **Directional**: it contributes
+to the valence of the atom it points *at* and not to the one it leaves, so a bond rebuilt backwards
+sanitizes cleanly and is a different molecule. The direction is not in the stored graph, because the
+edge tensor is symmetric, so `graph_to_mol` restores it by pointing the bond at the metal — raising
+in preprocessing when neither atom or both are acceptors, and counting the molecule invalid in
+generation. `use_dative_bonds` is **true by default for every program since 2026-12-15**, including
+the four that contain no metals, because it is a `SHAPE_KEY`: a prior trained without it can never be
+fine-tuned onto a corpus that needs it.
+→ CLAUDE.md § The edge vocabulary; `src/graphinvent/util.py::orient_dative_bond`
+
+**Kekulization** — rewriting an aromatic ring as alternating single and double bonds. Preprocessing
+does this to **every** molecule, because `use_aromatic_bonds` is false by default and the vocabulary
+has no aromatic channel to store the bond in. A molecule RDKit cannot kekulize raises, naming the
+molecule. Run the pre-flight in `RUN.md` step B4 before preprocessing a new corpus.
+→ `src/graphinvent/MolecularGraph.py::PreprocessingGraph._kekulize`
 
 **Degrader** — a molecule that works by inducing degradation of a target protein rather than by
 inhibiting it. Covers both PROTACs and molecular glues.

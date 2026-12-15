@@ -976,11 +976,18 @@ def _resolve_block_size(params: dict, n_node_features: int) -> None:
 
     A flat row count is either wasteful or fatal depending on `max_n_nodes`,
     because a row's cost grows with the declared maximum rather than with the
-    molecule. The default was 100,000 rows, which is a 14 GB block at the 108
-    nodes this project's largest program uses and would have been 60 GB at the
-    400 the coordination cage program declares -- an OOM kill partway through an
-    allocation, which produces nothing. Deriving it means the same job directory
-    runs at either size.
+    molecule. Deriving it means the same job directory runs at any cap.
+
+    Where it actually bites, recomputed 2026-12-15 at the three caps in use:
+    100,000 rows is 0.24 GiB at 75 and 0.47 GiB at 150, both under the budget,
+    so those two are capped by BLOCK_MAX_ROWS and the derivation changes
+    nothing; at the cage cap of 440 the budget allows 73,624 rows, so that is
+    the one program whose block the derivation actually sizes. The figures this
+    replaces -- a 14 GB block at 108 nodes, 60 GB at 400 -- were dense-era and
+    named caps no program uses; under sparse storage 100,000 rows at the cage
+    cap is 1.36 GiB rather than 60 GB, so the OOM this guard was written against
+    is no longer the failure mode and the budget is a RAM courtesy rather than a
+    rescue.
 
     An explicit value is honored, because a machine with more RAM than this
     budget assumes is a legitimate reason to raise it. The implied size is
@@ -1098,11 +1105,20 @@ def _detect_features(params: dict) -> None:
     else:
         smi_paths = [split_file(split_dir, name) for name in ("train", "valid", "test")]
 
-    # Scanning a second dataset as well gives a transfer-learning pair one
-    # shared vocabulary, so the checkpoint fits both.
+    # Scanning the task corpora as well gives a transfer-learning chain one
+    # shared vocabulary, so the prior's checkpoint fits every corpus it will be
+    # fine-tuned onto.
+    #
+    # A LIST since 2026-12-15, because one prior now serves several programs: the
+    # small ZINC250k prior transfers onto the glue corpus, Batt-SLM and the
+    # surfactants, and its vocabulary has to be the union of all four or the
+    # checkpoint cannot load into two of the three task models. A single string
+    # is still accepted and is the common case.
     extra = params["extra_dataset"]
-    if extra:
-        extra_path = Path(extra)
+    for entry in [extra] if isinstance(extra, (str, Path)) else (extra or []):
+        if not entry:
+            continue
+        extra_path = Path(entry)
         if extra_path.is_file():
             smi_paths.append(str(extra_path))
         elif extra_path.is_dir():
@@ -1114,7 +1130,7 @@ def _detect_features(params: dict) -> None:
                 if os.path.exists(path)
             ]
         else:
-            raise ValueError(f"extra_dataset {extra} does not exist.")
+            raise ValueError(f"extra_dataset entry {entry} does not exist.")
 
     detected = dict(
         zip(
@@ -1376,7 +1392,16 @@ def derive(params: dict) -> namedtuple:
         bondtype_to_int[BondType.AROMATIC] = 3
     if params["use_dative_bonds"]:
         # Indexed by position so this stays stable whether or not aromatic bonds
-        # are on: DATIVE is 4 with them and 3 without.
+        # are on: DATIVE is 4 with them and 3 without, and 3 is the default.
+        #
+        # `use_dative_bonds` and `use_aromatic_bonds` were mutually constrained
+        # until 2026-12-15 -- dative required aromatic, on the grounds that
+        # kekulizing a metal complex fails on the aromatic rings bound to its
+        # metals. That guard is gone: the failure it predicted did not
+        # reproduce on any realistic cage motif under RDKit 2026.09.1, and
+        # requiring aromatic bonds for dative ones made a five-feature cage
+        # checkpoint structurally unable to resume from a four-feature prior,
+        # which is the whole shape of the program now.
         bondtype_to_int[BondType.DATIVE] = len(bondtype_to_int)
     n_edge_features = len(bondtype_to_int)
 
@@ -1391,17 +1416,6 @@ def derive(params: dict) -> namedtuple:
         n_edge_features,
         params,
     )
-
-    if params["use_dative_bonds"] and not params["use_aromatic_bonds"]:
-        raise ValueError(
-            "use_dative_bonds is true and use_aromatic_bonds is false.\n"
-            "Preprocessing kekulizes every molecule when aromatic bonds are "
-            "off, and kekulizing a metal complex fails on the aromatic rings "
-            "bound to its metals -- the ring is aromatic and the metal is not "
-            "part of it, so the failure is not chemically meaningful but it is "
-            "fatal. Set use_aromatic_bonds: true for a corpus with dative "
-            "bonds."
-        )
 
     if params["max_n_nodes"] > MAX_N_NODES_LIMIT:
         raise ValueError(

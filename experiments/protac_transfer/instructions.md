@@ -1,34 +1,72 @@
 # protac_transfer
 
-*Last updated: October 26th, 2026.*
+*Restructured December 15th, 2026.*
 
 ## What this demonstrates
 
-Transfer learning from a large enumerated recombinant PROTAC library onto the small curated real set beats
-training on the real set alone, with a from-scratch model as the control that makes it a result.
+Transfer learning from the medium ZINC250k prior onto the **combined** PROTAC corpus beats training on
+that corpus alone, with a from-scratch model as the control that makes it a result.
+
+**Read this first if you knew the old shape.** Until 2026-12-15 the base corpus was the enumerated
+recombinant library and the task corpus was the curated real set, so this experiment measured a
+synthetic-to-real domain shift. It no longer does. Two things changed together: every prior moved
+onto ZINC250k, and the enumerated library moved *into* the task corpus. So the chain is
+ZINC250k → one combined corpus, in one step. `PROGRAM.md` § "The prior structure" carries the
+decision and the alternative that was rejected (a second intermediate stage, which costs a third
+training run).
+
+**What this costs, stated plainly.** The model is never moved off the synthetic domain, so this
+experiment no longer measures a domain shift at all — `mg_transfer` is now the only one that does,
+and it is the cleaner demonstration of the transfer claim. What this pair demonstrates instead is a
+**size** transfer: ZINC250k maxes at 38 heavy atoms and the task corpus reaches 141. The
+base-to-task ratio is inverted, at roughly 0.19 : 1, which is unusual for transfer learning and is a
+consequence of the merge rather than of corpus choice.
 
 ## Prerequisites
 
-- `python scripts/download_data.py --source tpddb` has run and `data/raw/tpddb/MANIFEST.json` exists.
-- The enumerated library has been downloaded. **NOT YET IMPLEMENTED in `download_data.py`**: this is a blocker
-  for `preprocess_enumerated` and `prior_enumerated` only. The TPD-DB half of this experiment runs without it.
+- `python scripts/download_data.py --source tpddb --source autotpd --source protac_splitter` has run
+  and each `data/raw/*/MANIFEST.json` exists. **Re-pull AutoTPD+ immediately before building**: it is
+  a living monthly database and two pulls hours apart on 2026-12-15 differed.
+- The combined corpus is built. See RUN.md step B2; the command is
+  `tpddb-create-dataset.py --modality protac --max-heavy-atoms 150 --enumerated-zip
+  data/raw/protac_splitter/Datasets.zip --output data/datasets/tpddb_protac_combined/`.
+- The kekulization pre-flight (RUN.md step B4) reports 0 failures on that corpus.
+- `protac_prior` has trained, for `transfer_arm` only. `scratch_control` needs no prior.
 - `bash tools/install.sh` has run, so RetroTAC and PROTAC-Splitter are present.
 
 ## Jobs, in dependency order
 
 | job | depends on | what it does |
 |---|---|---|
-| `preprocess_enumerated` | the enumerated download | HDF5 for the base corpus |
-| `prior_enumerated` | `preprocess_enumerated` | the base prior |
-| `preprocess_tpddb` | the TPD-DB download | HDF5 for the task corpus, scaffold split recorded |
-| `transfer_arm` | `prior_enumerated`, `preprocess_tpddb` | specializes the base prior onto the task corpus |
-| `scratch_control` | `preprocess_tpddb` | the control: same data, no `resume_from` |
+| `preprocess_combined` | the combined corpus | HDF5 for the task corpus, **warhead-scaffold** split recorded |
+| `transfer_arm` | `protac_prior/jobs/prior_zinc`, `preprocess_combined` | specializes the prior onto the task corpus |
+| `scratch_control` | `preprocess_combined` | the control: same data, no `resume_from` |
 | `generate_transfer` | `transfer_arm` | **produces this experiment's core metrics** |
 | `generate_scratch` | `scratch_control` | the control's core metrics |
 
-Each of those four rows exists three times, once per seed: `transfer_arm{,_seed2,_seed3}`,
-`scratch_control{,_seed2,_seed3}` and the matching `generate_*{,_seed2,_seed3}`. Both
-`preprocess` jobs and `prior_enumerated` are shared by all three seeds.
+Each of the last four rows exists three times, once per seed: `transfer_arm{,_seed2,_seed3}`,
+`scratch_control{,_seed2,_seed3}` and the matching `generate_*{,_seed2,_seed3}`.
+`preprocess_combined` is shared by all three seeds.
+
+**`preprocess_combined` is the long pole of the entire project and you should submit it first.**
+`split_type: warhead_scaffold` decomposes every molecule in the corpus with PROTAC-Splitter to group
+it by warhead scaffold — decomposition is not only a metric — and the corpus is now ~1.32M molecules
+rather than 23,276, because the enumerated library is inside it. At the `xgboost` splitter's 0.143 s
+per molecule that is tens of hours even across the 8 interpreters
+`metrics._components.splitter_workers()` uses, and the on-disk cache at `tools/splitter-cache/` has
+no `xgboost.json`, so it starts cold. That cost used to belong to `protac_prior` and moved here with
+the library.
+
+**The active holdout applies to this corpus and did not before.** The enumerated library carries no
+target annotations, so as a prior corpus it needed no filtering; this corpus contains the annotated
+real degraders, so known actives against SMARCA2, AR and KRAS are removed from it exactly as they
+were from `tpddb_protac`. The synthetic rows stay unannotated and are unaffected.
+
+**One honesty requirement survives the merge.** The synthetic rows are built by recombining the parts
+of 492 decomposed real degraders, and all 492 of those parents are now in the same corpus, where they
+are about 2.1% of the real subset. The corpus therefore shares chemistry with itself at the fragment
+level by construction, and a warhead-scaffold split is what keeps that from becoming leakage across
+the splits.
 
 ### Three seeds, and here a seed is a training run
 
@@ -42,7 +80,7 @@ in the goal-directed experiments by giving each seed its own `rl_*` job.
 `transfer_arm_seed2/checkpoints/`. `epochs_to_match` and the overlaid control curve are per-seed quantities;
 crossing the seeds puts two sources of variance into one number.
 
-**The prior is not re-seeded.** One `prior_enumerated`, three fine-tunings. The interval is therefore the
+**The prior is not re-seeded.** One `protac_prior/jobs/prior_zinc`, three fine-tunings. The interval is therefore the
 variance of the transfer step, not of the whole pipeline, and that is what the transfer claim is about. Quote
 it with that scope.
 
@@ -58,7 +96,7 @@ about 12 GPU-hours and is the right place to shake the three-seed wiring out fir
 
 ## Submit
 
-    python submit.py experiments/protac_transfer/jobs/preprocess_tpddb --slurm
+    python submit.py experiments/protac_transfer/jobs/preprocess_combined --slurm
 
 Then chain with the dependency flag, substituting the returned job id:
 
@@ -95,3 +133,8 @@ no-op here previously came from using `pretrained_model_path` instead of `resume
 
 If validity on the generate jobs exceeds 1.0, L3 is not fixed and every funnel number in this experiment is
 wrong. Stop.
+
+**If `transfer_arm` and `scratch_control` converge to the same loss in the same number of epochs**,
+that is a real negative and belongs in the table as one. The prior maxes at 38 heavy atoms and this
+corpus reaches 141, so it is a live possibility rather than a remote one — and with the ratio
+inverted, a 1.32M-molecule task corpus may simply be large enough to train from scratch.

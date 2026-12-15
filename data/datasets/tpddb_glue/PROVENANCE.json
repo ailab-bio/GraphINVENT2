@@ -1,8 +1,11 @@
 {
-  "database": "TPDdb",
+  "database": "TPDdb + AutoTPD+ (merged, deduplicated on canonical SMILES)",
   "homepage": "https://tpddb.idrblab.net",
   "citation": "Qin X, Zhang Y, Wang Y, et al. TPDdb: the comprehensive database of targeted protein degrader. Nucleic Acids Research 54(D1):D1683-D1691 (2026). doi:10.1093/nar/gkaf996",
-  "retrieved_utc": "2026-10-25T16:41:58.276546+00:00",
+  "autotpd_homepage": "https://yaochenr.github.io/AutoTPDplus/",
+  "autotpd_citation": "Rao Y, Jalalypour F, Krishnan NMA, Mercado R. Agentic Literature Extraction Augments Targeted Protein Degradation Databases. arXiv:2605.11221. Data CC BY 4.0.",
+  "autotpd_is_living": "re-pull with `download_data.py --source autotpd` and rebuild before training; the sha256 in `sources` identifies the release",
+  "retrieved_utc": "2026-12-15T17:43:37.917346+00:00",
   "sources": [
     {
       "modality": "glue",
@@ -11,14 +14,24 @@
       "bytes": 1724726,
       "sha256": "8a6d0884d4c936c93e7904f723cb25aca252665dee7a4cc7aa46105f8b7216a3",
       "records_with_smiles": 5217
+    },
+    {
+      "modality": "glue",
+      "database": "AutoTPD+",
+      "filename": "AutoTPDplus-MG.csv",
+      "path": "data/raw/autotpd/AutoTPDplus-MG.csv",
+      "bytes": 1220608,
+      "sha256": "c9df2a8b52bac7f330832c3949f4be2a21cad112ab83bc9ef2948ffc3d1fbb2e",
+      "records_with_smiles": 673,
+      "records_without_structure": 196
     }
   ],
   "selection": {
     "rule": "sorted by (heavy atom count, canonical SMILES); first N kept",
-    "n_molecules": 5210,
+    "n_molecules": 5523,
     "modality": "glue",
-    "max_heavy_atoms": null,
-    "n_candidates_after_curation": 5210
+    "max_heavy_atoms": 75,
+    "n_candidates_after_curation": 5523
   },
   "curation": {
     "allowed_elements": [
@@ -52,7 +65,7 @@
     "heavy_atoms_min": 13,
     "heavy_atoms_max": 71,
     "logp_min": -4.794,
-    "logp_max": 8.336,
+    "logp_max": 10.666,
     "modalities": [
       "glue"
     ]

@@ -1,0 +1,47 @@
+job_type: preprocess
+# The COMBINED PROTAC corpus: the curated real degraders (TPDdb + AutoTPD+)
+# merged with the PROTAC-Splitter enumerated recombinant library and
+# deduplicated on canonical SMILES. Built by
+#
+#   python scripts/download_data.py --source tpddb --source autotpd
+#   python scripts/download_data.py --source protac_splitter
+#   python scripts/tpddb-create-dataset.py --modality protac \
+#       --max-heavy-atoms 150 \
+#       --enumerated-zip data/raw/protac_splitter/Datasets.zip \
+#       --output data/datasets/tpddb_protac_combined/
+#
+# AutoTPD+ is a LIVING monthly database, so re-pull it before a corpus you will
+# train on rather than reusing a cached copy; two pulls hours apart on
+# 2026-12-15 differed on both files.
+smiles_file: data/datasets/tpddb_protac_combined/tpddb_protac_combined.smi
+train_frac: 0.8
+valid_frac: 0.1
+batch_size: 1000
+# WALLTIME DERIVED, NOT MEASURED. Procedure, the 1.5x margin and the
+# CPU-extrapolation caveat: RUN.md, "The walltime estimation procedure".
+# Derivation, rebuilt 2026-12-15 for the combined corpus:
+#   1,326,504 molecules (23,276 real + 1,303,228 synthetic, after dedup) x 157 ms
+#   = 57.6 h x 1.5 -> 86 h
+# NOT the dominant cost of this job. `split_type: warhead_scaffold` decomposes
+# the whole corpus with PROTAC-Splitter to group it, at 0.143 s per molecule
+# serially and 0.483 s per molecule through the capped interpreter pool, which
+# is tens of hours on top and is cached under tools/splitter-cache/. Submit this
+# once and let the cache fill; a re-run with the same splitter model is cheap.
+slurm:
+  time: "86:00:00"
+  memory: 128G
+  gpus: 0
+
+# The transfer pair shares one feature vocabulary. Without this the base and
+# task corpora are scanned separately, their atom-type and formal-charge sets
+# differ, and the node feature width and action tensor differ with them, so the
+# base checkpoint cannot load into the task model at all. Measured on toy
+# subsets of two of these corpora: 116 against 113 node features and a 12960
+# against 3840 action tensor, which is a loud RuntimeError rather than a silent
+# fallback, but it stops the transfer arm dead.
+#
+# The base corpus is ZINC250k at cap 150, which is the whole list: the
+# enumerated library is no longer a separate corpus to reconcile with, because
+# it is inside this one.
+extra_dataset:
+  - data/datasets/zinc250k/zinc250k.smi

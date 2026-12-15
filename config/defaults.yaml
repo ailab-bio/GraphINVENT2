@@ -49,8 +49,26 @@ valid_frac: 0.1
 # derive atom_types, formal_charge, imp_H and max_n_nodes from the SMILES
 auto_detect_features: true
 
-# extra .smi file or dataset directory to include in the feature scan, so a
-# transfer-learning pair shares one vocabulary
+# Extra corpora to include in the feature scan, so that a prior and every task
+# corpus it will be fine-tuned onto share one vocabulary. Without it the two are
+# scanned separately, their atom-type and formal-charge sets differ, the node
+# feature width and action tensor differ with them, and the prior's checkpoint
+# cannot load into the task model at all.
+#
+# A LIST or a single path, and each entry is either a corpus FILE or a dataset
+# DIRECTORY (whose train/valid/test splits are scanned). A list since
+# 2026-12-15, because one prior now serves several programs: prior_small is
+# fine-tuned onto the glue corpus, Batt-SLM and the surfactants, so its
+# vocabulary must be the union of all four.
+#
+# EITHER FORMAT, SMILES or SDF, and they are scanned by one code path:
+# `parameters.load.molecules` dispatches on the suffix, `scan_corpus_features`
+# goes through it, and `split_file` discovers whichever format a split was
+# written in. Verified 2026-12-15 on a three-molecule corpus written both ways,
+# including a metal and a formal charge: identical atom_types, formal_charge and
+# max_n_nodes from each. Graph construction is shared too -- both formats reach
+# the same `PreprocessingGraph`, which is also where kekulization lives, so
+# neither format can skip it.
 extra_dataset: null
 
 # feature vocabulary; empty means auto-detected
@@ -60,10 +78,31 @@ imp_H: []
 chirality: ["None", "R", "S"]
 max_n_nodes: 0
 
-use_aromatic_bonds: true
-# model metal-ligand coordination as RDKit DATIVE bonds, adding one edge
-# feature; needed for coordination cages, off for every organic corpus
-use_dative_bonds: false
+# The edge vocabulary is SINGLE, DOUBLE, TRIPLE, DATIVE -- four features, and
+# the same four for every program. Settled 2026-12-15.
+#
+# Aromatic bonds are OFF, so preprocessing kekulizes and an aromatic ring is
+# stored as its alternating single/double Kekule form. Dative bonds are ON
+# everywhere rather than only for cages, because `use_dative_bonds` is a
+# SHAPE_KEY: it sets n_edge_features and therefore the width of every stored
+# tensor, so a prior trained without it can never be transferred onto a corpus
+# that needs it. Turning it on for all five programs is what lets one ZINC250k
+# prior serve the cage program at all, and an organic corpus simply never
+# populates the channel.
+#
+# Keeping AROMATIC as a fifth feature instead was considered and dropped. It is
+# redundant with the Kekule form for anything RDKit can kekulize, and it costs a
+# channel in the dense mini-batch for every program. Measured: ZINC250k
+# kekulizes 1500/1500 with zero failures, and every realistic cage coordination
+# motif tested by hand kekulizes under RDKit 2026.09.1 -- including
+# metal-bound aromatic rings, which is the case the old
+# dative-requires-aromatic guard was written to avoid and which that
+# measurement did not reproduce. `cage_organic`, `tpddb_glue` and
+# `tpddb_protac` were NOT measured; see RUN.md step B4, which kekulizes each
+# corpus before its first preprocess run so a failure surfaces on a cheap pass
+# rather than hours into one.
+use_aromatic_bonds: false
+use_dative_bonds: true
 use_canon: true
 use_chirality: false
 use_explicit_H: false

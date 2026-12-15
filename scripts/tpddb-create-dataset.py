@@ -36,12 +36,15 @@ Usage:
 """
 
 import argparse
+import csv
 import datetime
 import hashlib
 import importlib.util
+import io
 import json
 import sys
 import urllib.request
+import zipfile
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -78,6 +81,68 @@ CITATION = (
     "targeted protein degrader. Nucleic Acids Research 54(D1):D1683-D1691 "
     "(2026). doi:10.1093/nar/gkaf996"
 )
+
+# AutoTPD+, the second bioactivity source, merged with TPDdb rather than used
+# instead of it. The two are largely DISJOINT: measured 2026-12-15, only 89 of
+# AutoTPD+'s 400 curated glues were already in the TPDdb glue corpus, so the
+# merge adds 313 molecules rather than deduplicating a near-copy.
+#
+# One row per ASSAY RECORD, so the same compound appears once per measurement;
+# `curate` collapses them on canonical SMILES, which is also what removes the
+# overlap with TPDdb. Downloaded by `scripts/download_data.py --source autotpd`.
+AUTOTPD_FILES = {
+    "protac": "AutoTPDplus-PROTAC.csv",
+    "glue": "AutoTPDplus-MG.csv",
+}
+
+AUTOTPD_CITATION = (
+    "Rao Y, Jalalypour F, Krishnan NMA, Mercado R. Agentic Literature "
+    "Extraction Augments Targeted Protein Degradation Databases. "
+    "arXiv:2605.11221. Data CC BY 4.0."
+)
+
+
+def parse_autotpd(path: Path, modality: str) -> Tuple[List[Dict[str, str]], int]:
+    """
+    Reads one AutoTPD+ CSV into the same record shape as `parse_table`.
+
+    Returns the records and the number of rows carrying NO structure, which is
+    large and has to be reported rather than silently dropped: measured
+    2026-12-15, 196 of 869 glue rows (22.6%) and 2,370 of 6,929 PROTAC rows
+    (34.2%) have an empty SMILES field. Those are assay measurements whose
+    compound the extraction could not resolve to a structure. They are useful
+    as labels keyed by name and useless for a generative corpus, so they are
+    counted here and dropped.
+
+    `Degradation_Target_Gene` is a gene symbol rather than TPDdb's free text,
+    which is why it still has to go through `target_symbol_map.tsv`: the two
+    sources spell the same protein differently and a conditional class has to
+    mean one set of molecules.
+    """
+    if not path.exists():
+        raise SystemExit(
+            f"{path} does not exist.\n"
+            "AutoTPD+ is fetched by `python scripts/download_data.py "
+            "--source autotpd`. It is a LIVING monthly database, so re-pull it "
+            "before building a corpus you intend to train on rather than "
+            "reusing a cached copy."
+        )
+    records, no_structure = [], 0
+    with path.open(newline="", encoding="utf-8") as handle:
+        for row in csv.DictReader(handle):
+            smiles = (row.get("SMILES") or "").strip()
+            if not smiles:
+                no_structure += 1
+                continue
+            records.append(
+                {
+                    "smiles": smiles,
+                    "tpd_id": (row.get("AutoTPD_ID") or "").strip(),
+                    "modality": modality,
+                    "target": (row.get("Degradation_Target_Gene") or "").strip(),
+                }
+            )
+    return records, no_structure
 
 
 def download(url: str, dest: Path) -> Tuple[bytes, str]:
@@ -150,6 +215,85 @@ def parse_table(raw: bytes, modality: str) -> List[Dict[str, str]]:
             }
         )
     return records
+
+
+def parse_enumerated(path: Path) -> Tuple[List[Dict[str, str]], int]:
+    """
+    Reads the PROTAC-Splitter enumerated recombinant library out of its Zenodo
+    archive, without extracting the archive to disk.
+
+    This is the ~1.3M-molecule synthetic library built by recombining the
+    warheads, linkers and E3 binders of 492 decomposed TPDdb degraders. Until
+    2026-12-15 it was a corpus of its own and the PROTAC prior trained on it;
+    it is now merged into the single PROTAC task corpus, which the one transfer
+    stage trains on. `curate`'s canonical-SMILES deduplication is what resolves
+    the overlap with the real degraders -- the generator already drops any
+    recombination identical to a real one, so the overlap is expected to be
+    nil, and the dedup is what makes that a measurement rather than a promise.
+
+    The archive is a zip of CSVs; the column is `PROTAC SMILES`. Rows are
+    streamed rather than loaded, because the extracted table is several hundred
+    megabytes and nothing here needs more than one column of it.
+    """
+    if not path.exists():
+        raise SystemExit(
+            f"{path} does not exist.\n"
+            "The enumerated library is fetched by `python scripts/download_data.py "
+            "--source protac_splitter`, a 223.6 MB Zenodo archive. Build the "
+            "PROTAC corpus without --enumerated-zip to get the real degraders "
+            "alone, which is a valid corpus and 23,276 molecules rather than "
+            "1.3M."
+        )
+
+    records: List[Dict[str, str]] = []
+    no_structure = 0
+    with zipfile.ZipFile(path) as archive:
+        # `dataset-synthetic-*` ONLY, and the narrowness is the point. The
+        # archive also carries `smiles/dataset-curated-held-out.csv`, which is
+        # REAL degraders deliberately held out by PROTAC-Splitter's authors, and
+        # `graphs/dataset-graph-based-*.csv`, which are 3 GB of graph
+        # descriptors with no SMILES column at all. Matching on "has a PROTAC
+        # SMILES column" would pull the held-out curated set into the training
+        # corpus, which is a leak rather than a bigger corpus.
+        members = sorted(
+            n
+            for n in archive.namelist()
+            if n.lower().endswith(".csv") and "dataset-synthetic-" in n
+        )
+        if not members:
+            raise SystemExit(
+                f"{path} contains no dataset-synthetic-*.csv member.\n"
+                f"Members: {', '.join(archive.namelist()[:20])}"
+            )
+        for member in members:
+            with archive.open(member) as handle:
+                reader = csv.DictReader(io.TextIOWrapper(handle, encoding="utf-8"))
+                if "PROTAC SMILES" not in (reader.fieldnames or []):
+                    continue
+                for row in reader:
+                    smiles = (row.get("PROTAC SMILES") or "").strip()
+                    if not smiles:
+                        no_structure += 1
+                        continue
+                    records.append(
+                        {
+                            "smiles": smiles,
+                            "tpd_id": "",
+                            "modality": "protac",
+                            # The library carries no target annotation at all,
+                            # which is why the active holdout never had to touch
+                            # it. Merging it into the task corpus does NOT change
+                            # that for these rows: they stay unannotated, and the
+                            # holdout still bites only the real degraders.
+                            "target": "",
+                        }
+                    )
+    if not records:
+        raise SystemExit(
+            f"{path} has no member carrying a 'PROTAC SMILES' column.\n"
+            "The archive layout changed; inspect it before trusting this build."
+        )
+    return records, no_structure
 
 
 # The elements degrader and glue chemistry actually contains. An allowlist
@@ -294,7 +438,26 @@ def main() -> int:
         "--max-heavy-atoms",
         type=int,
         default=None,
-        help="Discard molecules above this heavy-atom count before selecting.",
+        help=(
+            "Discard molecules above this heavy-atom count before selecting. "
+            "Pass the program's max_n_nodes, so the corpus and the model's cap "
+            "agree and the exclusion is recorded in PROVENANCE.json rather "
+            "than happening silently inside a preprocess run: 150 for PROTAC, "
+            "75 for glues."
+        ),
+    )
+    parser.add_argument(
+        "--enumerated-zip",
+        type=Path,
+        default=None,
+        help=(
+            "The PROTAC-Splitter enumerated recombinant library, as the Zenodo "
+            "Datasets.zip that `download_data.py --source protac_splitter` "
+            "fetches. Given, its ~1.3M synthetic recombinations are merged with "
+            "the real degraders into ONE corpus and deduplicated on canonical "
+            "SMILES; this is what protac_transfer trains on, and omitting it "
+            "builds the real degraders alone."
+        ),
     )
     parser.add_argument(
         "--conditioning-classes",
@@ -333,6 +496,17 @@ def main() -> int:
         default=Path("data/raw/tpddb/"),
         help="Where the raw TPDdb tables are cached.",
     )
+    parser.add_argument(
+        "--autotpd-dir",
+        type=Path,
+        default=Path("data/raw/autotpd/"),
+        help=(
+            "Where the AutoTPD+ CSVs live, from `download_data.py --source "
+            "autotpd`. AutoTPD+ is merged with TPDdb rather than replacing it, "
+            "and the two are deduplicated on canonical SMILES. It is a LIVING "
+            "monthly database, so re-pull before a corpus you will train on."
+        ),
+    )
     args = parser.parse_args()
 
     RDLogger.DisableLog("rdApp.*")
@@ -359,6 +533,76 @@ def main() -> int:
             }
         )
         all_records.extend(records)
+
+    # AutoTPD+, merged in before curation so `curate`'s canonical-SMILES
+    # deduplication is what resolves the overlap between the two databases.
+    print(f"* Reading AutoTPD+ for: {', '.join(modalities)}", flush=True)
+    n_tpddb = len(all_records)
+    for modality in modalities:
+        filename = AUTOTPD_FILES[modality]
+        path = args.autotpd_dir / filename
+        records, no_structure = parse_autotpd(path, modality)
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        print(
+            f"  {filename}: {len(records)} records with SMILES, "
+            f"{no_structure} without (dropped)",
+            flush=True,
+        )
+        sources.append(
+            {
+                "modality": modality,
+                "database": "AutoTPD+",
+                "filename": filename,
+                "path": str(path),
+                "bytes": path.stat().st_size,
+                "sha256": digest,
+                "records_with_smiles": len(records),
+                "records_without_structure": no_structure,
+            }
+        )
+        all_records.extend(records)
+    print(
+        f"  {n_tpddb} TPDdb + {len(all_records) - n_tpddb} AutoTPD+ "
+        f"= {len(all_records)} records before curation",
+        flush=True,
+    )
+
+    # The enumerated recombinant library, merged in last and only when asked
+    # for. With it this builder writes the COMBINED PROTAC corpus that the one
+    # transfer stage trains on; without it, the real degraders alone.
+    if args.enumerated_zip is not None:
+        if "protac" not in modalities:
+            raise SystemExit(
+                "--enumerated-zip is a PROTAC library and --modality is "
+                f"{args.modality}. Use --modality protac."
+            )
+        print("* Reading the enumerated recombinant library", flush=True)
+        n_before = len(all_records)
+        records, no_structure = parse_enumerated(args.enumerated_zip)
+        digest = hashlib.sha256(args.enumerated_zip.read_bytes()).hexdigest()
+        print(
+            f"  {args.enumerated_zip.name}: {len(records)} records with SMILES, "
+            f"{no_structure} without (dropped)",
+            flush=True,
+        )
+        sources.append(
+            {
+                "modality": "protac",
+                "database": "PROTAC-Splitter enumerated library",
+                "filename": args.enumerated_zip.name,
+                "path": str(args.enumerated_zip),
+                "bytes": args.enumerated_zip.stat().st_size,
+                "sha256": digest,
+                "records_with_smiles": len(records),
+                "records_without_structure": no_structure,
+            }
+        )
+        all_records.extend(records)
+        print(
+            f"  {n_before} real + {len(records)} synthetic "
+            f"= {len(all_records)} records before curation",
+            flush=True,
+        )
 
     print("* Curating molecules", flush=True)
     curated = curate(all_records, args.max_heavy_atoms)
@@ -511,9 +755,19 @@ def main() -> int:
     sizes = [r["n_heavy_atoms"] for r in selected]
     logps = [r["logp"] for r in selected]
     provenance = {
-        "database": "TPDdb",
+        "database": "TPDdb + AutoTPD+ (merged, deduplicated on canonical SMILES)",
         "homepage": "https://tpddb.idrblab.net",
         "citation": CITATION,
+        "autotpd_homepage": "https://yaochenr.github.io/AutoTPDplus/",
+        "autotpd_citation": AUTOTPD_CITATION,
+        # AutoTPD+ is a LIVING monthly database and its files carry no version
+        # string, so the sha256 under `sources` IS the version. Two pulls hours
+        # apart on 2026-12-15 differed. A corpus whose recorded digest is not
+        # the current one was built from a superseded release.
+        "autotpd_is_living": (
+            "re-pull with `download_data.py --source autotpd` and rebuild "
+            "before training; the sha256 in `sources` identifies the release"
+        ),
         "retrieved_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "sources": sources,
         "selection": {

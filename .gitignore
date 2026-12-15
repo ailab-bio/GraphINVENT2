@@ -13,14 +13,50 @@ data/fine-tuning/qsar_model.pickle
 .claude/*
 TODO.md
 CHANGES.md
-RUN.md
+# RUN.md was listed here and is TRACKED, so the rule was inert and the two
+# disagreed about intent. It ships: it is the runbook a newcomer follows, and
+# CLAUDE.md points at it for operations. Removed 2026-12-15.
+#
+# `manuscript/` is ignored DELIBERATELY and in full, confirmed 2026-12-15: the
+# paper is not part of the code and is not shared through this repository. The
+# consequence is that nothing filed under it reaches a clone -- including
+# anything put in `manuscript/evidence/` -- so a measurement a reader might need
+# to reproduce belongs in `scripts/`, not there. CLAUDE.md's "Evidence outlives
+# the session" constraint used to say the opposite and was corrected to match.
 manuscript/*
 
 # Ignore raw third-party database downloads. TPDdb publishes no explicit
 # redistribution licence, so the full tables are fetched at build time by
 # src/graphinvent/tools/tpddb-create-dataset.py rather than vendored here; the
 # small derived subset under data/datasets/ is kept, with its provenance.
-data/raw/
+#
+# The raw files themselves are never committed, but their MANIFEST.json IS: it
+# carries the URL, the retrieval timestamp and the sha256 of every file, and it
+# is the only record of WHICH release a corpus was built from. A bare
+# `data/raw/` excluded the manifests too, so `download_data.py`'s own promise
+# that "the manifests are committed" was false and a clone carried no
+# provenance at all. That matters most for AutoTPD+, a LIVING monthly database:
+# two pulls hours apart on 2026-12-15 gave different sha256 on both files, so
+# without the manifest nothing distinguishes one release's corpus from another.
+#
+# Four lines because git will not re-include a file whose parent directory is
+# excluded: the directories have to stay walkable for the last negation to be
+# reachable.
+data/raw/*
+!data/raw/*/
+data/raw/*/*
+!data/raw/*/MANIFEST.json
+# The COMBINED PROTAC corpus, excluded 2026-12-15 for the reason the two pooled
+# rewards below are: it is ~1.32M molecules of SMILES, on the order of 160 MB,
+# and GitHub rejects any blob over 100 MB at the remote, so a push carrying it
+# fails outright rather than merely bloating the clone. The small real-degrader
+# corpus beside it (tpddb_protac.smi, 2.6 MB) IS committed, and so is this one's
+# PROVENANCE.json, which records the TPDdb and AutoTPD+ snapshots and the sha256
+# of the Zenodo archive it was built from -- that manifest is the artifact of
+# record. Rebuild with the command in RUN.md step B2.
+data/datasets/tpddb_protac_combined/*.smi
+data/datasets/tpddb_protac_combined/*.tsv
+
 # Derived files are rebuilt by the preprocessing scripts from the dated raw
 # snapshot, so they are not committed either. The 1k development subset under
 # data/datasets/zinc1k/ is the deliberate exception.
@@ -33,12 +69,19 @@ data/processed/
 # The in-progress file `DataProcessor.preprocess` moves into place when done.
 *.h5.partial
 
-# The MCD-derived cage prior corpus is ~40 MB of connection tables that
-# scripts/cage-create-dataset.py rebuilds in about two minutes from the dated
-# data/raw/mcd snapshot, so it is derived rather than source. Its metadata
-# sidecar (cage_mcd.tsv) and SOURCES.md are committed, because those are the
-# provenance. The dev_cage and dev_metal fixtures are small and ARE committed:
-# dev_metal is the only corpus in the repository that exercises dative bonds.
+# Connection-table corpora are derived rather than source: a builder script
+# rebuilds each from its dated raw snapshot, and the metadata sidecar and
+# SOURCES.md beside it are the provenance that IS kept.
+#
+# The sentence that used to end this comment -- that the dev_cage and dev_metal
+# fixtures are committed, dev_metal being "the only corpus in the repository
+# that exercises dative bonds" -- was deleted on 2026-12-15 and was wrong twice
+# over. Neither fixture exists on disk and nothing references either. And since
+# the edge vocabulary became SINGLE/DOUBLE/TRIPLE/DATIVE for every program on
+# the same day, no corpus is distinguished by carrying the dative channel; what
+# distinguishes a metal-organic corpus is that it POPULATES it. There is
+# therefore no committed regression fixture for the dative decode path, which is
+# a real gap and is recorded as one rather than papered over.
 data/datasets/cage_mcd/*.sdf
 _previous_run*/
 train.csv

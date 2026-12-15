@@ -29,23 +29,25 @@ run_info:
   cuda_version: n/a
   device: mps
   device_name: mps
-  git_hash: 807181b
-  numpy_version: 2.4.4
+  git_hash: 49f01b9
+  numpy_version: 2.4.6
   python_version: 3.13.5
-  rdkit_version: 2025.09.6
-  timestamp: '2026-10-25T15:20:39+01:00'
-  torch_version: 2.11.0
+  rdkit_version: 2026.09.1
+  timestamp: '2026-12-15T19:12:42+01:00'
+  torch_version: 2.14.1
 split:
   n_dropped_oversized: 5
   n_test: 99
   n_train: 796
   n_valid: 100
+  sdf_file: null
   seed: 1
   smiles_file: data/datasets/dev_zinc/dev_zinc.smi
   strategy: scaffold
   train_frac: 0.8
   valid_frac: 0.1
-use_aromatic_bonds: true
+use_aromatic_bonds: false
 use_canon: true
 use_chirality: false
+use_dative_bonds: true
 use_explicit_H: false

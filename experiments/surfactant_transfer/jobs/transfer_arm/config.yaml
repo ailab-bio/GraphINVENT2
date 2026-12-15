@@ -1,0 +1,28 @@
+# THE TRANSFER ARM. Fine-tunes the shared small prior onto the in-house
+# surfactant corpus, and the checkpoint surfactant_goal_directed starts from.
+#
+# This header described "the surfactant prior" and cited CLAUDE.md's rule that
+# the program priors are never shared; both were superseded on 2026-12-15, when
+# every prior moved onto ZINC250k and this program began resuming from
+# prior_small, which molecular glues and battery solvents also use.
+job_type: unconditional
+resume_from: experiments/prior_small/jobs/prior_zinc/checkpoints/model_restart_40.pth
+control_job_dir: experiments/surfactant_transfer/jobs/scratch_control
+dataset_dir: surfactant
+# No max_n_nodes. It is 75 at the experiment layer, matching the shared prior,
+# and this job declared 0 ("derive from the corpus") -- which contradicted the
+# experiment layer and could not be honored anyway, since max_n_nodes is a
+# SHAPE_KEY read from the checkpoint whenever resume_from is set.
+epochs: 40
+batch_size: 1000
+accumulation_steps: 16
+sample_every: 10
+n_samples: 10000
+device: cuda
+# WALLTIME AND MEMORY NOT DERIVED: no corpus, so no subgraph count to apply
+# RUN.md's procedure to. Re-run scripts/estimate-walltime.py once the dataset is
+# preprocessed. The value below is a placeholder that is NOT a derivation.
+slurm:
+  time: "24:00:00"
+  memory: 19G
+  gpus: 1

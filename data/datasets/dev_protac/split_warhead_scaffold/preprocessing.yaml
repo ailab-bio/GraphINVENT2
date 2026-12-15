@@ -28,24 +28,26 @@ run_info:
   cuda_version: n/a
   device: mps
   device_name: mps
-  git_hash: 807181b
-  numpy_version: 2.4.4
+  git_hash: 49f01b9
+  numpy_version: 2.4.6
   python_version: 3.13.5
-  rdkit_version: 2025.09.6
-  timestamp: '2026-10-25T15:21:08+01:00'
-  torch_version: 2.11.0
+  rdkit_version: 2026.09.1
+  timestamp: '2026-12-15T19:11:18+01:00'
+  torch_version: 2.14.1
 split:
   n_dropped_oversized: 0
   n_test: 29
   n_train: 234
   n_valid: 29
-  n_without_warhead_scaffold: 37
+  n_without_warhead_scaffold: 50
+  sdf_file: null
   seed: 1
   smiles_file: data/datasets/dev_protac/dev_protac.smi
   strategy: warhead_scaffold
   train_frac: 0.8
   valid_frac: 0.1
-use_aromatic_bonds: true
+use_aromatic_bonds: false
 use_canon: true
 use_chirality: false
+use_dative_bonds: true
 use_explicit_H: false

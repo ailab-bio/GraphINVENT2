@@ -683,6 +683,13 @@ class Workflow:
         "imp_H",
         "chirality",
         "use_aromatic_bonds",
+        # Beside `use_aromatic_bonds` since 2026-12-15, and absent before it.
+        # Both set `n_edge_features` and so the width of every stored edge
+        # tensor, so flipping either makes a half-built HDF5 unresumable in
+        # exactly the same way; listing one and not the other meant a corpus
+        # rebuilt with dative bonds newly on resumed on top of rows written
+        # without them.
+        "use_dative_bonds",
         "use_canon",
         "use_explicit_H",
         "ignore_H",

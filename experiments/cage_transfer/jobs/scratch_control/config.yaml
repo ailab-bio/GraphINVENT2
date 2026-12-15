@@ -1,0 +1,34 @@
+# THE FROM-SCRATCH CONTROL. No resume_from: this trains the same architecture
+# on the same corpus with the same seed, starting from random weights, and the
+# comparison between it and transfer_arm IS this experiment's result. Neither
+# arm means anything alone.
+#
+# This is literally the job `cage_prior/jobs/prior_cages` was until 2026-12-15,
+# when the cage corpus stopped being the prior's. Nothing about it changed
+# except its name and what it is now the control FOR.
+#
+# EXPECTED TO DO BADLY, and that is the result rather than a defect. 6,018
+# cages is not enough to learn graph construction from nothing, which is the
+# whole reason the program has a prior at all.
+job_type: unconditional
+dataset_dir: cage_organic
+max_n_nodes: 440
+epochs: 40
+batch_size: 500
+accumulation_steps: 16
+sample_every: 10
+n_samples: 10000
+device: cuda
+# batch_size 500 rather than 1000: the dense mini-batch is
+# batch_size x max_n_nodes^2 x n_edge_features floats, so 440 nodes at batch
+# 1000 is about 3.1 GB and at 500 about 1.6 GB. Both fit an H200; 500 is the
+# value that also fits a 16 GB card, which keeps the laptop path honest.
+#
+# WALLTIME DERIVED, NOT MEASURED. Procedure and caveat: RUN.md, "The walltime
+# estimation procedure". Derivation:
+#   40 epochs x ~867,000 subgraphs (6,018 molecules x median 180 x train_frac) x 1.61 ms
+#   = 15.5 h x 1.5 -> 24 h
+slurm:
+  time: "24:00:00"
+  memory: 38G
+  gpus: 1

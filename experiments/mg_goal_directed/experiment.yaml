@@ -1,11 +1,12 @@
 # Molecular glue design. Task corpus is the curated TPD-DB glue set; base corpus
 # is ZINC250k, because glues are drug-like and small.
 #
-# max_nodes 54 is the 99th-percentile heavy-atom count MEASURED on the curated
-# set (5,998 RDKit-parsable rows: median 34, p99 54, max 85). The brief said to
-# measure it rather than assume; this is the measurement.
+# max_n_nodes 75, settled 2026-12-15, raised from the 99th-percentile 54 so the
+# cap covers the whole task corpus. Measured on the corpus as built: median 34,
+# p99 54, max 71, and 54 leaves the top 1.59% unrepresentable. See
+# prior_small/experiment.yaml for the derivation and the cost.
 dataset_dir: tpddb_glue
-max_n_nodes: 54
+max_n_nodes: 75
 # Glues are drug-like: SA score at the whole-molecule level, no RetroTAC, no
 # component decomposition.
 bifunctional: false

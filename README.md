@@ -17,6 +17,7 @@ The rest answer different questions, and you need none of them to run a job:
 | | |
 |---|---|
 | **[CLAUDE.md](CLAUDE.md)** | the specification. What the system is, what it guarantees, what every job type and every metric means |
+| **[PROGRAM.md](PROGRAM.md)** | the index. One table across all five programs: prior, fine-tuning set, RL and conditional objective, evaluation, and which filters each one applies. Also the authority on the three-prior structure and the edge vocabulary |
 | **[GLOSSARY.md](GLOSSARY.md)** | the vocabulary. Every domain term, from PROTAC and E3 ligase to dative bond and triage stack |
 | **[manuscript/experiment-plan.md](manuscript/experiment-plan.md)** | the science. What we are running and why |
 | **[CONTRIBUTING.md](CONTRIBUTING.md)** | the conventions. Code style and what to run before you commit. Nothing runs automatically on `git commit`: there is no formatter, no linter and no hook |
@@ -28,17 +29,24 @@ laptop CPU in a few minutes.
 
 ## What is being optimized
 
-Five **programs**, each one chemistry with its own corpus, its own size regime and its own oracle.
-A program is never a starting point for another: the atom vocabularies and `max_n_nodes` differ, and
-a shared prior would impose one domain's geometry on another.
+Five **programs**, each one chemistry with its own task corpus, its own size regime and its own
+oracle. **All of them start from the same base corpus.** Since 2026-12-15 every prior trains on
+ZINC250k and nothing else, and a program becomes itself at the transfer step; there are three
+priors, differing only in `max_n_nodes`, because that key sets the width of every stored tensor and
+one checkpoint cannot serve two size regimes.
 
-| Program | Molecules | Optimized toward | Triage stack | State |
-|---|---|---|---|---|
-| PROTAC | bifunctional degraders, 108 heavy atoms | predicted pDC50, per target | `bifunctional` | five campaigns, oracle fitted |
-| molecular glue | glues, 54 | GSPT1-selectivity classifier | `drug_like` | one campaign, oracle fitted |
-| battery | electrolyte solvents, 16 | permittivity, donor number | `battery_solvent` | **no oracle**; the labels are not in the public release |
-| surfactant | amphiphiles, size derived from the corpus | in-house pCMC model | `surfactant` | **corpus and model both pending** |
-| coordination cage | M4L6 cages, 400 | — | `coordination_cage` | **no experiment directories yet**; corpora built |
+| Program | Task molecules | Prior | Optimized toward | Triage stack | State |
+|---|---|---|---|---|---|
+| PROTAC | bifunctional degraders, **150** heavy atoms | `protac_prior` | predicted pDC50, per target | `bifunctional` | five campaigns, oracle fitted |
+| molecular glue | glues, **75** | `prior_small` | GSPT1-selectivity classifier | `drug_like` | one campaign, oracle fitted |
+| battery | electrolyte solvents, 75 | `prior_small` | permittivity, donor number | `battery_solvent` | **no oracle**; the labels are not in the public release |
+| surfactant | amphiphiles, 75 | `prior_small` | in-house pCMC model | `surfactant` | **corpus and model both pending** |
+| coordination cage | organic and M4L6 cages, **440** | `cage_prior` | — | `coordination_cage` | prior and transfer exist; **no optimization stage** |
+
+The **edge vocabulary is the same four features everywhere** — SINGLE, DOUBLE, TRIPLE, DATIVE —
+which is what makes one prior able to serve the cage program at all: `use_dative_bonds` sets the
+tensor width, so a prior trained without it could never be fine-tuned onto a metal-organic corpus.
+Aromatic rings are stored in their Kekulé form.
 
 **Read the State column before quoting a number.** Only PROTAC and molecular glue have an oracle on
 disk, and `CLAUDE.md` § Status is the authority on what exists versus what is specified — this table

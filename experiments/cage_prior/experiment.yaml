@@ -1,27 +1,46 @@
-# THE ORGANIC CAGE PRIOR.
+# THE LARGE PRIOR: ZINC250k at max_n_nodes 440.
 #
-# Trained on `cage_organic`: 6,018 [4+6] imine cages assembled by
-# `scripts/cage-build-from-precursors.py` from a published precursor library.
-# These are CONSTRUCTED cages, not measured ones; see
-# data/datasets/cage_organic/SOURCES.md for the citation and the caveat.
+# RESTRUCTURED 2026-12-15. This experiment trained on `cage_organic` -- 6,018
+# constructed [4+6] imine cages -- until then. Every prior now trains on
+# ZINC250k and nothing else, and a program becomes itself at the transfer step,
+# so `cage_organic` moved to `cage_transfer`, which is where it now enters.
+#
+# READ PROGRAM.md "What this costs" BEFORE TRAINING THIS. Cost 1 is about this
+# experiment specifically, and it is the sharpest cost of the whole restructure:
+# ZINC250k maxes at 38 heavy atoms with a median of 23, while the cage corpus
+# has a median of 180 -- a 7.8x step, against 1.5x for glues and 2.7x for
+# degraders. A model learns from its corpus above all WHEN TO STOP, so this
+# prior will terminate at drug size and cannot have learned cage-scale assembly
+# at all; all of that is learned from 6,018 transfer examples. That is the same
+# failure mode already on record for the superseded MCD prior, which terminated
+# at about 59 atoms. The cage program is the one this restructure puts at risk,
+# and `cage_transfer/instructions.md` says plainly that the honest outcome may
+# be that the approach does not work.
 #
 # Do not add MCD or CSD-derived structures: we have no licence for them.
+#
+# The corpus file is shared with the other two priors and lives at
+# data/datasets/zinc250k/. This dataset_dir holds only the split set, because
+# max_n_nodes is a SPLIT_IDENTITY_KEY and three caps cannot share one split
+# directory; data/datasets/zinc250k_n440/SOURCES.md records why.
+dataset_dir: zinc250k_n440
 
-dataset_dir: cage_organic
-
-# 440, NOT the 99th percentile.
+# 440, NOT the 99th percentile, and set by the TASK corpus rather than by this
+# one. ZINC250k's largest molecule is 38 heavy atoms, so this cap excludes
+# nothing here; it is 440 because the model trained here is fine-tuned onto
+# `cage_organic`, whose maximum is 436, and a model capped below a task
+# molecule's size cannot represent it at all.
 #
 # CLAUDE.md derives max_n_nodes as the 99th percentile heavy-atom count, which
-# here is 340 and would silently drop the 60 largest cages. That rule exists
-# because the dense storage format made cost grow with the DECLARED maximum
-# rather than with the molecule, so a long tail was expensive. Sparse storage
-# removed that: a row now costs what its own molecule costs.
+# on the cage corpus is 340 and would silently drop the 60 largest cages. That
+# rule exists because the dense storage format made cost grow with the DECLARED
+# maximum rather than with the molecule, so a long tail was expensive. Sparse
+# storage removed that: a row now costs what its own molecule costs.
 #
 # What max_n_nodes still sets is the width of the dense mini-batch, which is
 # `batch_size x max_n_nodes^2 x n_edge_features` floats. At 440 and batch 1000
 # that is about 3.1 GB, which is nothing on an H200 and fine on any target GPU
-# at batch 500. So the tail is affordable and there is no reason to lose it:
-# the corpus maximum is 436, and 440 keeps every molecule.
+# at batch 500.
 #
 # This is a deliberate departure from the percentile rule, taken because the
 # reason for the rule no longer applies at this corpus size. Do not copy it to
@@ -30,33 +49,30 @@ dataset_dir: cage_organic
 max_n_nodes: 440
 
 bifunctional: false
-triage_stack: coordination_cage
+# The DRUG-LIKE stack, matching the corpus, and that is a change: this
+# experiment declared `coordination_cage` while it trained on cages. ZINC250k
+# has no metal vertices, so `assembles` would reject all 249,455 molecules and
+# every `_filtered` metric would read as total collapse. The cage stack lives
+# in cage_transfer, whose corpus it describes.
+triage_stack: drug_like
 seed: 1
 slurm:
   account: naiss2024-5-630-gpu
 
 split_type: scaffold
 
-# property_window_rate for the cage prior.
+# property_window_rate for the ZINC prior, NOT for a cage. The provisional cage
+# bounds that used to sit here moved to cage_transfer with the corpus, along
+# with their standing instruction to re-derive them before reporting anything.
 #
-# ============================================================
-# REVISIT THESE BOUNDS. Not one of the eight is a measurement: the floor is
-# argued from the corpus minimum and the ceilings are round numbers chosen to
-# be non-binding. Do not report property_window_rate from this experiment
-# until all eight are re-derived as the 1st to 99th percentile over the
-# corpus, which is the procedure mg_prior used and recorded.
-# ============================================================
-#
-# PROVISIONAL, and the floors are what the metric rests on. The failure this
-# catches is a model collapsing toward small fragments, which a window with
-# ceilings only scores as perfect. The floor is set from the corpus: the
-# smallest assembled cage is 60 heavy atoms, so 400 Da admits every one of them
-# and rejects anything that is not a cage-sized molecule.
-#
-# RE-DERIVE all of these as the 1st to 99th percentile over the corpus before
-# reporting property_window_rate as a result; the procedure is mg_prior's.
+# The 1st to 99th percentile over a seeded 20,000-molecule subsample of
+# data/datasets/zinc250k/zinc250k.smi; 92.7% of the subsample clears all six
+# jointly. Shared with prior_small and protac_prior, which train on the same
+# corpus at different caps. Derived 2026-11-15.
 property_window:
-  mol_weight: [400.0, 6000.0]
-  logp: [null, 30.0]
-  hba: [0.0, 80.0]
-  hbd: [0.0, 40.0]
+  mol_weight: [186.3, 482.4]
+  logp: [-1.5, 5.1]
+  tpsa: [16.6, 122.0]
+  rotatable_bonds: [1.0, 7.0]
+  hba: [1.0, 8.0]
+  hbd: [0.0, 3.0]

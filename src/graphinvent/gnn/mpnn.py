@@ -163,7 +163,7 @@ class GGNN(gnn.summation_mpnn.SummationMPNN):
         # occupy channels `:n_edge_features` and the virtual seed edge only
         # channel `n_edge_features` -- so the two are equivalent here, but
         # nothing asserts it, this is the innermost loop of the model, and
-        # `use_dative_bonds` adds a fifth channel.
+        # `use_aromatic_bonds` adds a channel on top of the default four.
         #
         # The channel count comes from the tensor rather than the constants: it
         # is `n_edge_features`, or one more when a virtual seed node is active

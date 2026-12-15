@@ -1,0 +1,27 @@
+# THE FROM-SCRATCH CONTROL. No resume_from: same corpus, same architecture,
+# same seed, random initialization, and the comparison against transfer_arm is
+# this experiment's result.
+#
+# This is the job that WAS `surfactant_prior/jobs/prior_surfactant` until
+# 2026-12-15 -- training directly on the surfactant corpus, which is the
+# procedure the program used before it had a prior to transfer from. Nothing
+# about it changed except its name and what it is now the control for.
+job_type: unconditional
+dataset_dir: surfactant
+# No max_n_nodes. It is 75 at the experiment layer, matching the prior the OTHER
+# arm resumes from; both arms must declare the same cap or the comparison is
+# between two different representations. This job declared 0, which contradicted
+# the experiment layer.
+epochs: 40
+batch_size: 1000
+accumulation_steps: 16
+sample_every: 10
+n_samples: 10000
+device: cuda
+# WALLTIME AND MEMORY NOT DERIVED: no corpus, so no subgraph count to apply
+# RUN.md's procedure to. Re-run scripts/estimate-walltime.py once the dataset is
+# preprocessed. The value below is a placeholder that is NOT a derivation.
+slurm:
+  time: "24:00:00"
+  memory: 19G
+  gpus: 1

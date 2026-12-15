@@ -371,9 +371,12 @@ class MolecularGraph:
                 )
                 hint = {
                     "DATIVE": "Set use_dative_bonds: true to model metal-ligand "
-                    "coordination as a fifth edge feature.",
-                    "AROMATIC": "Set use_aromatic_bonds: true, or let "
-                    "preprocessing kekulize by leaving it false.",
+                    "coordination as an edge feature. It is true by default, so "
+                    "this dataset turned it off.",
+                    "AROMATIC": "Preprocessing kekulizes when use_aromatic_bonds "
+                    "is false, which is the default, so an AROMATIC bond "
+                    "reaching here means kekulization was skipped rather than "
+                    "that the channel is missing.",
                 }.get(
                     name,
                     "This bond type has no edge feature and none of the config "
@@ -417,6 +420,9 @@ class PreprocessingGraph(MolecularGraph):
         if self.constants.use_explicit_H and not self.constants.ignore_H:
             molecule = rdkit.Chem.AddHs(molecule)
 
+        if not self.constants.use_aromatic_bonds:
+            molecule = self._kekulize(molecule)
+
         self.n_nodes = molecule.GetNumAtoms()
 
         # get the graph attributes from the `rdkit.Chem.Mol()` object
@@ -427,6 +433,42 @@ class PreprocessingGraph(MolecularGraph):
 
         # pad up to size of largest graph in dataset (`self.constants.max_n_nodes`)
         self.pad_graph_representation()
+
+    @staticmethod
+    def _kekulize(molecule: rdkit.Chem.Mol) -> rdkit.Chem.Mol:
+        """
+        Rewrites aromatic rings into their Kekule form, raising by name.
+
+        Here rather than in `DataProcessor.get_graph`, which is where it lived
+        until 2026-12-15, because that is only one of the routes into this
+        class: anything building a `PreprocessingGraph` from a corpus directly
+        skipped the step and then hit `mol_to_graph`'s KeyError on an AROMATIC
+        bond several frames away, reported as a missing edge feature rather
+        than as a skipped kekulization. The edge vocabulary has no aromatic
+        channel by default, so kekulizing is part of building the graph.
+
+        A copy is kekulized rather than the caller's molecule, which is shared
+        with the condition-vector and corpus bookkeeping that still wants the
+        aromatic perception.
+        """
+        kekulized = rdkit.Chem.RWMol(molecule)
+        try:
+            rdkit.Chem.Kekulize(kekulized, clearAromaticFlags=True)
+        except rdkit.Chem.rdchem.KekulizeException as error:
+            raise ValueError(
+                f"RDKit cannot kekulize {rdkit.Chem.MolToSmiles(molecule)!r}: "
+                f"{error}\n"
+                "Preprocessing kekulizes because use_aromatic_bonds is false, "
+                "which is the default: the edge vocabulary is SINGLE, DOUBLE, "
+                "TRIPLE, DATIVE and has no aromatic channel to store this bond "
+                "in.\n"
+                "Either drop this molecule from the corpus -- which is right "
+                "when it is a valence-broken extraction artifact -- or set "
+                "use_aromatic_bonds: true for this dataset, which widens "
+                "n_edge_features to 5 and makes its checkpoints incompatible "
+                "with every other dataset's."
+            ) from None
+        return kekulized.GetMol()
 
     def atom_features(self, atom: rdkit.Chem.Atom) -> np.ndarray:
         """

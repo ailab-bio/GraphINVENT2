@@ -60,8 +60,34 @@ PROTAC_SPLITTER_ZENODO = (
     "https://zenodo.org/api/records/15797310/files/Datasets.zip/content"
 )
 
+# AutoTPD+, the second bioactivity source for the PROTAC and glue programs.
+# Agentic-LLM literature extraction over open-access PubMed Central, integrated
+# with PROTAC-DB 3.0 and MolGlueDB. CC BY 4.0, so it is fetched rather than
+# vendored and the citation is in NOTICE.
+#
+#   Rao, Jalalypour, Krishnan and Mercado, "Agentic Literature Extraction
+#   Augments Targeted Protein Degradation Databases", arXiv:2605.11221.
+#
+# RE-PULL THIS BEFORE TRAINING, EVERY TIME. It is a LIVING database on a
+# monthly release cycle, not a dated snapshot: measured 2026-12-15, two pulls
+# hours apart differed -- MG 856 -> 869 records and PROTAC 6,766 -> 6,929, with
+# different sha256 on both files. `--source autotpd` is therefore the one source
+# here whose cached copy goes stale on its own, and the glue and PROTAC corpora
+# must be rebuilt after a re-pull or they silently describe the older release.
+# The recorded sha256 in MANIFEST.json is what makes a stale corpus detectable.
+#
+# These are the live "AutoTPD+" files. The frozen `AutoTPD-*.csv` benchmark
+# (211 papers) is a different artifact for evaluating extraction and is not what
+# we train on.
+AUTOTPD_BASE = "https://yaochenr.github.io/AutoTPDplus/data/"
+AUTOTPD_FILES = ["AutoTPDplus-PROTAC.csv", "AutoTPDplus-MG.csv"]
+
 SOURCES = {
     "tpddb": ("data/raw/tpddb", [(TPDDB_BASE + name, name) for name in TPDDB_FILES]),
+    "autotpd": (
+        "data/raw/autotpd",
+        [(AUTOTPD_BASE + name, name) for name in AUTOTPD_FILES],
+    ),
     "zinc": ("data/raw/zinc", [(ZINC250K_URL, "250k_rndm_zinc_drugs_clean_3.csv")]),
     "protac_splitter": (
         "data/raw/protac_splitter",

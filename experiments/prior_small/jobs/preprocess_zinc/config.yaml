@@ -1,0 +1,55 @@
+job_type: preprocess
+# The raw release is a CSV whose SMILES field is quoted and spans two physical
+# lines, which the whitespace-delimited reader cannot parse: it fails on line 1.
+# scripts/zinc-create-dataset.py parses it once and writes a plain .smi.
+smiles_file: data/datasets/zinc250k/zinc250k.smi
+dataset_dir: zinc250k_n75
+# 75, matching the experiment layer. Set here as well because max_n_nodes
+# identifies a split set -- it drops oversized molecules before splitting -- so
+# the value this job writes into split_scaffold/ is the one every later job
+# must declare.
+max_n_nodes: 75
+train_frac: 0.8
+valid_frac: 0.1
+batch_size: 1000
+# WALLTIME DERIVED, NOT MEASURED. Procedure, the 1.5x margin and the CPU-extrapolation
+# caveat: RUN.md, "The walltime estimation procedure". Derivation:
+#   249,455 molecules (corpus) x 45 ms
+#   = 3.12 h x 1.5 -> 5 h
+slurm:
+  time: "05:00:00"
+  memory: 19G
+  gpus: 0
+
+# The transfer pair shares one feature vocabulary. Without this the base and
+# task corpora are scanned separately, their atom-type and formal-charge sets
+# differ, and the node feature width and action tensor differ with them, so the
+# base checkpoint cannot load into the task model at all. Measured on toy
+# subsets of these two corpora: 116 against 113 node features and a 12960
+# against 3840 action tensor, which is a loud RuntimeError rather than a silent
+# fallback, but it stops the transfer arm dead.
+# A LIST since 2026-12-15. This prior serves THREE programs -- molecular glue,
+# battery and surfactant -- so its vocabulary has to be the union of all three
+# task corpora plus ZINC250k, or the checkpoint cannot load into two of the
+# three task models.
+#
+# The surfactant corpus is what makes this load-bearing rather than tidy: it is
+# the only corpus here whose formal_charge vocabulary carries -1 and +1, because
+# its head groups are charged and the builder keeps the charge. Scan it or the
+# prior has a neutral-only charge vocabulary and surfactant_transfer fails at
+# load_state_dict.
+#
+# COST, and it is paid by every program: the node feature width is now the union
+# of four corpora rather than two, so the action tensor is wider for the glue
+# model than it needs to be and wider still for the battery model, whose own
+# corpus is eleven elements of drug-like chemistry at under 17 heavy atoms. That
+# is the price of one shared prior and it is recorded rather than argued away.
+#
+# The surfactant entry is BLOCKED: the in-house corpus has not arrived. Until it
+# does, this prior cannot be built in its final form -- building it without that
+# entry gives a checkpoint that surfactant_transfer cannot load, so it would
+# have to be retrained. See RUN.md checklist step D1.
+extra_dataset:
+  - data/datasets/tpddb_glue/tpddb_glue.smi
+  - data/datasets/battslm/battslm.smi
+  - data/datasets/surfactant/surfactant.smi

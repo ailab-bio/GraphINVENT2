@@ -13,14 +13,23 @@ CLAUDE.md's settled trio, and the same three the goal-directed campaigns and the
 conditional class and a reward target name the same molecules. Measured on the rebuilt corpus of 2026-12-13,
 unique flat canonical molecules per class:
 
+Re-measured 2026-12-15 on the corpus rebuilt from TPDdb merged with AutoTPD+:
+
 | class | molecules | |
 |---|---|---|
-| `is_ar` | 4,339 | ok |
-| `is_kras` | 2,266 | ok |
-| `is_smarca2` | 844 | ok |
+| `is_ar` | 4,431 | ok |
+| `is_kras` | 2,305 | ok |
+| `is_smarca2` | 913 | ok |
 
-8,141 rows, 7,449 unique once flattened, and **0 molecules dropped for carrying more than one of the three**,
-which is what makes this a clean one-hot.
+8,357 rows, 7,648 unique once flattened, and **0 molecules dropped for carrying more than one of the three**,
+which is what makes this a clean one-hot. The previous counts were 4,339 / 2,266 / 844 of 8,141 rows, before
+AutoTPD+ was merged; every class grew and all three still clear the 300-molecule floor comfortably.
+
+**Unlike the glue panel, this one's disjointness is found rather than imposed.** No molecule carries more than
+one of these three labels, so nothing is dropped to make the classes one-hot — these targets are reached by
+distinct warhead chemistry. That also means this panel has no positive control and no hard contrast: every
+pairing is easy, which is why `mg_conditional` is where conditioning is actually tested and why the retrieval
+baseline rather than the unconditional one is the comparison that can falsify a claim here.
 
 **The panel was AR / BTK / EGFR until 2026-12-13, on a substitution rule that no longer applies.** That rule
 substituted BTK and then EGFR because SMARCA2 measured 267 molecules, below the 300 floor. SMARCA2 now measures

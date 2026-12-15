@@ -1,5 +1,8 @@
 dataset_dir: tpddb_protac
-max_n_nodes: 108
+# 150, matching protac_prior. max_n_nodes is a SHAPE_KEY read from the
+# checkpoint, so every PROTAC experiment carries the same value; see
+# protac_prior/experiment.yaml for why it is not the 99th percentile.
+max_n_nodes: 150
 bifunctional: true
 # The bifunctional triage stack: structural alerts, then RetroTAC >= 0.30 on the
 # whole molecule, then sa_score < 4.5 on the decomposed warhead. Named rather

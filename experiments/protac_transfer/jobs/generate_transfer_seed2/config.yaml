@@ -10,7 +10,7 @@
 # checkpoint it reads.
 job_type: generate
 sample_mode: generate
-dataset_dir: tpddb_protac
+dataset_dir: tpddb_protac_combined
 pretrained_model_path: experiments/protac_transfer/jobs/transfer_arm_seed2/checkpoints/model_restart_20.pth
 n_samples: 10000
 batch_size: 500

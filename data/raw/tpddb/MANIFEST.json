@@ -1,0 +1,42 @@
+{
+  "files": {
+    "MG_activity.txt": {
+      "bytes": 120260,
+      "retrieved_utc": "2026-10-17T17:28:48+00:00",
+      "sha256": "fe83868e3a4180acab2441f6c42006fdcf30e9da229a211ff6a313c992d9c40b",
+      "url": "https://tpddb.idrblab.net/sites/files/tpd_download/MG_activity.txt"
+    },
+    "MG_main_table.txt": {
+      "bytes": 1724726,
+      "retrieved_utc": "2026-10-17T17:28:48+00:00",
+      "sha256": "8a6d0884d4c936c93e7904f723cb25aca252665dee7a4cc7aa46105f8b7216a3",
+      "url": "https://tpddb.idrblab.net/sites/files/tpd_download/MG_main_table.txt"
+    },
+    "PROTAC_activity.txt": {
+      "bytes": 1041763,
+      "retrieved_utc": "2026-10-17T17:28:48+00:00",
+      "sha256": "225f10daa4f8cee62ad5ebb021db24af3a22a8b88d9887d79933e392e495b9d9",
+      "url": "https://tpddb.idrblab.net/sites/files/tpd_download/PROTAC_activity.txt"
+    },
+    "PROTAC_main_table.txt": {
+      "bytes": 6906520,
+      "retrieved_utc": "2026-10-17T17:28:48+00:00",
+      "sha256": "04d81f038ae976125cfae443f8f81f27e915d98d69446c4b2f70e3d5ce446f09",
+      "url": "https://tpddb.idrblab.net/sites/files/tpd_download/PROTAC_main_table.txt"
+    },
+    "TPD_PDB.txt": {
+      "bytes": 3065,
+      "retrieved_utc": "2026-10-17T17:28:48+00:00",
+      "sha256": "e33e975da7aa67d3683f7d866d23fd1188ce8a36fca90615f85ba065ae9ae3ec",
+      "url": "https://tpddb.idrblab.net/sites/files/tpd_download/TPD_PDB.txt"
+    },
+    "TPD_Related_Diseases.txt": {
+      "bytes": 6949971,
+      "retrieved_utc": "2026-10-17T17:28:48+00:00",
+      "sha256": "34f82b3695a06f3af6062789bf6ea2dfaf657d851f90d5b427d5727b7b3a124c",
+      "url": "https://tpddb.idrblab.net/sites/files/tpd_download/TPD_Related_Diseases.txt"
+    }
+  },
+  "retrieved_utc": "2026-10-17T17:02:48+00:00",
+  "source": "data/raw/tpddb"
+}

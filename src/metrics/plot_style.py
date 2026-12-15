@@ -93,14 +93,19 @@ def apply() -> None:
     plt.rcParams.update(AIME_RCPARAMS)
 
 
-def add_panel_label(ax: Axes, label: str) -> None:
+def add_panel_label(ax: Axes, label: str, x: float = -0.18) -> None:
     """
     Place a bold panel label outside the axes, left of the y-tick labels.
 
-    Outside rather than inside, so the label never lands on the data.
+    Outside rather than inside, so the label never lands on the data. *x* is in
+    axes coordinates and exists because -0.18 clears numeric tick labels and
+    not long categorical ones: a horizontal bar chart of gene symbols pushes
+    the tick labels far enough left that the default lands on top of them. Move
+    it rather than shortening the labels, since the alternative is a figure
+    whose categories are abbreviated to fit its panel letter.
     """
     ax.text(
-        -0.18,
+        x,
         0.97,
         label,
         transform=ax.transAxes,

@@ -2,12 +2,24 @@
 # low-permittivity campaign of Zhang, Mercado, Le & Zhang, ACS Nano 2026, 20,
 # 20714-20729 (doi 10.1021/acsnano.6c06255).
 #
-# max_nodes 16 is NOT a measured 99th percentile: the Batt-SLM selection
-# criteria bound heavy atoms at 2 < n < 17, so 16 is the hard ceiling and
-# n_dropped_oversized must be zero. If it is not zero, the corpus is not the
-# one the criteria describe.
+# 75, RAISED FROM 16 on 2026-12-15, and not because anything about the corpus
+# changed. The battery program resumes from `prior_small`, the shared small
+# prior, and max_n_nodes is a SHAPE_KEY read FROM the checkpoint: every
+# experiment in a program that resumes from a prior must declare the prior's
+# value or _check_dataset_features_match_checkpoint raises.
+#
+# 16 was the right number for this corpus and is still the chemistry: the
+# Batt-SLM selection criteria bound heavy atoms at 2 < n < 17, so nothing here
+# comes near 75 and n_dropped_oversized must still be zero. If it is not zero,
+# the corpus is not the one the criteria describe.
+#
+# THE COST IS REAL AND IT IS A REWARD-HACKING ROUTE. The action space now
+# extends to 75 atoms over a corpus that stops at 16, so the model can propose
+# molecules far larger than any solvent and nothing in the representation stops
+# it. `property_window` is the detector; read its molecular-weight ceiling as
+# load-bearing here rather than as a formality.
 dataset_dir: battslm
-max_n_nodes: 16
+max_n_nodes: 75
 bifunctional: false
 # The battery solvent triage stack: no_fluorine, permittivity < 10.0, then
 # chelation propensity index < 0.5. Declared because the stack used to be

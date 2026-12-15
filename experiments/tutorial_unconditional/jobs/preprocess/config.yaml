@@ -6,7 +6,7 @@ batch_size: 1000
 # dev_zinc's 99th-percentile heavy-atom count, stated rather than detected:
 # max_n_nodes identifies a split set, because it drops oversized molecules
 # before splitting, and three jobs preprocess dev_zinc into the same
-# split_scaffold/ directory. mg_prior/smoke_preprocess_zinc must state the same
+# split_scaffold/ directory. prior_small/smoke_preprocess_zinc must state the same
 # value, since detection there scans dev_glue as well and returns 33.
 max_n_nodes: 34
 

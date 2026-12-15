@@ -1,0 +1,38 @@
+# THE TRANSFER ARM. Fine-tunes the ZINC250k prior onto the constructed cage
+# corpus, which is where this program learns cage topology at cage SIZE and
+# where it learns coordination chemistry at all.
+#
+# This job was `cage_prior/jobs/prior_cages` until 2026-12-15, trained from
+# scratch on this corpus. It now resumes from the large ZINC250k prior, and the
+# from-scratch run it used to be is preserved as `scratch_control` -- which is
+# what makes this a comparison rather than a single number.
+job_type: unconditional
+dataset_dir: cage_organic
+max_n_nodes: 440
+# Transfer learning IS an unconditional job with resume_from set; it is not a
+# job type. Using pretrained_model_path here is rejected, because that would
+# silently train from a fresh optimizer state and report it as transfer.
+resume_from: experiments/cage_prior/jobs/prior_zinc/checkpoints/model_restart_40.pth
+# Overlays the from-scratch curve on this job's loss figure. Reaching the same
+# final loss in fewer epochs IS the transfer claim, and one curve cannot show
+# it. Seed-matched on purpose.
+control_job_dir: experiments/cage_transfer/jobs/scratch_control
+epochs: 40
+batch_size: 500
+accumulation_steps: 16
+sample_every: 10
+n_samples: 10000
+device: cuda
+# batch_size 500 rather than 1000: the dense mini-batch is
+# batch_size x max_n_nodes^2 x n_edge_features floats, so 440 nodes at batch
+# 1000 is about 3.1 GB and at 500 about 1.6 GB. Both fit an H200; 500 is the
+# value that also fits a 16 GB card, which keeps the laptop path honest.
+#
+# WALLTIME DERIVED, NOT MEASURED. Procedure and caveat: RUN.md, "The walltime
+# estimation procedure". Derivation:
+#   40 epochs x ~867,000 subgraphs (6,018 molecules x median 180 x train_frac) x 1.61 ms
+#   = 15.5 h x 1.5 -> 24 h
+slurm:
+  time: "24:00:00"
+  memory: 38G
+  gpus: 1

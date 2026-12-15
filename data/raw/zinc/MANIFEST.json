@@ -1,0 +1,15 @@
+{
+  "bytes": 22606589,
+  "files": {
+    "250k_rndm_zinc_drugs_clean_3.csv": {
+      "bytes": 22606589,
+      "retrieved_utc": "2026-10-17T17:28:55+00:00",
+      "sha256": "35e3f1a52b1badc0697e373d73a18ad773f415936ff992f4c6baa2e067b3e6ae",
+      "url": "https://raw.githubusercontent.com/aspuru-guzik-group/chemical_vae/master/models/zinc_properties/250k_rndm_zinc_drugs_clean_3.csv"
+    }
+  },
+  "retrieved_utc": "2026-10-17T17:06:18+00:00",
+  "rows": 249455,
+  "sha256": "35e3f1a52b1badc0697e373d73a18ad773f415936ff992f4c6baa2e067b3e6ae",
+  "source": "data/raw/zinc"
+}
