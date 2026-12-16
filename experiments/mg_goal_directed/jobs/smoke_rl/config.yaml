@@ -28,3 +28,11 @@ oracles:
     type: python
     target: screenable:qed_score
 screening_baseline_results: experiments/mg_goal_directed/jobs/smoke_rl/results/screening_train.json
+
+# `device: cpu` AND `gpus: 0` TOGETHER. The first says what the job runs on,
+# the second is what `submit.py` derives the partition, the account suffix and
+# the image from -- so without it this lands on the `gpu` partition, queues
+# behind real training, and charges GPU-hours to run on a CPU. Added 2026-12-16
+# to all 24 jobs that declared one without the other.
+slurm:
+  gpus: 0

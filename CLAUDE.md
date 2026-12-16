@@ -58,7 +58,7 @@ design turns on that:
 | `gpu` | 4 × NVIDIA GH200 with Arm Grace 72 CPUs, 512 GB RAM | **aarch64** |
 
 **One container image cannot serve both halves.** Training and generation run on `gpu`, the
-seventeen `gpus: 0` jobs run on `cpu`, so there are two images built from one definition:
+forty-six `gpus: 0` jobs run on `cpu`, so there are two images built from one definition:
 `slurm.container_gpu` and `slurm.container_cpu`, chosen by `submit.py` from the job's `gpus` as the
 partition is. The Arrhenius documentation says to build each on the node type it is for. Berzelius
 was the target between 2026-12-15 and 2026-12-16 and is now the documented variant; the aarch64

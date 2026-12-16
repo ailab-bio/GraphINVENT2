@@ -20,4 +20,7 @@ condition_tolerance:
 # on a GPU or a cluster.
 slurm:
   time: "01:00:00"
-  gpus: 1
+  # 0, not 1: `device: cpu` above says what this runs on, and `gpus` is what
+  # submit.py derives the partition, account suffix and image from. With 1 it
+  # queued on `gpu` and charged GPU-hours to run on a CPU.
+  gpus: 0

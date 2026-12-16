@@ -16,3 +16,11 @@ train_frac: 0.8
 valid_frac: 0.1
 batch_size: 100
 extra_dataset: data/datasets/dev_glue/dev_glue.smi
+
+# A preprocess job is RDKit and h5py on the CPU and never touches a GPU, so it
+# declares `gpus: 0` like the other eighteen: that is what puts it on the `cpu`
+# partition with the `-cpu` account and the x86-64 image. These five smoke jobs
+# set no `device` at all, so they inherited `cuda` and rendered as GPU jobs until
+# 2026-12-16.
+slurm:
+  gpus: 0

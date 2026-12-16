@@ -43,6 +43,13 @@ set -euo pipefail
 
 export MPLBACKEND=Agg
 export QT_QPA_PLATFORM=offscreen
+# Matplotlib writes a font cache on first import and defaults to
+# $HOME/.config/matplotlib. Inside the image that resolved to /root during the
+# build -- "is not a writable directory", observed 2026-12-16 -- and in a job it
+# lands in a 30 GiB home with a 500,000-file quota. Point it somewhere local and
+# writable instead: this costs nothing, removes the warning from every job log,
+# and is set HERE rather than in the image, so it needs no rebuild.
+export MPLCONFIGDIR="${TMPDIR:-/tmp}/mpl-${USER}-${SLURM_JOB_ID:-local}"
 
 cd "${SLURM_SUBMIT_DIR:-$PWD}"
 

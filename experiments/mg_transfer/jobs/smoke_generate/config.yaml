@@ -12,3 +12,11 @@ n_samples: 200
 batch_size: 100
 device: cpu
 dataset_dir: dev_glue
+
+# `device: cpu` AND `gpus: 0` TOGETHER. The first says what the job runs on,
+# the second is what `submit.py` derives the partition, the account suffix and
+# the image from -- so without it this lands on the `gpu` partition, queues
+# behind real training, and charges GPU-hours to run on a CPU. Added 2026-12-16
+# to all 24 jobs that declared one without the other.
+slurm:
+  gpus: 0

@@ -1,21 +1,25 @@
 # RUN.md
 
-**This is the file to follow. The checklist below is the whole sequence; everything after it is reference you
-read only when a step needs explaining or something goes wrong.**
+**The runbook, for everyone on the project.** Sections A to E below are the shared sequence, run once; after
+that each program has its own section under [Programs: who runs what](#programs-who-runs-what), with an owner.
+Everything past the checklist is reference — read it when a step needs explaining or something breaks.
+
+**Joining a project that is already set up?** Your setup is [Step 1](#step-1-log-in-and-set-up-your-shell) and
+nothing else: the images and the corpora are built once and shared. Then go to your program.
 
 Three other documents answer other questions, and none is a runbook: `CLAUDE.md`, the specification, says what a
 metric means; `manuscript/experiment-plan.md`, the science, says why an experiment exists; and each
-`experiments/<name>/instructions.md` says what that experiment claims and how to read its output. You need none
-of them to run a job.
+`experiments/<name>/instructions.md` says what that experiment claims and how to read its output.
 
 ---
 
 # THE CHECKLIST
 
-Work down it. Each line is one thing to do, in order; where two lines are marked **(parallel)** they do not
-depend on each other. The **detail** column points at the section further down that explains the step.
+Each line is one thing to do, in order; **(parallel)** marks lines that do not depend on each other. The
+**detail** column points at the section that explains the step, and the **once per** column at whether it is
+yours to do or the project's.
 
-## A. Get the cluster working (once, about an hour of your attention)
+## A. Get the cluster working
 
 **Read [Storage](#storage-three-areas-and-what-belongs-in-each) before A1.** Arrhenius has three
 storage areas, one of them a 30 GiB home NSC will not grow. A clone in the wrong one fails hours
@@ -35,7 +39,8 @@ tells you whether they exist.
 | A4 | Confirm the account and the images reached the rendered scripts | **person** | a GPU job renders `-A <project>-gpu -p gpu` with the aarch64 image, a CPU job `-A <project>-cpu -p cpu` with the x86-64 one | [Step 4](#step-4-check-the-account-and-images-reached-the-config) |
 | A5 | Submit the self-test | **person** | it reports CUDA true and project storage writable from inside the image | [Step 5](#step-5-submit-the-self-test) |
 | A6 | Run one tutorial job through SLURM | **person** | a `metrics.json` appears | [Step 6](#step-6-run-one-development-job-through-slurm) |
-| A7 | **Measure one epoch on the GPU** and update the anchors | **project** | `scripts/estimate-walltime.py` numbers come from your hardware | [Step 7](#step-7-measure-one-epoch-on-the-gpu-before-trusting-any-walltime) |
+| A7 | Run the PROTAC smoke chain end to end | **project** | four jobs, a `metrics.json` from each | [Step 9](#step-9-the-smoke-chain-preprocess-to-rl-on-committed-data) |
+| A8 | **Measure one epoch on the GPU** and update the anchors — **after B2** | **project** | `scripts/estimate-walltime.py` numbers come from your hardware | [Step 7](#step-7-measure-one-epoch-on-the-gpu-before-trusting-any-walltime) |
 
 **A1 is where every path and account in this document comes from.** The variables it writes into
 `~/.bashrc` — `ARR_GPU` and `ARR_CPU` (or `NAISS_PROJECT`), plus `GI2_DATA`, `GI2_ROOT`,
@@ -55,7 +60,7 @@ work asks for which node](#which-work-asks-for-which-node-and-on-which-architect
 `tools/install.sh`, which downloads the 1.5 GB `ailab-bio/RetroTAC` ensemble while it still has a
 network. A compute node may have none, and before the image this meant warming a cache by hand.
 
-**Do not skip A7.** Every walltime in the repository is a laptop-CPU extrapolation until you do.
+**Do not skip A8.** Every walltime in the repository is a laptop-CPU extrapolation until you do.
 `submit.py` refuses to render a job above `slurm.max_time`, so an over-cap job fails locally instead
 of being rejected by `sbatch` after its preprocess job has run — but **the Arrhenius documentation
 states no maximum wall time**, pointing at `sinfo` instead, so the 72 hours inherited from Berzelius
@@ -71,7 +76,7 @@ no bifunctional `quality_filtered_top10_mean` or triage rate should be reported.
 the cluster: xgboost cannot initialize its OpenMP runtime under the dev machine's sandbox, so the
 splitter and the ensemble are both untested there.
 
-## B. Get the data and check it will preprocess (about two hours, mostly waiting)
+## B. Build the data
 
 **Section B is once per project too**, like A2 and A3: the corpora are built
 into the shared clone and everyone trains from the same ones, which is what
@@ -178,7 +183,7 @@ to `git` and `git-lfs` — `Batt-P30K.h5` is a 183 MB LFS object — and git-lfs
 not in the image. The login node is also the one place outbound network is
 documented to work.
 
-- **MY TIME:** 10 minutes
+- **TIME:** 10 minutes
 - **WALL CLOCK:** minutes to an hour, dominated by the 223.6 MB Zenodo archive
 - **CHECK BEFORE CONTINUING:** a `MANIFEST.json` in each of the five
   `data/raw/*` directories, each recording a sha256 per file. The TPDdb tables
@@ -293,7 +298,7 @@ for one dataset is the other option, and a poor one: it widens
 `n_edge_features` to 5 and makes that dataset's checkpoints incompatible with
 every other dataset's, which breaks the shared-prior structure entirely.
 
-## C. The kill point (45 minutes, and it can end the program)
+## C. Fit the surrogates — the kill point
 
 | | Do this | Done when | Detail |
 |---|---|---|---|
@@ -302,11 +307,11 @@ every other dataset's, which breaks the shared-prior structure entirely.
 | C3 | Read the R² against the mean-prediction baseline | **you have decided whether to continue** | `experiments/surrogate_protac_optimization/instructions.md` |
 | C4 | `bash experiments/surrogate_mg_optimization/fit.sh` | `gspt1_selectivity.pickle` exists | [Model artifacts](#model-artifacts-no-pickle-is-in-the-clone-and-how-to-get-each-one) |
 
-**C4 decides nothing, and F4 cannot run without it.** **No pickle is in the clone** — `*.pickle`
+**C4 decides nothing, and `mg_goal_directed` cannot run without it.** **No pickle is in the clone** — `*.pickle`
 is gitignored with no exceptions — so every oracle in this project is either downloaded by
 `tools/install.sh` or written by one of these three scripts. C1 and C2 write what
 `protac_goal_directed` and `protac_selectivity` load; C4 writes `mg_goal_directed`'s reward, and
-**F4 cannot run without it**. [Model
+**that campaign cannot run without it**. [Model
 artifacts](#model-artifacts-no-pickle-is-in-the-clone-and-how-to-get-each-one) lists every
 artifact, the command that produces it and what loads it.
 
@@ -320,7 +325,7 @@ do not retry it.
 C is independent of D and E. It gates the optimization campaigns only, so start
 it whenever and do not let it hold up the priors.
 
-## D. Train the three priors (days of wall clock, minutes of yours)
+## D. Train the three priors
 
 **There are three priors, and every one of them trains on ZINC250k.** They differ
 only in `max_n_nodes`, and a program becomes itself at the transfer step. See
@@ -361,11 +366,11 @@ There is no third option: the vocabulary is baked into the checkpoint.
 before you submit it.** `prior_small/jobs/prior_zinc` asks for **72:00:00**,
 which was Berzelius' documented maximum and is a placeholder on Arrhenius until
 `sinfo` says otherwise. The other two ask for 48 hours. All three are **laptop-CPU extrapolations**
-until A7 replaces the anchors — the CPU estimate for this job is about 128 hours,
+until A8 replaces the anchors — the CPU estimate for this job is about 128 hours,
 which is where that number in the walltime table comes from, and a GPU is
 expected to come in far under the 72 asked for. Expected is not measured.
 
-So if A7's measurement says 40 epochs at cap 75 will not fit in 72 hours, the
+So if A8's measurement says 40 epochs at cap 75 will not fit in 72 hours, the
 remedy is not a longer job. It is one of:
 
 - **Let it be killed and resubmit it.** A training job writes
@@ -384,73 +389,38 @@ Nothing orders the resubmission for you. There is no `--dependency` flag in
 `submit.py`, so a chained run is submitted by hand once the previous one lands,
 and the same applies to the preprocess-then-train pair in every row above.
 
-## E. The first real test: the PROTAC transfer-learning program
+## E. Hand over to the programs
 
-**Do this before anything else downstream.** It is the shortest path from a
-trained prior to a number that means something, it exercises the whole chain —
-preprocess, transfer, control, sample, report — and it is the program whose
-restructure is newest and therefore least proven.
+Sections A to D are shared. From here each program is its own section under
+[Programs: who runs what](#programs-who-runs-what), with an owner, a submit
+order and its own gate.
 
-| | Submit | Waits on | Note |
-|---|---|---|---|
-| E1 | `protac_transfer/jobs/preprocess_combined` | B2, B4 | **Start this first; it is the long pole of the whole run.** |
-| E2 | `protac_transfer/jobs/scratch_control` | E1 | needs no prior |
-| E3 | `protac_transfer/jobs/transfer_arm` | E1 **and** D2 | |
-| E4 | `protac_transfer/jobs/generate_transfer`, `generate_scratch` | E2, E3 | **these produce the reported numbers** |
-| E5 | `python scripts/aggregate-seeds.py experiments/protac_transfer` | E4 | |
-
-**E1 is measured in days, not hours, and you should submit it before you submit
-anything in D.** `split_type: warhead_scaffold` decomposes **every molecule in
-the corpus** with PROTAC-Splitter to group it by warhead scaffold — decomposition
-is not only a metric — and the corpus is now ~1.32M molecules rather than 23,276,
-because the enumerated library is merged into it. At the `xgboost` splitter's
-0.143 s per molecule that is tens of hours even across the 8 interpreters
-`metrics._components.splitter_workers()` uses. The on-disk cache at
-`tools/splitter-cache/` is keyed by splitter model and **is not in the clone**
-(`tools/.gitignore` excludes it, since it is output rather than an installed
-tool), so on the cluster it starts cold whatever the laptop has. Submit it, let
-the cache fill, and do not re-run it casually.
-
-`protac_conditional` uses `split_type: scaffold` and is unaffected, as are MG,
-battery and cage, which are not bifunctional.
-
-**What "it worked" looks like.** `transfer_arm` reaches a lower validation loss
-in fewer epochs than `scratch_control`, and its `generate_transfer` sample has a
-heavy-atom distribution overlapping the degrader corpus's rather than ZINC's.
-**What a real negative looks like:** both arms converge to the same loss in the
-same number of epochs. That is a reportable result about transferring from a
-38-heavy-atom prior onto a 141-heavy-atom corpus, not a bug — and it is a live
-possibility, because the base:task ratio is now inverted at 0.19 : 1.
-
-## F. Everything else (submit once E has reported)
-
-| | Submit | Jobs | Waits on |
-|---|---|---|---|
-| F1 | the remaining preprocess jobs | `*/jobs/preprocess_*` | B2 |
-| F2 | the four other transfer pairs **(parallel)** | each `{mg,battery,surfactant,cage}_transfer/jobs/transfer_arm` **and** `scratch_control` | D for the arm, F1 for the control |
-| F3 | the conditional models **(parallel)** | the three `*_conditional/jobs/train` | F1 |
-| F4 | the optimization campaigns | **`mg_goal_directed/jobs/rl_gspt1`** is the one that runs today, once **C4** has written its reward pickle. `protac_goal_directed/jobs/rl_smarca2` needs E and C3. `protac_selectivity/jobs/rl_selectivity` and `battery_goal_directed/jobs/rl_nonf_lowdc` are blocked on artifacts nothing writes — see below | C3, F2 |
-| F5 | the benchmark campaigns, **15 jobs**, five standard tasks at three seeds | `benchmark_sample_efficiency/jobs/rl_*`. Blocked: three tasks need the vendored classifiers verified by `tools/install.sh`, two need `oracles.guacamol_bridge`, which is unwritten. They resume from `prior_small/jobs/prior_zinc`, not from a prior of their own | D1 |
-
-`scratch_control` is the from-scratch control and does **not** wait on a prior.
-Submitting it alongside the preprocess jobs is fine and saves a day.
-
-**For battery and surfactant the `scratch_control` IS the published procedure.**
-The source work for battery trains directly on Batt-SLM with no transfer stage,
-so that arm is the reproduction and `transfer_arm` is this project's addition.
-Report the funnel from the control; report the comparison separately.
-
-## G. Sample and report (an hour of yours, hours of wall clock)
-
-| | Do this | Jobs |
+| | Submit | Waits on |
 |---|---|---|
-| G1 | Submit every remaining sampling job | `*/jobs/generate_*` |
-| G2 | Run the screening baselines. Not jobs: a random draw plus surrogate calls, so no allocation is needed | `python scripts/screen-library.py experiments/<exp>/jobs/<rl_job> --library <name>`, then set that job's `screening_baseline_results` to the `results/screening_<name>.json` it wrote |
-| G3 | Aggregate across seeds, per experiment | `python scripts/aggregate-seeds.py experiments/<name>` |
-| G4 | Open `experiments/<name>/results/report.html` | — |
+| E1 | `protac_transfer/jobs/preprocess_combined` — **start this before anything in D** | B2, B4 |
+| E2 | the remaining `*/jobs/preprocess_*` | B2 |
+| E3 | each program's `transfer_arm` and `scratch_control` **(parallel)** | D for the arm, E2 for the control |
+| E4 | the conditional models **(parallel)** | E2 |
+| E5 | the optimization campaigns, plus `screen-library.py` for each | C, E3, and each program's own gate |
+| E6 | every remaining `*/jobs/generate_*`, then `aggregate-seeds.py` per experiment | E3, E4, E5 |
 
-Nothing is reported from a training job. Each experiment's `instructions.md` names the sampling job that
-produces its numbers.
+**E1 first, before D, because it is the long pole of the whole run.**
+`split_type: warhead_scaffold` decomposes all ~1.32M molecules with
+PROTAC-Splitter to group them by warhead scaffold, at 0.143 s each across 8
+interpreters, and the cache starts cold. Days, not hours. `protac_conditional`
+uses `split_type: scaffold` and is unaffected, as are the three non-bifunctional
+programs.
+
+**`scratch_control` waits on no prior**, so submitting it alongside the
+preprocess jobs saves a day. For battery and surfactant it **is** the published
+procedure, so the funnel is reported from it and the transfer comparison
+separately.
+
+**What "it worked" looks like** for a transfer pair: `transfer_arm` reaches a
+lower validation loss in fewer epochs than `scratch_control`, and its sample's
+heavy-atom distribution overlaps the task corpus rather than ZINC's. **Both arms
+converging to the same loss is a result, not a bug** — and a live possibility for
+PROTAC, whose base:task ratio is inverted at 0.19 : 1.
 
 ## What is NOT in this checklist, and why
 
@@ -496,8 +466,7 @@ local commands were run, **nothing involving SLURM, CUDA or Apptainer was**. The
 cluster facts come from the NSC documentation and are marked where they were
 checked against it. Treat the expected output as a prediction to check.
 
-The whole of Part 1 is about an hour of attention, with the slow parts submitted
-and left.
+Part 1 is about an hour of attention; the slow parts are submitted and left.
 
 ---
 
@@ -521,23 +490,15 @@ bytes and for files. Usage may sit above the quota for a grace period — normal
 be back under; the hard limit is what a write actually fails against, and it is
 inflated during the migration and will be lowered again.
 
-Four consequences, the first being the one to act on:
+Three consequences:
 
-- **The file count is the column that runs out first.** Check `storagequota` for
-  files, not only bytes: on a project that has been running a while the file
-  count is typically near its quota while the bytes are nowhere near theirs.
-  `storagereport /nobackup/proj/disk/<project>` finds the cold data when it gets
-  tight. It is also why the environment is a container: a conda tree is a hundred
-  thousand small files, an Apptainer image is one.
-- **There is no global scratch file system.** `/scratch/local` exists only
-  inside a job and is erased between jobs, so anything staged there must be
-  copied back before the job ends.
+- **The file count runs out before the bytes do.** Check `storagequota` for
+  files, and `storagereport <dir>` for cold data when it gets tight. It is also
+  why the environment is an image — one file — rather than a conda tree.
 - **Project storage has no backup and no snapshots.** Raw downloads are
-  re-fetchable and derived files rebuildable, which is why neither is committed.
-  A trained checkpoint is neither, and the documentation's own advice is to keep
-  copies of anything important off the cluster.
-- **Apptainer refuses to run an image stored under `$HOME`**, so the images
-  belong on project storage regardless of quota.
+  re-fetchable and derived files rebuildable, which is why neither is committed;
+  **a trained checkpoint is neither**.
+- **Apptainer refuses to run an image stored under `$HOME`.**
 
 ### Two accounts, and a storage project that need not match either
 
@@ -666,7 +627,7 @@ suffix — that works too: `submit.py` appends `-gpu` or `-cpu` per job. Set eit
 the pair or the base; the pair wins when both are set, and
 `scripts/cluster-env.sh` checks that one route is complete.
 
-- **MY TIME:** 8 minutes
+- **TIME:** 8 minutes
 - **WALL CLOCK:** immediate
 - **DEPENDS ON:** nothing
 - **CHECK BEFORE CONTINUING:**
@@ -742,7 +703,7 @@ either rebuilds every corpus — hours, and its splits are not guaranteed to mat
 — or overrides `data_root`, which is a tracked key and therefore a decision for
 the whole project rather than one person.
 
-- **MY TIME:** 2 minutes, or none if the clone exists
+- **TIME:** 2 minutes, or none if the clone exists
 - **WALL CLOCK:** under a minute
 - **DEPENDS ON:** 1
 - **CHECK BEFORE CONTINUING:** `cluster-env: ready` and the paths it prints, all
@@ -862,34 +823,20 @@ One definition, two images: `container/graphinvent.def` resolves its own torch
 wheel per architecture and asserts the result, so the difference is in what the
 build produces rather than in what you type.
 
-What each line is for:
+Four things in those lines are not obvious:
 
-- **`-A` with the matching suffix**, because the account has to agree with the
-  partition: `-gpu` reaches the GPU nodes and `-cpu` the CPU and fat ones.
-- **`--gpus=1`, and no `--nodes` or `-N`.** Two separate traps, both of which
-  quietly bill you for a whole node. `salloc` with no `--gpus` allocates **every
-  GPU on the node** — "A number of GPUs not specified. Allocating 4 per node for
-  a total of 4 GPUs", observed 2026-12-16 — and the Arrhenius scheduling page
-  says setting `-N` at all "will allocate the full node for you". An hour of
-  this build is then 4 GPU-hours instead of 1, and it waits for a whole free
-  node rather than a slice. **The build needs no GPU whatsoever**: `%test` only
-  asserts `torch.version.cuda`, which is a property of the wheel, so what the
-  `gpu` partition is for here is its aarch64 *architecture*. `--gpus=1` is the
-  smallest request that partition takes.
-- **`-n 1 -c 16` on the CPU side**, for the same reason: cores are billed
-  individually on a shared CPU node, and a bare `--nodes=1` books all 128.
-- **`--fakeroot`**, the unprivileged build. **Unverified on Arrhenius**: the
-  documentation says Apptainer can build but does not say whether `--fakeroot`
-  is permitted. If it is refused, try without it, and fall back to the native
-  install below.
-- **`$APPTAINER_CACHEDIR` under `/scratch/local`**, set by `cluster-env.sh`.
-  Apptainer's cache defaults to `~/.apptainer`, and an 8–10 GB image against a
-  30 GiB home quota fails partway through — and eats into a 500,000-file quota
-  on the way.
-- **`$GI2_SIF_GPU` / `$GI2_SIF_CPU`**, which put the images on project storage.
-  Arrhenius refuses to run an image stored under `$HOME` at all.
-- **`exit`**, which releases the allocation. An interactive session is charged
-  for its whole wall time whether or not you are using it.
+- **`--gpus=1`, and never `--nodes`/`-N`.** Without `--gpus`, `salloc` allocates
+  every GPU on the node — "Allocating 4 per node for a total of 4 GPUs" — and
+  `-N` allocates the full node outright. The build needs **no** GPU: `%test`
+  only asserts `torch.version.cuda`, a property of the wheel, so the `gpu`
+  partition is here for its aarch64 architecture alone.
+- **`$APPTAINER_CACHEDIR` on `/scratch/local`**, set by `cluster-env.sh`. The
+  default is `~/.apptainer`, and 8–10 GB does not fit a 30 GiB home.
+- **The images go on project storage.** Apptainer here refuses to run one from
+  `$HOME` at all.
+- **`--fakeroot` is unverified on Arrhenius.** The docs say Apptainer can build
+  and not whether this is permitted; if it is refused, try without it, then the
+  native install below.
 
 Both images are gitignored, and copying one between the two partitions defeats
 the reason there are two.
@@ -914,7 +861,7 @@ metrics at CPU speed rather than failing. If the aarch64 build fails that
 assertion, the comment above it in `container/graphinvent.def` has the one-line
 fix.
 
-- **MY TIME:** 10 minutes, plus waiting for two interactive jobs to start
+- **TIME:** 10 minutes, plus waiting for two interactive jobs to start
 - **WALL CLOCK:** 30 to 60 minutes each, mostly downloading torch and the
   RetroTAC ensemble. Charged as the partition it runs on, so do not leave either
   session open afterwards.
@@ -1076,7 +1023,7 @@ are standing. The rendered `srun` line reads
 repository; `--nv` appears only on a GPU job, because the `cpu` nodes have no
 NVIDIA driver to bind.
 
-- **MY TIME:** 2 minutes
+- **TIME:** 2 minutes
 - **DEPENDS ON:** 1, 3
 - **CHECK BEFORE CONTINUING:** the `grep` above prints an `#SBATCH -A` line
   carrying your account and an `apptainer exec` line carrying your image path.
@@ -1116,7 +1063,7 @@ This tests the GPU half. The CPU half — the x86-64 image on the `cpu` partitio
 — is exercised by the data job in [section B](#the-data-job-section-b-as-one-cpu-job),
 which prints the interpreter it chose in its first lines.
 
-- **MY TIME:** 2 minutes to submit, 5 to read the output
+- **TIME:** 2 minutes to submit, 5 to read the output
 - **WALL CLOCK:** under 10 minutes once it starts
 - **DEPENDS ON:** 3, 4
 - **CHECK BEFORE CONTINUING:** `selftest-<jobid>.out` ends with
@@ -1151,7 +1098,7 @@ On the laptop all seven pass in about 10 seconds.
 python submit.py experiments/tutorial_unconditional/jobs/debug --slurm
 ```
 
-- **MY TIME:** 2 minutes
+- **TIME:** 2 minutes
 - **WALL CLOCK:** a few minutes
 - **DEPENDS ON:** 4, 5
 - **CHECK BEFORE CONTINUING:** four things, in this order:
@@ -1190,6 +1137,10 @@ collapse of diversity over steps is only observable as a trajectory.
 ---
 
 ## Step 7: measure one epoch on the GPU, before trusting any walltime
+
+**This needs the ZINC corpus, so it runs after B2, not inside section A.** It is
+listed as A8 because it belongs to the setup rather than to any program, but the
+subset it times is cut from `data/datasets/zinc250k/zinc250k.smi`.
 
 **Every walltime in this repository is a CPU extrapolation.** The anchors in
 `scripts/estimate-walltime.py` were measured on a laptop, and three jobs come
@@ -1290,9 +1241,52 @@ and one 120-hour submission reach the same model.
 
 See [the batch size tuning procedure](#the-batch-size-tuning-procedure).
 
-- **MY TIME:** 20 minutes
+- **TIME:** 20 minutes
 - **WALL CLOCK:** 30 minutes of interactive GPU time
 - **DEPENDS ON:** 6
+
+---
+
+## Step 9: the smoke chain, preprocess to RL on committed data
+
+**Four jobs that prove the whole pipeline before any corpus is downloaded.** They
+read the committed `dev_protac` and `dev_protac_classes` fixtures, run on the
+`cpu` partition, and finish in minutes. Run them after the images and before
+section B: a pipeline fault found here costs minutes, and the same fault found
+after section D costs days.
+
+```bash
+gi2
+python submit.py experiments/protac_transfer/jobs/smoke_preprocess  --slurm
+# wait for it; the three below read its HDF5
+python submit.py experiments/protac_transfer/jobs/smoke_train       --slurm   # transfer path
+python submit.py experiments/protac_conditional/jobs/smoke_train    --slurm   # conditional path
+python submit.py experiments/protac_goal_directed/jobs/smoke_rl     --slurm   # RL path, one target
+```
+
+What each one is for, and what it does **not** show:
+
+| job | proves | 
+|---|---|
+| `smoke_preprocess` | SMILES → splits → HDF5, and the feature vocabulary the other three load |
+| `smoke_train` (2 epochs) | the `unconditional` loop, which is also the transfer loop: transfer learning is this with `resume_from` set |
+| `smoke_train`, conditional (2 epochs) | the condition vector reaches the model and the per-class metric path runs |
+| `smoke_rl` (2 steps) | the `goal_directed` loop, the oracle call path and the budget accounting |
+
+None of them is a result. Two epochs on a 1,000-molecule fixture says the code
+path executes; it says nothing about chemistry. The equivalents for the other
+programs exist too — `ls -d experiments/*/jobs/smoke_*` — and `mg_*` is the
+cheapest set if you want a second opinion.
+
+- **TIME:** 15 minutes
+- **WALL CLOCK:** minutes per job, on the `cpu` queue
+- **DEPENDS ON:** 5 — and nothing from section B
+- **CHECK BEFORE CONTINUING:** a `results/metrics.json` under each of the four
+  job directories, and no traceback in `logs/`.
+- **IF IT FAILED:** this is the cheapest failure in the document, so read the
+  traceback rather than working around it. A `KeyError` on a feature name means
+  the preprocess job and the training job disagree about the vocabulary, which
+  is the one failure the chain exists to catch.
 
 ---
 
@@ -1432,8 +1426,8 @@ GPU. What they write, and what loads it:
 | `surrogate_mg_optimization/gspt1_selectivity_{scaffold_grouped,descriptors_only}.pickle` | the third script | nothing: the ablation and the grouped check, read from their logs |
 | `surrogate_mg_optimization/{pooled/,}<target>_{pdc50,dmax}.pickle` | the third script | nothing: every arm of the glue potency fit fails, deliberately kept as a diagnostic |
 
-**The third command gates F4.** `mg_goal_directed` is the campaign F4 calls the
-one that runs today, and its reward pickle is not in the clone, so
+**The third command gates `mg_goal_directed`**, the one campaign that runs
+today. Its reward pickle is not in the clone, so
 `surrogate_mg_optimization/fit.sh` has to run first — even though that program
 needs no PROTAC surrogate. The script rebuilds its label table from the
 committed corpora, so a clone can do it.
@@ -1614,7 +1608,7 @@ value**, so they cannot disagree and there is nothing to type:
 | What | Request | Image | Who emits it |
 |---|---|---|---|
 | `unconditional`, `conditional`, `goal_directed`, `generate` | `-A <project>-gpu -p gpu --gpus=1 -c 16` | aarch64 | `submit.py`, from `slurm.gpus` |
-| `preprocess`, battery's `funnel` — the 17 jobs with `gpus: 0` | `-A <project>-cpu -p cpu -c 16`, no `--gpus` | x86-64 | `submit.py`, from `slurm.partition_cpu` |
+| `preprocess`, battery's `funnel`, every `smoke_*` and tutorial job — the 46 with `gpus: 0` | `-A <project>-cpu -p cpu -c 16`, no `--gpus` | x86-64 | `submit.py`, from `slurm.partition_cpu` |
 | the downloads, the corpus builds, the kekulization pre-flight, the surrogate fits | `-A <project>-cpu -p cpu -c 16` | x86-64 | `scripts/fetch-and-build-data.sbatch`, or your `interactive` line |
 | the two image builds, the epoch measurement, the batch-size sweep | one of each, per partition | the one being built | your `interactive` line |
 
@@ -1639,22 +1633,16 @@ it.
 
 ## What the allocation is spent on
 
-GPU-hours, CPU core-hours and storage are three separate allocations, granted
-and reported separately by `projinfo`, and this project needs all three. Two
-consequences:
+GPU-hours, CPU core-hours and storage are three separate allocations and this
+project needs all three. The long training jobs in section D are what absorbs a
+month's GPU-hours.
 
-- **They are per month and do not roll over.** What to run is therefore partly a
-  question of when; the long training jobs in section D are what absorbs a
-  month's GPU-hours.
-- **A `gpus: 0` job spends the CPU allocation**, where cores are billed
-  individually and whichever of cores and memory is larger dictates the bill.
-  The 17 preprocess jobs are the bulk of it, which is why `cpus_per_task` is 16
-  and not the 72 the Arrhenius GPU example shows: over the 16 committed CPU jobs
-  — 68 wall hours — 72 cores would bill 4,896 core-hours against 1,088, and
-  nothing here can use 72, since preprocessing is single-process RDKit except
-  for `warhead_scaffold`, which pools at most 8 interpreters. On the GPU side 16
-  is just under one GPU's share of a 4-GPU, 72-core Grace node, so `--gpus=1`
-  does not book the whole node's CPU and block the other three.
+**`cpus_per_task` is 16, not the 72 the Arrhenius GPU example shows.** Over the
+46 jobs that run on `cpu`, 72 cores would bill 4,896 core-hours against 1,088,
+and nothing here can use 72: preprocessing is single-process RDKit except for
+`warhead_scaffold`, which pools at most 8 interpreters. On the GPU side 16 is
+just under one GPU's share of a 4-GPU, 72-core Grace node, so `--gpus=1` does
+not book the whole node's CPU.
 
 **Two ways to be billed for a whole node without asking for one.** `salloc` and
 `interactive` allocate **every GPU on the node** when no `--gpus` is given — it
@@ -1809,11 +1797,11 @@ that ever stopped being true.
 
 ---
 
-# ACTIONS THAT ARE MINE, NOT THE AGENT'S
+# Maintainer actions
 
-Two things only I can do, listed here because the agent does not run git and cannot reach some hosts.
+Two things no agent in this repository does: it runs no `git` command and cannot reach some hosts.
 
-**1. Untrack the six tutorial sbatch files committed with laptop-absolute paths.**
+**Untrack the tutorial sbatch files committed with laptop-absolute paths.**
 
 ```bash
 git rm --cached experiments/tutorial_*/jobs/*/run.sbatch
@@ -1822,42 +1810,26 @@ git rm --cached experiments/tutorial_*/jobs/*/run.sbatch
 They are gitignored now, so this removes them from the index without deleting them from disk. Until it is run, a
 fresh clone on the cluster gets six sbatch scripts pointing at a MacBook.
 
-**2. Place the two ACS Nano PDFs.** `manuscript/refs/acsnano-6c06255-main.pdf` and `-si.pdf`. Every battery number
+**Place the two ACS Nano PDFs.** `manuscript/refs/acsnano-6c06255-main.pdf` and `-si.pdf`. Every battery number
 in this runbook and in the experiment directories is marked unverified because no agent has been able to read
 them.
 
 ---
 
-# Part 2: data, surrogates, and the session plan
+# Part 2: data and surrogates, in detail
 
-Part 1 ends with one tutorial job proven on the cluster. Part 2 onward is the real program: ten experiments, 56
-jobs. Everything here was written on a MacBook with no cluster access. **Every walltime and memory figure is a
-CPU extrapolation, not a measurement**, derived by `scripts/estimate-walltime.py` from the per-unit costs above;
-the derivation is in each job's `config.yaml` and is carried into its `run.sbatch`. Twenty-one jobs could not be
-sized at all, because their dataset is not built yet and the molecule count the extrapolation needs is unknown;
-re-run the script after the datasets exist.
+**Every walltime and memory figure in the repository is a CPU extrapolation**,
+derived by `scripts/estimate-walltime.py`; the derivation is in each job's
+`config.yaml` and carried into its `run.sbatch`. Twenty-one jobs could not be
+sized at all, their dataset not being built yet — re-run the script once it is.
 
-## Session sizing
-
-**The order is in [THE CHECKLIST](#the-checklist) at the top of this file.** This section used to carry a second
-ordering as a table of fifteen sessions; it disagreed with the checklist after the experiments were
-restructured, and two orderings that disagree are worse than one. It is gone.
-
-What is worth keeping from it is the shape of the week. About eight hours of your attention, spread across
-roughly sixteen sittings of forty-five minutes, each ending with jobs running and the laptop closeable. The wall
-clock is dominated by the base priors, which are day-scale: `prior_zinc` is the long pole of the whole project
-at 4.75 M training subgraphs.
-
-**Every dependency above is prose, and none of it is expressed as a SLURM dependency.** There is no
-`--dependency=afterok` in `config/slurm.sh.template`, in `submit.py` or in any rendered `run.sbatch`,
-so nothing stops a job being submitted before the job that writes its input has finished. The
-failure is not loud: a `generate` job submitted before its training job completes fails on a missing
-checkpoint, which is recoverable, but a `preprocess` job submitted twice concurrently writes the
-same HDF5 from two processes, which is not. Until the interface changes, the ordering in this table
-is the only thing enforcing it, and the session boundaries exist so that each sitting ends with
-everything it submitted able to run. `submit.py` takes one positional argument and one optional
-flag by specification, so adding `--after` is an interface change rather than a fix, and it is on
-the decision list in `CLAUDE.md` § Status.
+**No ordering is expressed as a SLURM dependency.** There is no
+`--dependency=afterok` anywhere, so nothing stops a job being submitted before
+the job that writes its input finishes. One failure mode is recoverable — a
+`generate` job without its checkpoint — and one is not: **two concurrent
+`preprocess` jobs write the same HDF5 from two processes**. The checklist order
+is what prevents that. Adding `--after` to `submit.py` is an interface change
+rather than a fix, and is on the decision list in `CLAUDE.md` § Status.
 
 ## Step 2.1: re-render every sbatch with cluster paths
 
@@ -1865,7 +1837,7 @@ the decision list in `CLAUDE.md` § Status.
 python scripts/render-sbatch.py --all
 ```
 
-- **MY TIME:** 15 minutes, mostly reading two of the scripts
+- **TIME:** 15 minutes, mostly reading two of the scripts
 - **WALL CLOCK:** seconds
 - **DEPENDS ON:** Part 1 step 4, because the account must be set
 - **CHECK BEFORE CONTINUING:** `grep -c /nobackup experiments/protac_goal_directed/jobs/rl_smarca2/run.sbatch`
@@ -1929,7 +1901,7 @@ Run it to reproduce the counts, then read
 bash experiments/surrogate_mg_optimization/fit.sh
 ```
 
-- **MY TIME:** 45 minutes, most of it reading the held-out scatter
+- **TIME:** 45 minutes, most of it reading the held-out scatter
 - **WALL CLOCK:** under an hour
 - **DEPENDS ON:** B2
 - **CHECK BEFORE CONTINUING:** the held-out R², Spearman and RMSE against a mean-prediction baseline, printed by
@@ -1944,153 +1916,269 @@ bash experiments/surrogate_mg_optimization/fit.sh
 
 ---
 
-# Part 3: the PROTAC program
+# Programs: who runs what
 
-Three experiments plus the selectivity showcase, 21 jobs. Each has its own `instructions.md` carrying the
-prerequisites, the submit command, what to check, and the failure mode; this part gives the order and the gates.
+Six sections, one per owner. Each gives the submit order, the gate that stops
+it, and where its reported number comes from. The claim, the failure modes and
+the per-job detail are in each experiment's `instructions.md`; `PROGRAM.md` is
+the index across all of them.
 
-Order, as of 2026-12-15: `protac_prior` jobs `preprocess_zinc` → `prior_zinc`, and in parallel
-`protac_transfer/jobs/preprocess_combined` → `scratch_control`; then `transfer_arm`, then the two generate
-jobs. Then `protac_conditional`. Then, gated, `protac_goal_directed` and the showcase.
+**Everything here depends on sections A to D of the checklist**, which are
+shared: the images, the corpora, the surrogates and the three priors are built
+once for the project. Start from `gi2` and a clean `check-experiments.py`.
 
-**The enumerated library is no longer a blocker, and it is no longer the prior.** `download_data.py --source
-protac_splitter` fetches the Zenodo archive and `tpddb-create-dataset.py --enumerated-zip` reads its
-`PROTAC SMILES` column straight out of the zip, merging it with the real degraders into one corpus.
-`protac_prior` trains on ZINC250k at cap 150; `protac_transfer` makes **one** transfer onto that combined
-corpus. See `PROGRAM.md` § "The prior structure".
+**Three conventions hold across every program.** One person submits a given
+experiment, since a second run of the same job displaces the first's results.
+Every reported number comes from a `generate` job over three seeds, never from a
+training job. And every optimization campaign reports the virtual screening
+baseline beside it — `scripts/screen-library.py <rl_job> --library <name>`, no
+allocation needed — because a generative method that does not beat a random draw
+at matched budget has demonstrated nothing.
 
-**max_n_nodes is 150.** Set by the task corpus maximum of 141 plus headroom, not by a percentile: the 99th
-percentile is 108 and would make the real 1% tail between 108 and 141 unrepresentable. The corpus is built
-with `--max-heavy-atoms 150` so the two agree, which excludes 4 degraders of 23,280 and records the count in
-`PROVENANCE.json`.
+---
 
-**The conditioning panel is SMARCA2, AR and KRAS**, the same trio the goal-directed campaigns use, so a
-conditional class and a reward target name the same molecules. 8,141 molecules, 7,449 unique once flattened,
-AR 4,339 / KRAS 2,266 / SMARCA2 844, and **nothing dropped for carrying more than one class**. It was
-AR / BTK / EGFR until 2026-12-13, substituted in because SMARCA2 measured 267 and missed the 300 floor; it
-measures 844 now, and the substitution rule no longer applies. Why those two numbers differ is recorded as
-unverified in TODO 100 — the likely cause is that 267 predates resolution through `target_symbol_map.tsv`.
+## Benchmarks: GraphINVENT2 vs REINVENT4 vs Saturn — Télio, Kevin
 
-## GATE before any goal-directed submission
+**`benchmark_sample_efficiency`**, thirty jobs: five PMO tasks at three seeds,
+each with an `rl_*` campaign and a `generate_best_agent_*` sampler. It resumes
+from `prior_small/jobs/prior_zinc`, not from a prior of its own.
 
 ```bash
-grep -n "composite" src/graphinvent/ScoringFunction.py     # L2: must find the composite score logged
-grep -n "n_generated_raw" src/metrics/_core.py             # L3: must find the truncation field
-ls src/graphinvent/_metrics.py                             # L1: must NOT exist
+python submit.py experiments/benchmark_sample_efficiency/jobs/rl_<task>_seed<n> --slurm
 ```
 
-All three must pass. Until then the budget curve integrates one oracle component rather than the composite
-reward, and validity can exceed 1.0 on a good model. Unconditional and conditional training are unaffected and
-can proceed.
+**Blocked on three things, in order.** The three classifier pickles are
+downloaded but **not verified** — `install.sh` defers that inside a container,
+and nothing in this experiment may be reported until it passes, because a
+2019 pickle that unpickles wrong returns plausible probabilities.
+`oracles.guacamol_bridge` does not exist, so `sitagliptin_mpo` and `deco_hop`
+fail at construction. And the ExCAPE-DB subsets are absent, so
+`top100_outside_domain_rate` is a categorized null for all five tasks.
+
+**The external arms are quoted, not run, where a published number exists.**
+REINVENT4 has no PMO entry, so `reinvent4_benchmark` has to be run;
+Saturn's published figures are at a **1,000**-call budget, so quote them
+against `auc_top10_at_1k` and never against `auc_top10`. Neither
+`experiments/reinvent4_benchmark` nor `experiments/saturn_benchmark` exists yet,
+and both need `evaluate_external_sample`, which is unimplemented. Six fairness
+conditions must hold before either comparison is evidence; each `submit_*.py`
+asserts them against the mirrored job's `results/config.resolved.yaml` rather
+than leaving them to be remembered.
+
+Reported from: `auc_top10` and `auc_top10_at_1k` per task, aggregated over three
+seeds.
 
 ---
 
-# Part 4: the molecular glue program
+## Surfactant design — Richard
 
-Three experiments, 17 jobs. The cheapest program: glues are drug-like, median 34 heavy atoms, `max_nodes` 54.
-**Run this program first.** It exercises every code path the PROTAC program uses at a fraction of the allocation,
-so a pipeline bug costs hours here rather than days there.
-
-Order: `preprocess_zinc` and `preprocess_glue` in parallel, then `prior_zinc`, then `transfer_arm` and
-`scratch_control`, then the generate pair, then `mg_conditional`, then, gated, `mg_goal_directed`.
-
-**The conditioning panel is GSPT1, VAV1 and CK1-alpha, and two of the three are thin.** 2,158 molecules, with
-731 dropped for carrying more than one class, and unique once flattened GSPT1 1,634 / CK1-alpha 260 / VAV1 196 —
-so **two classes sit below the 300-molecule floor** CLAUDE.md states for a conditional class. It was
-IKZF1/3 / GSPT1 / RBM39 until 2026-12-13, which cleared the floor comfortably at 1,493 / 2,358 / 526. The trade
-was taken deliberately, for program consistency: a panel naming three targets no other part of the program uses
-produces a result nothing can be read against. **Whether a 196-molecule class can carry a conditional claim is
-undecided** — settle it before training, not after the metrics come back. See TODO 100.
-
-**`mg_goal_directed` optimizes a chemotype-selectivity classifier, not potency**, because the glue activity data
-has 100 numeric DC50 rows in total and RBM39 has none. Whether to run it at all is an open question.
-
----
-
-# Part 5: the battery program
-
-Three experiments, 18 jobs, and the most blocked of the three. In dependency order the blockers are: the oracle
-does not exist; PiNet2 is not installed; PubChem-120K is not distributed and
-cannot be reconstructed without the supporting information; `battp30k_dipole.smi` has no extraction script, though
-`Batt-P30K.h5` itself is on disk at its full 183,771,012 bytes with all 29,519 dipole labels; KBS-409 and the
-F/P-holdout are not in the source repository either.
-
-What is available from `github.com/Teoroo-CMC/Batt-SLM`: `Batt-SLM/Batt-SLM.smi` at 1.88 MB,
-`Batt-SLM/filter_smiles.py`, the CPI implementation with `SolvFunc-87.csv`, and `Redox-Pot/redox_potential.py`.
-
-So `battery_transfer` can run `preprocess_battslm`, `scratch_control` and `generate_scratch` once the download
-is wired, plus `transfer_arm` and `generate_transfer` once `prior_small` has trained, and nothing else in the
-program can run yet. **`scratch_control` is the arm that reproduces the published procedure** — the source work
-trains directly on Batt-SLM with no transfer stage — so report the funnel from it and the transfer comparison
-separately.
-
-## KILL POINT: validate the oracle chain before it scores anything
-
-Run the chain over KBS-409 and confirm the known weakly solvating electrolytes come out with permittivity below
-10 and CPI below 0.5 while the conventional dilute electrolytes do not. Weakly solvating: MEK, 2Me-DOL, DIGDBE,
-HME, MTBE, OTA. Conventional: DMA, DMF, DEF, MPC, EPC, EB, GBL, MF, EF. **If the separation does not reproduce,
-nothing in the battery program runs.**
-
-## KILL POINT: time the oracle before designing around it
-
-The oracle has a conformer step inside it: three lowest-energy ETKDGv3 conformers, MMFF94-optimized, dipole
-averaged. Time the full chain on 100 molecules and report seconds per molecule by stage before submitting
-anything. 200 steps at batch 256 is 51,200 scorings, so at one second per molecule that is 14 hours of oracle
-alone. If it dominates by an order of magnitude, the design changes rather than the walltime.
-
----
-
-# Part 6: the baselines
-
-Three arms, in three different states. `TEAM.md` § 5 is the same three as a reporting contract; this is how to
-run the one that runs.
-
-**Virtual screening is implemented, and every optimization experiment is gated on it.** It is not a job type: a random
-draw plus surrogate calls at milliseconds each needs no allocation.
+**`surfactant_transfer` and `surfactant_goal_directed`.** Built as
+configuration; **both are blocked on two inputs that have not arrived**: the
+in-house corpus (`data/datasets/surfactant/surfactant.smi`) and the pCMC model
+(`data/surrogates/surfactant_pcmc.pickle`).
 
 ```bash
-python scripts/screen-library.py experiments/<exp>/jobs/<rl_job> --library <name>
+python submit.py experiments/surfactant_transfer/jobs/preprocess_surfactant --slurm
+python submit.py experiments/surfactant_transfer/jobs/scratch_control       --slurm
+python submit.py experiments/surfactant_transfer/jobs/transfer_arm          --slurm   # needs prior_small
 ```
 
-It draws uniformly at random from the declared library, scores through the same `CachedOracle` the RL job uses,
-and writes `results/screening_<name>.json`. Set that job's `screening_baseline_results` to the file and the
-metrics layer computes the `vs_*` keys, of which `vs_delta_top10_at_<budget>` is the comparison. Run it for all
-four optimization experiments; at minimum the library is a random matched-size sample from the training and
-validation splits, and every library an experiment declares is reported. A generative method that does not beat a
-random draw at matched budget has not demonstrated anything.
+**The absent corpus blocks two other programs, which is the sharper problem.**
+`prior_small`'s `extra_dataset` must scan it, because it is the only corpus here
+whose `formal_charge` vocabulary carries −1 and +1; a prior built without it
+yields a checkpoint `surfactant_transfer` cannot load. So the small prior cannot
+be built in its final form until this corpus exists — see D1.
 
-This paragraph said screening was unimplemented until 2026-12-13, which stopped being true when
-`scripts/screen-library.py` landed and `_run.py` began reading `screening_baseline_results`. What is still
-unimplemented is the second and harder PROTAC screen, surrogate-ranked enumeration over the recombinant library,
-which is what a medicinal chemistry team would do and which a reviewer will ask for. **It is now blocked only
-once**: nothing implements it. The library itself is on disk as of 2026-12-15, inside
-`data/raw/protac_splitter/Datasets.zip`, and `tpddb-create-dataset.py --enumerated-zip` shows how to stream its
-`PROTAC SMILES` column without extracting the archive.
+**When the model arrives, check three things before using it as a reward**: its
+`type`, its fingerprint parameters (nothing in a pickle records them, so a
+mismatch is uniformly poor predictions rather than an error), and whether it
+beats a mean-prediction baseline on held-out data. The campaign refuses to start
+until `transform` bounds are set, which is specified behaviour and not a gap:
+pCMC is unbounded and its bounds come from the model's own label range.
 
-**REINVENT4 and Saturn are specified and neither can run.** Two external baselines rather than one, because they
-answer different questions: REINVENT4 asks whether a graph-based model matches a SMILES-based one at the same
-task, and Saturn asks whether it matches a model built for sample efficiency, which is the sharper question for
-any claim indexed on an oracle budget. Missing, in dependency order:
-
-- `evaluate_external_sample` is not implemented anywhere in `src/`. Both baselines' molecules are scored by this
-  repository's own metric functions, because a baseline scored by other code is not a comparison.
-- No `experiments/reinvent4_*` or `experiments/saturn_*` directory exists, and no `submit_reinvent.py`. Neither
-  tool is reachable from `submit.py` or from a `job_type`, by design.
-- Saturn additionally needs a patch: `oracles/utils.py::construct_oracle_component` is a hard-coded name chain
-  with no generic subprocess component, so our oracle cannot plug in. REINVENT4 needs none, having an
-  `ExternalProcess` component already.
-
-Six fairness conditions must all hold before either comparison is evidence: pinned version and commit; its prior
-trained on the same task corpus from the same split directory; matched tuning effort, stated for both sides; its
-diversity filter disabled or matched on our side, with both configurations reported; matched molecular size
-constraints, which matters most for PROTAC mass; and a shared oracle cache so the call counts mean the same
-thing. None is met today. A comparison failing any one of them does not go in the paper, and the conditions are
-asserted by each `submit_*.py` against the mirrored job's `results/config.resolved.yaml` rather than documented
-and trusted.
+Reported from: `generate_*` over three seeds, with the `surfactant` triage stack
+— whose `amphiphilicity` stage raises `MissingStage` until someone declares what
+it means.
 
 ---
 
-# Part 7: aggregation and the report
+## Molecular glue design — Yaochen, Lukáš
+
+**`mg_transfer`, `mg_conditional`, `mg_goal_directed`.** The cheapest program —
+drug-like molecules at `max_n_nodes` 75 — and the one with the cleanest measured
+domain shift, which makes it the best demonstration of the transfer claim.
+
+```bash
+python submit.py experiments/mg_transfer/jobs/preprocess_glue  --slurm
+python submit.py experiments/mg_transfer/jobs/scratch_control  --slurm
+python submit.py experiments/mg_transfer/jobs/transfer_arm     --slurm   # needs prior_small
+python submit.py experiments/mg_transfer/jobs/generate_transfer --slurm
+python submit.py experiments/mg_conditional/jobs/train         --slurm
+python submit.py experiments/mg_goal_directed/jobs/rl_gspt1    --slurm   # and _seed2, _seed3
+```
+
+**`rl_gspt1` needs its reward refit first** — `gspt1_selectivity.pickle` is not
+in the clone. That is checklist step C4.
+
+**Read `experiments/surrogate_mg_optimization/PERFORMANCE.md` before quoting
+`success_rate`.** The label is an annotation, not a measurement: 1 when GSPT1 is
+the only protein TPDdb reports for a molecule. The operating point is per
+**publication**, not per molecule — 499 molecules called at threshold 0.70 are 17
+observations, and one patent is 48% of them — and `success_threshold: 0.7` is a
+stated choice, since no threshold reaches 90% per-group precision.
+
+**The predictable reward hack is drift to big polar molecules**, because the
+nine descriptors alone reach ROC-AUC 0.909: the GSPT1-selective molecules are
+systematically larger and more polar. `property_window` is set on the positive
+class's own range so that it is measured rather than discovered.
+
+**VAV1 is the conditional panel's positive control, not a conditional result.**
+204 molecules, below the 300 floor, kept deliberately: it shares none of its 102
+Murcko scaffolds with the other two classes. Its per-class numbers are read
+against that denominator. GSPT1 against CK1-alpha is the hard contrast.
+
+Reported from: `mg_transfer/jobs/generate_transfer` and
+`generate_scratch` for the transfer claim; `mg_goal_directed`'s
+`generate_best_agent_*` for the campaign.
+
+---
+
+## PROTAC design — Stefano
+
+**`protac_prior`, `protac_transfer`, `protac_conditional`,
+`protac_goal_directed`, `protac_selectivity`.** The largest program, and the one
+whose restructure is newest.
+
+```bash
+python submit.py experiments/protac_transfer/jobs/preprocess_combined --slurm   # the long pole
+python submit.py experiments/protac_transfer/jobs/scratch_control     --slurm   # needs no prior
+python submit.py experiments/protac_transfer/jobs/transfer_arm        --slurm   # needs protac_prior
+python submit.py experiments/protac_transfer/jobs/generate_transfer   --slurm
+python submit.py experiments/protac_conditional/jobs/train            --slurm
+python submit.py experiments/protac_goal_directed/jobs/rl_smarca2     --slurm   # and the other targets
+```
+
+**`preprocess_combined` is measured in days and should be submitted first.**
+`split_type: warhead_scaffold` decomposes all ~1.32M molecules with
+PROTAC-Splitter to group them by warhead scaffold — decomposition is not only a
+metric — and the on-disk cache at `tools/splitter-cache/` is not in the clone,
+so it starts cold.
+
+**Gate before any goal-directed submission:**
+
+```bash
+grep -n "composite" src/graphinvent/ScoringFunction.py     # must find the composite score logged
+grep -n "n_generated_raw" src/metrics/_core.py             # must find the truncation field
+ls src/graphinvent/_metrics.py                             # must NOT exist
+```
+
+All three must pass, or the budget curve integrates one component rather than
+the composite reward and validity can exceed 1.0. Training and conditional jobs
+are unaffected.
+
+**Read the within-target R², not the pooled one.** The pooled
+warhead-scaffold-grouped R² of +0.454 is mostly between-target variance and is
+worth nothing when the POI is fixed, which it is in every campaign: SMARCA2 is
++0.390, KRAS +0.160, AR +0.031 over its 187 compounds. PARP1's twelve compounds
+are an exploratory arm, not an estimate.
+
+**`protac_selectivity` does not run.** Its three `rl_selectivity` jobs name
+`data/surrogates/protac_delta_pdc50_oracle.pickle`, which no script writes and
+which is specified nowhere.
+
+**Two things to say when reporting components.** The splitter switch to
+`xgboost` cost about 4% of decomposition coverage, so report both models as a
+band and restrict headline claims to the agreeing subset; and
+`QUALITY_RETROTAC_MIN = 0.30` is uncalibrated against the published ensemble, so
+no bifunctional `quality_filtered_top10_mean` or triage rate is reportable until
+it is re-measured.
+
+Reported from: `generate_transfer` and `generate_scratch` for the transfer
+claim; `generate_*` per campaign for the optimization results.
+
+---
+
+## Electrolyte design — Rocío
+
+**`battery_transfer`, `battery_conditional`, `battery_goal_directed`.** The
+corpora are built: Batt-SLM at 115,714 molecules and `battp30k_dipole.smi` at
+29,519 with its dipole labels.
+
+```bash
+python submit.py experiments/battery_transfer/jobs/preprocess_battslm --slurm
+python submit.py experiments/battery_transfer/jobs/scratch_control    --slurm
+python submit.py experiments/battery_transfer/jobs/transfer_arm       --slurm   # needs prior_small
+python submit.py experiments/battery_conditional/jobs/preprocess_conditional --slurm
+python submit.py experiments/battery_conditional/jobs/train           --slurm
+```
+
+**`scratch_control` IS the published procedure** — the source work trains
+directly on Batt-SLM with no transfer stage — so the funnel is reported from
+that arm and the transfer comparison separately.
+
+**`battery_goal_directed` does not run**: `score_components: ["battery_s7"]`
+with no `oracles:` block, and the six S7 terms are unimplemented. It raises at
+startup by design.
+
+**Two kill points, both before the oracle scores anything.** Validate the chain
+over KBS-409 — the weakly solvating electrolytes (MEK, 2Me-DOL, DIGDBE, HME,
+MTBE, OTA) must come out below permittivity 10 and CPI 0.5 while the
+conventional ones (DMA, DMF, DEF, MPC, EPC, EB, GBL, MF, EF) do not; if that
+separation does not reproduce, nothing in the program runs. Then time it: three
+ETKDGv3 conformers per molecule, MMFF94-optimized, means 200 steps at batch 256
+is 51,200 scorings, so a second per molecule is 14 hours of oracle alone.
+
+**Two of the four triage stages are not computable here**:
+`dielectric_constant` needs LF-MLR-DC-200's coefficients, published only as a
+raster figure, and `chelation_propensity` needs four conformer-averaged
+features. Both raise `MissingStage`, so every battery `_filtered` metric is a
+categorized null rather than another stack's number.
+
+Reported from: `battery_goal_directed/jobs/funnel*` at **60,000 molecules per
+seed**, not 10,000 — the published attrition is near 0.02%, so the uniform sample
+size would yield about two molecules.
+
+---
+
+## Coordination cage design — Rocío
+
+**`cage_prior` and `cage_transfer`.** The widest boundary in the project: a
+prior that maxes at 38 heavy atoms onto cages whose median is 180, a 7.8× step.
+
+```bash
+python submit.py experiments/cage_prior/jobs/preprocess_zinc   --slurm
+python submit.py experiments/cage_prior/jobs/prior_zinc        --slurm
+python submit.py experiments/cage_transfer/jobs/preprocess_cages --slurm
+```
+
+**`cage_prior/jobs/preprocess_zinc`'s `extra_dataset` is load-bearing**: it
+scans `cage_organic` for the metal atom types and dative bonds ZINC250k does not
+have. Without that scan the prior has no metals in its vocabulary and its
+checkpoint cannot load into the cage model at all.
+
+**The second stage is unreachable.** `cage_moc`, the metal-organic corpus, does
+not exist, and `scripts/cod-fetch-cages.py` plus `cage-create-dataset.py
+--source moc` have **never been validated end to end against a known
+structure** — `cage_transfer/instructions.md` makes that a gate on the whole
+metal-organic half. `cage_goal_directed` has no directory and no objective.
+
+**Expect the from-scratch control to fail outright**, and report that: it is the
+result, not a defect. The honest expectation of the prior is an atom vocabulary,
+valence rules and general construction — nothing about cage size.
+
+**Two things that bite only here.** The cage corpus parses orders of magnitude
+more slowly than any other, so the kekulization pre-flight and the preprocess
+job both take far longer than their drug-like equivalents. And a `molecules.smi`
+from a cage run is readable by this repository and RDKit and nothing else, since
+`MolToSmiles` writes dative bonds in RDKit's `->` dialect.
+
+Reported from: `cage_prior/jobs/generate_prior` for the prior's heavy-atom
+distribution against the cage corpus's — the number to read first, and not in
+the core table — and `cage_transfer`'s generate jobs for the transfer claim.
+
+---
+
+# Aggregation and the report
 
 Three seeds per reported number, **seeds 1, 2 and 3 rather than 0, 1 and 2**. `main.py` guards seeding on
 `seed > 0`, so seed 0 is never applied: two seed-0 generate runs produced different molecules. Until that is

@@ -423,8 +423,9 @@ property_window:
 #   gpu    4 x NVIDIA GH200 with Arm Grace 72 CPUs, 512 GB RAM. aarch64.
 #
 # THE ARCHITECTURE SPLIT is what to get right. Training and generation run on
-# `gpu`, which is aarch64; every `gpus: 0` job -- the 17 preprocess and funnel
-# jobs -- runs on `cpu`, which is x86-64. One image cannot serve both, hence the
+# `gpu`, which is aarch64; every `gpus: 0` job -- 46 of them: the preprocess and
+# funnel jobs, and every smoke and tutorial job, which declare `device: cpu` --
+# runs on `cpu`, which is x86-64. One image cannot serve both, hence the
 # separate `container_gpu` and `container_cpu` keys below, and the two builds
 # RUN.md step A3 walks through.
 #

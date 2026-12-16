@@ -40,6 +40,20 @@ fi
 {modules}
 export MPLBACKEND=Agg
 export QT_QPA_PLATFORM=offscreen
+# Matplotlib writes a font cache on first import and defaults to
+# $HOME/.config/matplotlib. Inside the image that resolved to /root during the
+# build -- "is not a writable directory", observed 2026-12-16 -- and in a job it
+# lands in a 30 GiB home with a 500,000-file quota. Point it somewhere local and
+# writable instead: this costs nothing, removes the warning from every job log,
+# and is set HERE rather than in the image, so it needs no rebuild.
+#
+# The braces below are DOUBLED because this file is rendered through Python's
+# `str.format()`, where a literal brace is written twice. Single braces fail the
+# render with a KeyError naming the shell variable rather than producing a
+# broken script, which is the good failure -- but it fails for every job at
+# once, and it counts COMMENTS too: format parses the whole file, so this
+# sentence cannot spell the variable with its braces either.
+export MPLCONFIGDIR="${{TMPDIR:-/tmp}}/mpl-${{USER}}-${{SLURM_JOB_ID:-local}}"
 
 # Thread counts, from slurm.cpus_per_task rather than hard-coded. Left unset,
 # the OpenMP runtimes behind torch, numpy and RDKit size their pools from the

@@ -530,8 +530,15 @@ def test_success_threshold_is_not_inherited_from_a_default():
 
 
 class TestEnvironmentExpansion:
-    _GPU_JOB = "experiments/tutorial_unconditional/jobs/debug"
-    _CPU_JOB = "experiments/tutorial_preprocess/jobs/debug"
+    # ONE resolvable job, rendered twice with `gpus` forced either way. What is
+    # under test is `submit.py`'s derivation of the partition, the account
+    # suffix and the image FROM `gpus` -- not any particular job's config -- and
+    # since every job that reads a committed dev corpus declares `device: cpu`
+    # and so `gpus: 0`, there is no resolvable GPU job to point at. Naming one
+    # anyway is what broke these tests on 2026-12-16, when the 24 jobs that
+    # declared `device: cpu` without `gpus: 0` were corrected and the fixture
+    # became a CPU job.
+    _JOB = "experiments/tutorial_preprocess/jobs/debug"
 
     def _defaults(self):
         from parameters.config import _read_yaml
@@ -550,12 +557,21 @@ class TestEnvironmentExpansion:
         monkeypatch.setenv("GI2_SIF_GPU", "/nobackup/x/me/gi2-aarch64.sif")
         monkeypatch.setenv("GI2_SIF_CPU", "/nobackup/x/me/gi2-x86_64.sif")
 
-    def _render(self, job):
+    def _render(self, gpus):
+        """Render `_JOB` as a GPU job (`gpus=1`) or a CPU one (`gpus=0`)."""
         sys.path.insert(0, str(_REPO))
         import submit
         from parameters import config
 
-        return submit.render_slurm_script(config.resolve(_REPO / job))
+        params = config.resolve(_REPO / self._JOB)
+        params["slurm"]["gpus"] = gpus
+        return submit.render_slurm_script(params)
+
+    def _gpu(self):
+        return self._render(gpus=1)
+
+    def _cpu(self):
+        return self._render(gpus=0)
 
     def test_unset_resolves_to_none_not_empty_and_not_literal(self, monkeypatch):
         for var in ("NAISS_PROJECT", "ARR_GPU", "ARR_CPU", "GI2_SIF_GPU", "GI2_SIF_CPU"):
@@ -578,10 +594,30 @@ class TestEnvironmentExpansion:
         """
         The failure this file exists for: a truthy value that is not a real
         account walks past `submit.py`'s emptiness guard and reaches sbatch.
+
+        Asserted over THE NAMES `config/defaults.yaml` ITSELF DECLARES, read out
+        of the file rather than listed here, so a `${NEW_THING}` added to a
+        config value is covered without touching this test. A blanket
+        `"${" not in script` was the original form and became wrong on
+        2026-12-16, when the template gained
+        `MPLCONFIGDIR="${TMPDIR:-/tmp}/..."`: shell variables belong in the
+        rendered script and are expanded by the shell at run time, which is the
+        opposite of the failure being guarded.
         """
+        import re
+
         self._set_env(monkeypatch)
-        script = self._render(self._GPU_JOB)
-        assert "${" not in script, "an unexpanded variable reached run.sbatch"
+        script = self._gpu()
+
+        declared = set(
+            re.findall(
+                r"\$\{(\w+)\}",
+                (_REPO / "config/defaults.yaml").read_text(),
+            )
+        )
+        assert declared, "no ${VAR} in config/defaults.yaml; this test is inert"
+        leaked = sorted(n for n in declared if "${" + n + "}" in script)
+        assert not leaked, f"config variables reached run.sbatch unexpanded: {leaked}"
         assert "#SBATCH -A naiss-test-1-gpu" in script
 
     def test_account_unset_still_raises_rather_than_rendering(self, monkeypatch):
@@ -597,7 +633,7 @@ class TestEnvironmentExpansion:
         from parameters import config
 
         with pytest.raises(ValueError, match="No SLURM account for this job"):
-            submit.render_slurm_script(config.resolve(_REPO / self._GPU_JOB))
+            submit.render_slurm_script(config.resolve(_REPO / self._JOB))
 
     def test_the_account_suffix_follows_the_partition(self, monkeypatch):
         """
@@ -606,7 +642,7 @@ class TestEnvironmentExpansion:
         not match the partition it asks for.
         """
         self._set_env(monkeypatch)
-        gpu, cpu = self._render(self._GPU_JOB), self._render(self._CPU_JOB)
+        gpu, cpu = self._gpu(), self._cpu()
         assert "#SBATCH -A naiss-test-1-gpu" in gpu
         assert "#SBATCH -p gpu" in gpu
         assert "#SBATCH -A naiss-test-1-cpu" in cpu
@@ -624,7 +660,7 @@ class TestEnvironmentExpansion:
         """
         self._set_env(monkeypatch)
         monkeypatch.setenv("NAISS_PROJECT", "naiss-test-1-gpu")
-        assert "#SBATCH -A naiss-test-1-gpu\n" in self._render(self._GPU_JOB)
+        assert "#SBATCH -A naiss-test-1-gpu\n" in self._gpu()
 
     def test_each_partition_gets_its_own_architecture_image(self, monkeypatch):
         """
@@ -632,7 +668,7 @@ class TestEnvironmentExpansion:
         image built for one cannot run on the other.
         """
         self._set_env(monkeypatch)
-        gpu, cpu = self._render(self._GPU_JOB), self._render(self._CPU_JOB)
+        gpu, cpu = self._gpu(), self._cpu()
         assert "gi2-aarch64.sif" in gpu and "gi2-x86_64.sif" not in gpu
         assert "gi2-x86_64.sif" in cpu and "gi2-aarch64.sif" not in cpu
         # --nv binds the host NVIDIA driver and belongs only on the GPU job;
@@ -647,7 +683,7 @@ class TestEnvironmentExpansion:
         them, so what reaches `#SBATCH -A` is what they maintain.
         """
         self._set_env(monkeypatch, accounts="both")
-        gpu, cpu = self._render(self._GPU_JOB), self._render(self._CPU_JOB)
+        gpu, cpu = self._gpu(), self._cpu()
         assert "#SBATCH -A naiss-pair-9-gpu" in gpu
         assert "#SBATCH -A naiss-pair-9-cpu" in cpu
         # The base is set too, and must not have been used.
@@ -657,8 +693,8 @@ class TestEnvironmentExpansion:
         """A user may keep only the two whole strings and no base at all."""
         self._set_env(monkeypatch, accounts="pair")
         assert self._defaults()["slurm"]["account"] is None
-        assert "#SBATCH -A naiss-pair-9-gpu" in self._render(self._GPU_JOB)
-        assert "#SBATCH -A naiss-pair-9-cpu" in self._render(self._CPU_JOB)
+        assert "#SBATCH -A naiss-pair-9-gpu" in self._gpu()
+        assert "#SBATCH -A naiss-pair-9-cpu" in self._cpu()
 
     def test_no_account_at_all_names_the_variable_for_this_job_type(self, monkeypatch):
         """
@@ -667,6 +703,6 @@ class TestEnvironmentExpansion:
         """
         self._set_env(monkeypatch, accounts="none")
         with pytest.raises(ValueError, match="ARR_CPU"):
-            self._render(self._CPU_JOB)
+            self._cpu()
         with pytest.raises(ValueError, match="ARR_GPU"):
-            self._render(self._GPU_JOB)
+            self._gpu()
