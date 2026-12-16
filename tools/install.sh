@@ -503,18 +503,46 @@ if [ -x "$TOOLS/guacamol/.venv/bin/python" ]; then
     GUACAMOL_STATE="already present"
 else
     echo "-- installing GuacaMol $GUACAMOL_VERSION into its own interpreter"
-    mkdir -p "$TOOLS/guacamol"
-    if command -v uv >/dev/null 2>&1; then
-        uv venv --seed --python 3.11 "$TOOLS/guacamol/.venv"
-    else
-        python3 -m venv "$TOOLS/guacamol/.venv"
-    fi
-    "$TOOLS/guacamol/.venv/bin/python" -m pip install --quiet --upgrade pip
-    "$TOOLS/guacamol/.venv/bin/python" -m pip install --quiet "guacamol==$GUACAMOL_VERSION"
-    # Assert the two objectives this project uses are importable and score the
-    # query molecule they are defined around. A benchmark whose objective
-    # silently changed upstream is the failure this catches.
-    "$TOOLS/guacamol/.venv/bin/python" - <<'GUACACHECK'
+    # NOT FATAL, deliberately. GuacaMol serves two of the five benchmark tasks
+    # and nothing else; `benchmark_sample_efficiency` is the only experiment
+    # that touches it and is blocked anyway for want of
+    # `oracles.guacamol_bridge`. It is also the most fragile thing installed
+    # here -- 0.5.5 is from 2020 and has not been released since -- so a failure
+    # records itself and the build goes on, exactly as REINVENT4's does on a
+    # platform with no wheel. An image that stops here would cost the priors.
+    if (
+        set -e
+        mkdir -p "$TOOLS/guacamol"
+        if command -v uv >/dev/null 2>&1; then
+            uv venv --seed --python 3.11 "$TOOLS/guacamol/.venv"
+        else
+            python3 -m venv "$TOOLS/guacamol/.venv"
+        fi
+        "$TOOLS/guacamol/.venv/bin/python" -m pip install --quiet --upgrade pip
+        "$TOOLS/guacamol/.venv/bin/python" -m pip install --quiet "guacamol==$GUACAMOL_VERSION"
+
+        # `from scipy import histogram`, in guacamol/utils/chemistry.py, which
+        # SciPy REMOVED IN 1.3 (2019) -- it was only ever an alias for
+        # numpy.histogram, so the substitution below is exactly equivalent and
+        # not a behavioural patch. Without it every guacamol import fails with
+        # `ImportError: cannot import name 'histogram' from 'scipy'` against any
+        # scipy a fresh resolve produces. Upstream has published nothing since
+        # 0.5.5, so there is no version to move to.
+        _guaca_chem="$(echo "$TOOLS"/guacamol/.venv/lib/python3.*/site-packages/guacamol/utils/chemistry.py)"
+        if [ -f "$_guaca_chem" ] && grep -q '^from scipy import histogram' "$_guaca_chem"; then
+            # `sed > tmp && mv`, not `sed -i`: BSD sed reads the next argument
+            # as a backup suffix and GNU sed does not, so `-i` with no suffix
+            # works on the image and fails on the laptop.
+            sed 's/^from scipy import histogram$/from numpy import histogram/' \
+                "$_guaca_chem" > "$_guaca_chem.patched"
+            mv "$_guaca_chem.patched" "$_guaca_chem"
+            echo "   patched scipy.histogram -> numpy.histogram (removed in SciPy 1.3)"
+        fi
+
+        # Assert the two objectives this project uses are importable and score
+        # the query molecule they are defined around. A benchmark whose
+        # objective silently changed upstream is the failure this catches.
+        "$TOOLS/guacamol/.venv/bin/python" - <<'GUACACHECK'
 from guacamol.standard_benchmarks import sitagliptin_replacement, decoration_hop
 for fn in (sitagliptin_replacement, decoration_hop):
     bench = fn()
@@ -522,7 +550,17 @@ for fn in (sitagliptin_replacement, decoration_hop):
     assert 0.0 <= s <= 1.0, f"{bench.name}: scored {s}, outside [0, 1]"
     print(f"   ok  {bench.name}: query scores {s:.3f}")
 GUACACHECK
-    GUACAMOL_STATE="installed $GUACAMOL_VERSION"
+    ); then
+        GUACAMOL_STATE="installed $GUACAMOL_VERSION"
+    else
+        echo "!! GuacaMol did not install or did not pass its check. CONTINUING:"
+        echo "   it serves sitagliptin_mpo and deco_hop in"
+        echo "   benchmark_sample_efficiency and nothing else, and that"
+        echo "   experiment needs oracles.guacamol_bridge, which is unwritten."
+        echo "   Those two tasks stay unrunnable; every other job is unaffected."
+        rm -rf "$TOOLS/guacamol/.venv"
+        GUACAMOL_STATE="NOT installed (see the log above)"
+    fi
 fi
 
 echo
