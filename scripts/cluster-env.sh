@@ -17,26 +17,37 @@
 # code, images and data. The home quota turns a clone in the wrong place into a
 # failure hours later rather than immediately:
 #
-#   /home/$USER                     30 GiB and 500,000 files, a limit that
-#                                   cannot be raised. ~/.bashrc and ~/.ssh,
+#   /home/$USER                     quota 30 GiB and 500,000 files, hard limit
+#                                   45 GiB and 750,000. NSC does not raise the
+#                                   home ALLOCATION. ~/.bashrc and ~/.ssh,
 #                                   nothing else: no clone, no image, no
 #                                   caches, no results. Apptainer also refuses
 #                                   to run an image stored here.
-#   /nobackup/proj/disk/<project>   at least 250 GiB per project, more on
-#                                   request, shared by everyone on it.
-#                                   Everything goes here. No snapshots and no
-#                                   backup: a deleted file is gone.
-#                                   /nobackup/proj/flash/<project> is the same
-#                                   on faster media.
+#   /nobackup/proj/disk/<project>   per project and shared by everyone on it;
+#                                   250 GiB is only the documented floor and a
+#                                   real allocation is far larger, so read the
+#                                   actual numbers off `storagequota` rather
+#                                   than assuming any. Everything goes here. No
+#                                   snapshots and no backup: a deleted file is
+#                                   gone. A flash area at
+#                                   /nobackup/proj/flash/<project> exists for
+#                                   projects that have one.
 #   /scratch/local                  node-local, sized in proportion to the
 #                                   cores allocated, erased between jobs.
 #                                   Staging only; Arrhenius has no global
 #                                   scratch file system.
 #
-# THE FILE COUNT IS A QUOTA TOO, and the one that bites: check `storagequota`
-# for files, not only bytes. An environment of small files is what exhausts it,
-# which is why this project runs from a container image -- one file -- rather
-# than a conda tree.
+# QUOTA IS NOT THE WALL, THE HARD LIMIT IS. `storagequota` prints both, for
+# bytes and for files. Usage may sit above Quota for a grace period -- normally
+# 30 days, and 90 for files while the Dardel migration runs -- after which it
+# has to be back under. The Hard limit is what writes actually fail against, and
+# it is inflated during the migration and will be lowered again.
+#
+# THE FILE COUNT IS THE COLUMN THAT RUNS OUT FIRST, and on a project that has
+# been running a while it is usually the one near its quota while the bytes are
+# nowhere near theirs. An environment of small files is what exhausts it, which
+# is why this project runs from a container image -- one file -- rather than a
+# conda tree.
 #
 # Nothing project-specific is written here. This repository is public and a
 # project name identifies a funded allocation, so every per-person value is read
@@ -144,8 +155,8 @@ unset -f _gi2_tidy
 # --- the session-only part --------------------------------------------------
 
 # Apptainer's cache defaults to ~/.apptainer, and an image is 8 to 10 GB against
-# a 30 GiB home quota that cannot be raised -- and against a 500,000-file limit,
-# which a layer cache eats into. /scratch/local exists only inside a job, which
+# a 30 GiB home quota -- and against a 500,000-file quota, which a layer cache
+# eats into. /scratch/local exists only inside a job, which
 # is also where Arrhenius says to build the image, so these are set per session
 # rather than in ~/.bashrc.
 export APPTAINER_TMPDIR="/scratch/local/${USER}-apptainer"
@@ -169,10 +180,10 @@ case "${_gi2_cwd}" in
         echo "Arrhenius has three storage areas and only /nobackup is for this" >&2
         echo "project's code, images, data and results:" >&2
         echo >&2
-        echo "  /home/\$USER                    30 GiB, 500k files, CANNOT be" >&2
-        echo "                                 raised. ~/.bashrc and ~/.ssh ONLY," >&2
-        echo "                                 and Apptainer refuses to run an" >&2
-        echo "                                 image stored here." >&2
+        echo "  /home/\$USER                    quota 30 GiB / 500k files, and" >&2
+        echo "                                 NSC does not grow it. ~/.bashrc" >&2
+        echo "                                 and ~/.ssh ONLY, and Apptainer" >&2
+        echo "                                 refuses an image stored here." >&2
         echo "  /nobackup/proj/disk/<project>  250+ GiB. Everything. No backup." >&2
         echo "  /scratch/local                 node-local, erased between jobs." >&2
         echo >&2

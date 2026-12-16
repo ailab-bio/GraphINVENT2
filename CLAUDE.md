@@ -90,11 +90,15 @@ the CPU partition and whitelisted projects. The job type exposed to that rule is
 decode is a sequential Python loop. Arrhenius describes no such rule, which removes the risk without
 making an idle GPU free: it is charged for its whole wall time either way.
 
-**Storage is three areas and the file count is the binding quota.** `/home/$USER` is 30 GiB and
-500,000 files, cannot be raised, and Apptainer refuses to run an image stored there;
-`/nobackup/proj/disk/<project>` (and `flash/` beside it) is at least 250 GiB, shared by the project,
-with no snapshots and no backup; `/scratch/local` is node-local, sized from the cores allocated and
-erased between jobs, and there is no global scratch file system. `storagequota`
+**Storage is three areas and the file count is the quota that runs out first.** `/home/$USER` has a
+quota of 30 GiB and 500,000 files against a hard limit of 45 GiB and 750,000, NSC does not raise the
+home allocation, and Apptainer refuses to run an image stored there;
+`/nobackup/proj/disk/<project>` (and `flash/` beside it) is per project and shared by everyone on
+it, with no snapshots and no backup — **250 GiB is the documented floor, not a real allocation, so
+read the actual numbers off `storagequota`**; `/scratch/local` is node-local, sized from the cores
+allocated and erased between jobs, and there is no global scratch file system. **Quota is not the
+wall: the hard limit is**, with a grace period above the quota — normally 30 days, 90 for files
+during the Dardel migration — and migration-inflated hard limits that will be lowered again. `storagequota`
 reports bytes and files, and the file count is what an environment of small files exhausts — which
 is why the environment is an image rather than a conda tree.
 
@@ -154,7 +158,7 @@ correct inside it is decided by the architecture it was built on.
   index in `uv.lock`, which would force it on the laptop too. Unverified: no aarch64 image has been
   built.
 - **Paths are configuration, and no project identifier is in the repository.** Cluster home
-  directories have small quotas — 30 GiB on Arrhenius, and it cannot be raised — and data belongs on
+  directories have small quotas — 30 GiB on Arrhenius, which NSC does not grow — and data belongs on
   project storage, so the `data/` and `experiments/` roots are configurable and never hard-coded. A
   project name identifies a funded allocation and this repository is public: it appears in no
   committed file. **Every per-person value lives in the user's `~/.bashrc`** (`RUN.md` step A1): the

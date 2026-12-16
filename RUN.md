@@ -18,7 +18,7 @@ depend on each other. The **detail** column points at the section further down t
 ## A. Get the cluster working (once, about an hour of your attention)
 
 **Read [Storage](#storage-three-areas-and-what-belongs-in-each) before A1.** Arrhenius has three
-storage areas, one of them a 30 GiB home that cannot be raised. A clone in the wrong one fails hours
+storage areas, one of them a 30 GiB home NSC will not grow. A clone in the wrong one fails hours
 later on a quota rather than immediately, and an image under `$HOME` is refused outright.
 
 | | Do this | Done when | Detail |
@@ -494,19 +494,27 @@ areas and they are easy to confuse. Putting the clone, an image or a results
 tree in the wrong one does not fail immediately — it fails hours later, on a
 quota, with the job half done.
 
-| Area | Size | Backed up | What belongs there |
+| Area | Quota / hard limit | Backed up | What belongs there |
 |---|---|---|---|
-| `/home/$USER` | **30 GiB**, 500,000 files, **and the limit cannot be raised** | tape backups, planned or in place — the docs disagree, so do not rely on it | `~/.bashrc` and `~/.ssh`. **Nothing else** — no clone, no image, no caches, no output |
-| `/nobackup/proj/disk/<project>` | **at least 250 GiB**, more on request, shared by everyone on the project | **no, and there are no snapshots: a deleted file is gone** | The clone, both images, the data, every result |
-| `/nobackup/proj/flash/<project>` | the same, on faster media | no | Anything I/O-bound enough to measure the difference |
+| `/home/$USER` | **30 GiB / 45 GiB**, and **500,000 / 750,000 files**. NSC does not raise the home allocation | tape backups, planned or in place — the docs disagree, so do not rely on it | `~/.bashrc` and `~/.ssh`. **Nothing else** — no clone, no image, no caches, no output |
+| `/nobackup/proj/disk/<project>` | per project, shared by everyone on it. **250 GiB is only the documented floor**; a real allocation is far larger, so read yours off `storagequota` | **no, and there are no snapshots: a deleted file is gone** | The clone, both images, the data, every result |
+| `/nobackup/proj/flash/<project>` | the same, on faster media, for projects that have one | no | Anything I/O-bound enough to measure the difference |
 | `/scratch/local` | node-local, sized in proportion to the cores allocated | no | Staging inside a job only. **Erased between jobs.** Copy anything you want to keep to `/nobackup` before the job ends |
+
+**Quota is not the wall; the hard limit is.** `storagequota` prints both, for
+bytes and for files. Usage may sit above the quota for a grace period — normally
+30 days, and 90 for files while the Dardel migration runs — after which it has to
+be back under; the hard limit is what a write actually fails against, and it is
+inflated during the migration and will be lowered again.
 
 Four consequences, the first being the one to act on:
 
-- **The file count is the quota that bites.** Check `storagequota` for files,
-  not only bytes, and `storagereport /nobackup/proj/disk/<project>` for cold
-  data when the count gets tight. It is also why the environment is a container:
-  a conda tree is a hundred thousand small files, an Apptainer image is one.
+- **The file count is the column that runs out first.** Check `storagequota` for
+  files, not only bytes: on a project that has been running a while the file
+  count is typically near its quota while the bytes are nowhere near theirs.
+  `storagereport /nobackup/proj/disk/<project>` finds the cold data when it gets
+  tight. It is also why the environment is a container: a conda tree is a hundred
+  thousand small files, an Apptainer image is one.
 - **There is no global scratch file system.** `/scratch/local` exists only
   inside a job and is erased between jobs, so anything staged there must be
   copied back before the job ends.
@@ -742,8 +750,8 @@ What each line is for:
   install below.
 - **`$APPTAINER_CACHEDIR` under `/scratch/local`**, set by `cluster-env.sh`.
   Apptainer's cache defaults to `~/.apptainer`, and an 8–10 GB image against a
-  30 GiB home quota that cannot be raised fails partway through — and eats into
-  a 500,000-file limit on the way.
+  30 GiB home quota fails partway through — and eats into a 500,000-file quota
+  on the way.
 - **`$GI2_SIF_GPU` / `$GI2_SIF_CPU`**, which put the images on project storage.
   Arrhenius refuses to run an image stored under `$HOME` at all.
 - **`exit`**, which releases the allocation. An interactive session is charged

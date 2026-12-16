@@ -53,7 +53,7 @@ nvidia-smi || echo "nvidia-smi unavailable"
 echo
 
 # Check 0: the right filesystem. Everything downstream writes here; a clone in
-# $HOME fails on a 30 GiB quota that cannot be raised, hours later rather than
+# $HOME fails on a 30 GiB quota NSC does not grow, hours later rather than
 # now, and Apptainer on Arrhenius refuses to run an image stored there at all.
 case "$(pwd -P)" in
     /nobackup/*) echo "storage: OK, running from project storage" ;;
