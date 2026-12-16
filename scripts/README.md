@@ -10,7 +10,10 @@ imported by the package.
 | `tpddb-create-dataset.py` | build a degrader dataset from TPDdb |
 | `train-surrogate.py` | fit an activity surrogate for goal-directed runs |
 | `cluster_selftest.py` | check the whole stack on a new machine or node |
-| `cluster_selftest.sbatch` | the same check, submitted to SLURM |
+| `cluster_selftest.sbatch` | the same check, submitted to SLURM as a GPU job |
+| `cluster-env.sh` | check a cluster session: the five `~/.bashrc` variables, and that the working directory is on the project filesystem. Source it, do not run it |
+| `fetch-and-build-data.sbatch` | RUN.md section B as one job on the `cpu` partition: download every source, build every corpus, kekulize them all |
+| `check-kekulization.py` | kekulize every built corpus and report what cannot be, before a preprocess job finds out 40 hours in |
 
 ---
 

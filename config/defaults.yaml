@@ -16,11 +16,15 @@ job_type: null
 # Where datasets live. A relative dataset_dir is resolved against this, so a
 # cluster points it at a project filesystem instead of editing every job.
 #
-# Berzelius gives home 20 GB and the project filesystem 2,000 GiB, and a
-# preprocessed HDF5 runs to gigabytes, so on the cluster this is an absolute
-# path under /proj. No real project directory appears here: this repository is
-# public and a project identifies funding.
-#   data_root: /proj/<project-dir>/users/<username>/GraphINVENT2/data/datasets
+# Arrhenius gives home 30 GiB -- a limit that cannot be raised -- and project
+# storage at least 250 GiB, and a preprocessed HDF5 runs to gigabytes, so on the
+# cluster everything lives under /nobackup. No real project directory appears
+# here: this repository is public and a project identifies funding. Name a
+# variable rather than a path:
+#   data_root: ${GI2_DATA}/datasets
+# The default below is relative, so it already sits inside the clone, which on
+# the cluster is itself under /nobackup. Override it only to put the datasets on
+# a different filesystem from the code.
 # The experiments root needs no setting of its own: the job directory is the
 # argument to submit.py, so it is wherever the repository was cloned.
 data_root: data/datasets
@@ -411,122 +415,135 @@ property_window:
 # Everything that differs between clusters lives here. Another cluster is a
 # different block, not a code change.
 #
-# THE VALUES BELOW ARE BERZELIUS AMPERE, the only cluster this project targets.
-# NSC's DGX system for AI and ML: x86_64, originally 94 DGX-A100 nodes with
-# about 11 retired as of 2026-09-25, 8 GPUs to a node. It splits into THIN
-# nodes (A100 40 GB, 128 cores, 1 TB RAM) and FAT ones (A100 80 GB, 128 cores,
-# 2 TB RAM), selected with `constraint` below.
+# THE VALUES BELOW ARE ARRHENIUS, the NAISS system this project targets as of
+# 2026-12-16. Three partitions, and they are NOT the same architecture:
 #
-# Berzelius HOPPER IS A DIFFERENT CLUSTER, not a partition of this one: its own
-# login host, its own project allocation, 16 DGX-H200 nodes at 141 GB and 14
-# cores per GPU, and no node constraint. Running there means a second block and
-# a separately built image; RUN.md has the variant section. Arrhenius was a
-# second target until 2026-12-15 and is gone, along with the aarch64 handling it
-# required.
+#   cpu    2 x AMD Turin x86-64 128-core, 768 GB RAM. THE DEFAULT PARTITION.
+#   fat    the same, 3 TB RAM.
+#   gpu    4 x NVIDIA GH200 with Arm Grace 72 CPUs, 512 GB RAM. aarch64.
 #
-# CHARGING IS PER GPU-HOUR AND NOT UNIFORM. Per running hour: A100 40 GB costs
-# 1, A100 80 GB costs 2, H200 costs 1, and a MIG slice costs 0.25. On the CPU
-# partitions a core costs 1/16 of an A100 40 GB. So `constraint: fat` doubles
-# the bill and is asked for by exactly one experiment; see cage_prior.
+# THE ARCHITECTURE SPLIT IS THE THING TO GET RIGHT. Training and generation run
+# on `gpu`, which is aarch64; every `gpus: 0` job -- the 17 preprocess and
+# funnel jobs -- runs on `cpu`, which is x86-64. One container image cannot
+# serve both, which is why `container_gpu` and `container_cpu` are separate
+# keys below and why RUN.md has you build two.
+#
+# THE ACCOUNT CARRIES THE PARTITION. Arrhenius requires the account string to
+# end in `-gpu` for the GPU nodes and `-cpu` for the CPU and fat nodes, so
+# `submit.py` appends the right suffix to `account` from the job's own `gpus`.
+# Get the base from `projinfo`.
+#
+# Berzelius is the other live option and is a different cluster in every
+# respect -- x86_64 DGX-A100, one account for both partitions, `-C thin`, and
+# an idle-GPU termination policy Arrhenius does not document. RUN.md has the
+# variant section; running there means the values in it, not these.
 
 slurm:
   # MANDATORY, and deliberately null here: submission fails without it, by a
-  # named error in submit.py rather than a SLURM rejection.
+  # named error in submit.py rather than a SLURM rejection. Arrhenius rejects a
+  # submission with no `-A` outright.
   #
   # NOT IN THIS FILE AND NOT IN ANY experiment.yaml. This repository is public
   # and an account identifies a funded project, so the value belongs in your
-  # shell, not in git: `export BZ_PROJECT=<your account>` in ~/.bashrc, then
-  # pass it through. All 17 experiments hard-coded one until 2026-12-15.
+  # shell: `export NAISS_PROJECT=<the project projinfo prints>` in ~/.bashrc
+  # (RUN.md step A1). All 17 experiments hard-coded one until 2026-12-15.
   #
-  # `projinfo` prints the account. NOTE THAT THE ACCOUNT AND THE /proj
-  # DIRECTORY NAME ARE DIFFERENT STRINGS: `projinfo` shows the first and
-  # `ls /proj` the second, and confusing them is the most common first mistake.
-  # Read from $BZ_PROJECT rather than written here, because this repository is
-  # public and an account identifies a funded project. Put the value in
-  # ~/.bashrc once (RUN.md Step 2) and leave this line alone. An unset variable
-  # resolves to null, so a laptop behaves exactly as before and `submit.py`
-  # raises its named error instead of rendering a broken directive.
-  account: ${BZ_PROJECT}
+  # THE BASE STRING, WITHOUT THE `-gpu` OR `-cpu` SUFFIX. submit.py appends the
+  # one the partition requires, since a job cannot charge the GPU account and
+  # run on a CPU node. A value that already carries a suffix is used as it
+  # stands, so an explicit override still works.
+  #
+  # On Arrhenius this same string is also the project storage directory name,
+  # `/nobackup/proj/disk/<project>` -- unlike Berzelius, where the account and
+  # the directory are different strings.
+  #
+  # An unset variable resolves to null, so a laptop behaves exactly as before
+  # and `submit.py` raises its named error instead of rendering `#SBATCH -A `.
+  account: ${NAISS_PROJECT}
 
-  # OPTIONAL override, normally null: a GPU job needs no `-p` on Berzelius,
-  # where the default partition is correct.
+  # OPTIONAL override, normally null: submit.py picks from the pair below.
   partition: null
 
-  # berzelius-cpu IS NOT OPTIONAL AND IS NOT A TUNING CHOICE. Berzelius
-  # terminates a job that "was submitted without any GPU allocation on a GPU
-  # resource", so every `gpus: 0` job in this repository -- all the preprocess
-  # jobs and battery's three funnel jobs, 17 in total -- must be steered off the
-  # GPU partition or it is killed. This key was null until 2026-12-15, which
-  # emitted no `-p` at all and sent exactly those jobs to the default GPU
-  # partition. submit.py picks between these two from whether `gpus` is truthy.
-  partition_cpu: berzelius-cpu
-  partition_gpu: null
+  # THE PARTITION IS NOT OPTIONAL ON ARRHENIUS and it is not a tuning choice.
+  # `cpu` is the default partition, so a GPU job that names none gets CPU nodes
+  # and no GPU; and the account suffix has to agree with the partition, so
+  # these two keys and the account derivation move together. submit.py picks
+  # between them from whether `gpus` is truthy.
+  partition_cpu: cpu
+  partition_gpu: gpu
 
-  # Reservations, all on the Ampere side: `devel` is one node for development
-  # and troubleshooting, `1g.10gb` is a MIG slice at a quarter of the charge,
-  # and `safe` is five thin nodes for work that needs an exemption from the
-  # efficiency policy below. A reservation does not replace the account, GPU
-  # and wall-time requests.
-  #
-  # THE EFFICIENCY POLICY IS WHY THIS KEY MATTERS. A job may be terminated when
-  # the moving-average power per allocated GPU falls below 100 W -- an idle GPU
-  # draws 50 to 60 W -- or when it holds no GPU on a GPU resource. Exempt are
-  # jobs under an hour old, `interactive` sessions for eight hours, jobs in
-  # `devel` or `safe`, and MIG jobs. The exposed job type here is `generate`,
-  # whose decode is a sequential Python loop that leaves the GPU mostly idle;
-  # how exposed is unmeasured. Access to `safe` is not documented -- ask NSC.
+  # Null: the Arrhenius documentation names no reservations. `sinfo` lists any
+  # that exist. A reservation does not replace the account, GPU and wall-time
+  # requests.
   reservation: null
 
-  # thin (A100 40 GB) or fat (A100 80 GB). Null lets SLURM place the job on
-  # either, which risks the doubled fat rate by accident, so this is pinned.
-  # Every dense mini-batch this repository derives fits in 40 GB; cage_prior
-  # overrides to fat and says why. Hopper takes no constraint.
-  constraint: thin
+  # Null, and on Arrhenius it should stay null: the documentation names no node
+  # features, and `sinfo -o %f` is how you would find any. The `fat` partition
+  # is how you ask for more RAM here, not a constraint. (On Berzelius this is
+  # `thin` or `fat` and names an A100 memory variant -- see the variant
+  # section.) submit.py emits `-C` only for a job that asks for a GPU, because
+  # a CPU node matches no GPU feature and such a job pends forever.
+  constraint: null
 
-  # Always set explicitly. Berzelius defaults an interactive session to two
-  # hours and that is no basis for a training run. See RUN.md's walltime
-  # procedure.
+  # Always set explicitly. Arrhenius defaults a job to TWO HOURS, which kills a
+  # real run part-way through. See RUN.md's walltime procedure.
   time: "24:00:00"
 
-  # THE CLUSTER'S HARD CEILING, checked by submit.py before a script is
-  # rendered. Berzelius documents a 72-hour maximum, so a longer job is
-  # rejected at submission -- after its preprocess job has already run. Two jobs
-  # declared 128 and 86 hours until 2026-12-15. Raising this does not raise the
-  # cluster's limit; re-derive the walltime instead.
+  # The ceiling submit.py checks before rendering, so an over-cap job fails
+  # locally with an explanation rather than being rejected by sbatch after its
+  # preprocess job has run. **The Arrhenius documentation states no maximum**
+  # -- it says to read the limit off `sinfo` -- so 72 hours is carried over as
+  # a conservative placeholder rather than a measured fact. CHECK `sinfo` ON
+  # THE CLUSTER and set this to what it says. Raising it does not raise the
+  # cluster's limit.
   max_time: "72:00:00"
 
-  # One GPU's share of a node rather than a whole node. Ask for all 8 with
-  # `--exclusive` and `-N 1` instead of raising this.
+  # 16, WHICH IS DELIBERATELY NOT THE 72 THE ARRHENIUS GPU EXAMPLE SHOWS. A GPU
+  # node is 4 x GH200 against 72 Grace cores, so one GPU's share is 18: asking
+  # for 72 alongside `--gpus=1` books a whole node's CPU for a quarter of its
+  # GPUs, which blocks the other three and is billed accordingly. The
+  # documentation's `-c 72` sits beside `-n 8 --gpus 8`, which is a whole-machine
+  # job rather than this shape.
   #
-  # cpus_per_task is 16 because an Ampere GPU request carries 16 cores and
-  # 128 GB with it automatically -- it was 14, which is the HOPPER figure. The
-  # `-c` directive is therefore close to redundant on Berzelius, but the value
-  # is not: the template exports OMP_NUM_THREADS from it, and left unset the
+  # It is also what a `gpus: 0` job asks for on the x86-64 `cpu` partition, where
+  # cores are billed individually: measured over the 16 committed CPU jobs, 68
+  # wall hours in total, 72 cores would bill 4,896 core-hours against 1,088 at
+  # 16 -- and preprocessing is a single-process RDKit loop except for
+  # `warhead_scaffold`, which pools at most 8 interpreters. Nothing here can use
+  # 72 cores.
+  #
+  # The template exports OMP_NUM_THREADS from this value: left unset, the
   # OpenMP runtimes behind torch, numpy and RDKit size their pools from the
-  # node's 128 cores rather than from this job's cpuset.
+  # node's full core count rather than from this job's cpuset, which on a
+  # 128-core Turin node is 128 threads fighting over 16 cores.
   gpus: 1
   ntasks: 1
   cpus_per_task: 16
 
-  # Null, and it should stay null. RAM arrives in proportion to the GPU request
-  # -- 128 GB per GPU on a thin node, 256 GB on a fat one -- so an explicit
-  # `--mem` can only ask for LESS than what is already allocated. The per-job
+  # Null. RAM arrives in proportion to the cores or the GPU requested, and
+  # Arrhenius bills whichever of cores and memory is larger, so an explicit
+  # `--mem` can only raise the bill or lower the allocation. The per-job
   # `memory` values this repository carried until 2026-12-15 ranged from 8G to
   # 128G and were at best inert.
   memory: null
 
-  # Path to the Apptainer image, which is how a cluster job is meant to run.
-  # Build it on a COMPUTE node, not a login node, and keep it on /proj: see
-  # RUN.md. Null runs the interpreter that rendered the script instead, which
-  # is what a laptop does. The image is never committed; see the header of
-  # container/graphinvent.def.
-  # Read from $PROJ_SIF, which `scripts/cluster-env.sh` derives. Null on a
+  # TWO IMAGES, because the two partitions are two architectures. submit.py
+  # picks from the job's `gpus`, exactly as it picks the partition:
+  #   container_gpu  aarch64, built in a job on the `gpu` partition
+  #   container_cpu  x86-64,  built in a job on the `cpu` partition
+  # Both are read from the environment (RUN.md step A1) and both are null on a
   # laptop -- where Apptainer does not run at all -- so `run.sbatch` falls back
   # to the interpreter that rendered it, which is the documented laptop
-  # behavior rather than a fallback path.
-  container: ${PROJ_SIF}
+  # behavior rather than a fallback path. Arrhenius additionally refuses to run
+  # an image stored under $HOME, so these belong on project storage.
+  #
+  # `container` below is the explicit override and wins over both when set.
+  container: null
+  container_gpu: ${GI2_SIF_GPU}
+  container_cpu: ${GI2_SIF_CPU}
 
-  # Lmod modules, loaded in order. Empty is correct on Berzelius: Apptainer
-  # needs no module, the GPU driver is present without one, and the Python
-  # environment is inside the image.
+  # Lmod modules, loaded in order. Empty is correct with containers: Apptainer
+  # needs no module on Arrhenius and the Python environment is inside the
+  # image. The native fallback route is where `GPU/buildenv-nvhpc/25.9-cu13.0`
+  # (GPU) or `buildenv-intel/2025b-eb` (CPU) would go; see RUN.md.
   modules: []

@@ -173,7 +173,7 @@ def _expand_env(value):
     containing a dollar sign.
 
     A value that is partly literal and partly a variable --
-    `${PROJ_DATA}/images/x.sif` -- expands the variable and keeps the rest, and
+    `${GI2_DATA}/images/x.sif` -- expands the variable and keeps the rest, and
     still resolves to None when the variable is unset, because half a path is
     worse than no path.
     """

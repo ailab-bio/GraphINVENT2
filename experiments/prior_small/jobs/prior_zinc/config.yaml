@@ -7,7 +7,9 @@ accumulation_steps: 16
 sample_every: 10
 n_samples: 10000
 device: cuda
-# WALLTIME CAPPED AT THE CLUSTER MAXIMUM, which is 72 h on Berzelius. The
+# WALLTIME CAPPED AT 72 h, which was Berzelius' documented maximum and is a
+# placeholder on Arrhenius, whose documentation states none and says to read the
+# limit off `sinfo`. The
 # derivation gave 128 h and that could never have been submitted:
 #   40 epochs x 4,749,623 subgraphs (corpus x train_frac) x 1.61 ms per subgraph
 #   = 85.3 h x 1.5 margin -> 128 h

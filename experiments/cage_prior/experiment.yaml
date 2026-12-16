@@ -57,24 +57,29 @@ bifunctional: false
 triage_stack: drug_like
 seed: 1
 
-slurm:
-  # THE ONE EXPERIMENT THAT ASKS FOR A FAT NODE, and it is a deliberate
-  # exception that costs double. Berzelius charges an 80 GB A100 at 2 GPU-hours
-  # per running hour against 1 for a 40 GB one, so `thin` is the default in
-  # config/defaults.yaml and everything else uses it.
-  #
-  # This prior declares max_n_nodes 440, which is what makes the dense
-  # mini-batch wide: `batch_size x max_n_nodes^2 x n_edge_features` is about
-  # 1.5 GB at batch 500, and the model, its gradients and the optimizer state
-  # sit on top of that. 40 GB is very probably enough. `fat` is asked for
-  # because this is the one job whose failure mode is an out-of-memory kill
-  # partway through a 48-hour run, and a second 48 hours costs more than the
-  # doubled rate does.
-  #
-  # DROP THIS TO `thin` once one cage prior has trained and its peak memory is
-  # known -- `peak_memory_mb` is in every trained model's metrics.json. Keeping
-  # a 2x charge on a guess is not a decision to leave standing.
-  constraint: fat
+# THE ONE EXPERIMENT THAT ASKED FOR A FAT NODE, and on Arrhenius the request
+# means something different: `constraint` is null there and `fat` is a
+# PARTITION of x86-64 CPU nodes with 3 TB of RAM, not a GPU memory variant, so
+# a GPU job cannot ask for it. On Berzelius this was `constraint: fat`, an 80
+# GB A100 charged at 2 GPU-hours per running hour against 1 for a 40 GB one.
+# A GH200 carries far more memory than either, so the reason below may simply
+# not apply any more -- measure before reinstating anything.
+#
+# THE OVERRIDE IS GONE AND SETTING IT BACK WOULD HANG THIS JOB. Arrhenius
+# documents no node features at all, and SLURM leaves a job asking for one
+# that does not exist PENDING INDEFINITELY rather than rejecting it -- the
+# worst of the three outcomes, on the longest job in the program.
+#
+# The reason it existed: this prior declares max_n_nodes 440, which makes the
+# dense mini-batch wide -- `batch_size x max_n_nodes^2 x n_edge_features` is
+# about 1.5 GB at batch 500, with the model, its gradients and the optimizer
+# state on top -- and an out-of-memory kill partway through a 48-hour run
+# costs more than a doubled rate. A GH200 carries 512 GB of unified memory
+# per node against the 40 GB that argument was written about, so the premise
+# is probably void here. CHECK `peak_memory_mb` in this job's metrics.json
+# once one cage prior has trained, and if it ever does need more than a GPU
+# node offers, the answer on Arrhenius is the `fat` PARTITION -- which has no
+# GPU at all -- or a smaller batch, not a constraint.
 
 split_type: scaffold
 

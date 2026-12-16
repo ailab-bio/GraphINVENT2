@@ -71,9 +71,11 @@ def _check_walltime(slurm: dict, job_dir: Path) -> None:
     """
     Refuse a walltime the cluster will reject anyway.
 
-    Berzelius documents a 72-hour maximum, so `sbatch` rejects a longer job --
-    but it does so at submission, which on a chain like preprocess -> train is
-    after the expensive half has already run. Two jobs in this repository
+    A longer job is rejected by `sbatch` -- but at submission, which on a chain
+    like preprocess -> train is after the expensive half has already run. The
+    Arrhenius documentation states no maximum and says to read the limit off
+    `sinfo`, so `slurm.max_time` carries Berzelius' documented 72 hours as a
+    placeholder until somebody checks. Two jobs in this repository
     declared 128 and 86 hours until 2026-12-15 and neither could ever have been
     submitted. Failing here instead costs nothing and says what to do.
 
@@ -124,55 +126,71 @@ def render_slurm_script(params: dict) -> str:
             "slurm.account is unset, and SLURM rejects a job without one.\n"
             "It is deliberately absent from this repository, which is public: an\n"
             "account identifies a funded project. Put it in your shell instead --\n"
-            "`export BZ_PROJECT=<your account>` in ~/.bashrc -- and pass it in.\n"
-            "`projinfo` prints it. Note that the account and the /proj directory\n"
-            "name are DIFFERENT strings; see config/defaults.yaml."
+            "`export NAISS_PROJECT=<your project>` in ~/.bashrc -- and pass it in.\n"
+            "`projinfo` prints it. Give the BASE string: Arrhenius requires a\n"
+            "`-gpu` or `-cpu` suffix and this script appends the one the job's\n"
+            "partition needs. See config/defaults.yaml."
         )
 
     _check_walltime(slurm, job_dir)
 
-    # The partition is OPTIONAL for a GPU job: Berzelius' own documented batch
-    # script passes no `-p` and its default partition is correct. It is NOT
-    # optional for a CPU-only job, which is why `partition_cpu` is set rather
-    # than null -- Berzelius terminates a job holding no GPU on a GPU resource,
-    # so every `gpus: 0` job has to be steered to `berzelius-cpu`.
+    # THE PARTITION IS NOT OPTIONAL ON ARRHENIUS. `cpu` is the default, so a GPU
+    # job that names no partition is placed on CPU nodes with no GPU; and the
+    # account suffix below has to agree with the partition, so the two are
+    # derived from one thing, the job's own `gpus`.
+    gpu_job = bool(slurm["gpus"])
     partition = slurm["partition"] or (
-        slurm["partition_gpu"] if slurm["gpus"] else slurm["partition_cpu"]
+        slurm["partition_gpu"] if gpu_job else slurm["partition_cpu"]
     )
 
-    # One account serves both partitions on Berzelius. The suffix derivation
-    # that used to live here -- charging a CPU job to the bare `<project>` and a
-    # GPU job to `<project>-gpu` -- was an Arrhenius convention and went with
-    # that cluster on 2026-12-15, along with the `account_cpu` key.
+    # THE ACCOUNT CARRIES THE PARTITION on Arrhenius: the string must end in
+    # `-gpu` to reach the GPU nodes and `-cpu` to reach the CPU and fat ones, so
+    # `account` holds the base and the suffix is appended here. A value that
+    # already carries either suffix is used as it stands, which is what makes an
+    # explicit per-experiment override still work -- and what lets the Berzelius
+    # variant, where one account serves both partitions, set the whole string.
+    #
+    # This derivation existed until 2026-12-15, was deleted with the Arrhenius
+    # target, and is back with it. The difference is that it is now keyed off
+    # the same `gpus` the partition is, so the two cannot disagree.
     account = slurm["account"]
+    if not account.endswith(("-gpu", "-cpu")):
+        account = f"{account}-gpu" if gpu_job else f"{account}-cpu"
 
     extra = []
     if partition:
         extra.append(f"#SBATCH -p {partition}")
-    if slurm["gpus"]:
+    if gpu_job:
         extra.append(f"#SBATCH --gpus={slurm['gpus']}")
     if slurm["memory"]:
         extra.append(f"#SBATCH --mem={slurm['memory']}")
-    # `reservation` reaches Berzelius' `devel`, `safe` and MIG lanes; `devel` is
-    # the right place for a first job and for anything short.
+    # `reservation` is null on Arrhenius, which documents none; on Berzelius it
+    # reaches that cluster's `devel`, `safe` and MIG lanes.
     if slurm.get("reservation"):
         extra.append(f"#SBATCH --reservation={slurm['reservation']}")
-    # `constraint` ONLY ON A GPU JOB. `thin` and `fat` name A100 memory variants
-    # -- 40 GB and 80 GB -- so they describe GPU nodes and nothing else. The
-    # CPU-only nodes match neither, and a CPU job carrying `-C thin` asks for a
-    # node that cannot exist: SLURM leaves it pending indefinitely rather than
-    # rejecting it, which is the worst of the three outcomes. Emitting it
-    # unconditionally put `-C "thin"` on every preprocess job until 2026-12-15.
-    # Hopper needs no constraint at all, so this stays null there.
-    if slurm.get("constraint") and slurm["gpus"]:
+    # `constraint` ONLY ON A GPU JOB, and null on Arrhenius, which documents no
+    # node features. Where one is set -- Berzelius' `thin` and `fat` name A100
+    # memory variants -- it describes GPU nodes and nothing else: a CPU job
+    # carrying `-C thin` asks for a node that cannot exist, and SLURM leaves it
+    # pending indefinitely rather than rejecting it, which is the worst of the
+    # three outcomes. Emitting it unconditionally put `-C "thin"` on every
+    # preprocess job until 2026-12-15.
+    if slurm.get("constraint") and gpu_job:
         extra.append(f'#SBATCH -C "{slurm["constraint"]}"')
 
-    # Container or interpreter. `slurm.container` names an Apptainer image built
-    # from container/graphinvent.def, which is how a cluster job is meant to
-    # run; null means run whatever interpreter rendered this script, which is
-    # the laptop. Not a branch on the cluster -- it is a value under `slurm:`
-    # that is set on one machine and null on another, exactly like `partition`.
-    container = slurm.get("container")
+    # Container or interpreter, and on Arrhenius there are TWO images because
+    # the two partitions are two architectures: `gpu` is aarch64 (GH200 with Arm
+    # Grace) and `cpu`/`fat` are x86-64 (AMD Turin). An image built for one does
+    # not run on the other, so the pair is picked from `gpus` exactly as the
+    # partition and the account suffix are. `container` is the explicit
+    # override and wins over both.
+    #
+    # Null means run whatever interpreter rendered this script, which is the
+    # laptop. Not a branch on the cluster -- these are values under `slurm:`
+    # that are set on one machine and null on another, exactly like `partition`.
+    container = slurm.get("container") or (
+        slurm.get("container_gpu") if gpu_job else slurm.get("container_cpu")
+    )
     if container:
         # Apptainer binds $HOME and the current directory and nothing else, so
         # a repository or a data root on a project filesystem is invisible
@@ -182,8 +200,15 @@ def render_slurm_script(params: dict) -> str:
         data_root = Path(params["data_root"])
         if data_root.is_absolute():
             binds.append(str(data_root))
+        # `--nv` ONLY ON A GPU JOB. It binds the host's NVIDIA driver libraries
+        # into the image, which a `gpus: 0` job on the `cpu` partition has no
+        # use for: those nodes have no NVIDIA driver at all, so Apptainer warns
+        # about files it cannot find, which reads like a broken image in a log
+        # nobody is watching.
+        nv = ["--nv"] if gpu_job else []
         run_command = " ".join(
-            ["apptainer", "exec", "--nv"]
+            ["apptainer", "exec"]
+            + nv
             + [f"-B {shlex.quote(b)}" for b in binds]
             + [shlex.quote(str(Path(container))), "python"]
         )

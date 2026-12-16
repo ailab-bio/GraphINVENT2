@@ -95,8 +95,9 @@ bash tools/install.sh              # PROTAC-Splitter, RetroTAC, REINVENT4, Guaca
 ```
 
 This is also the fallback if a cluster refuses an unprivileged image build. It installs exactly the
-lock: Berzelius is x86_64, where the PyPI torch wheel is already a CUDA build, so nothing is layered
-over it. `RUN.md` Step 4 has the check that it worked — and note that this route carries no CUDA
+lock. On x86-64 — a laptop, or Arrhenius' `cpu` partition — the PyPI torch wheel is already a CUDA
+build, so nothing is layered over it; on the aarch64 GPU partition that is the open question the
+image's own assertion answers. `RUN.md` Step 4 has the check that it worked — and note that this route carries no CUDA
 assertion of its own, unlike the image, so a wrong wheel here runs at CPU speed rather than failing.
 
 Every external tool that is not a plain install is inventoried in

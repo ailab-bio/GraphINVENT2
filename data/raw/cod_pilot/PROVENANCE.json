@@ -1,0 +1,18 @@
+{
+  "license": "public domain; acknowledge the original depositors",
+  "n_candidates": 2158,
+  "n_failed": 0,
+  "n_skipped_existing": 0,
+  "n_written": 300,
+  "note": "Candidates only. The cage test is scripts/cage-create-dataset.py.",
+  "query": {
+    "metals": [
+      "Fe"
+    ],
+    "mode": "metal",
+    "volmin": 8000
+  },
+  "retrieved_utc": "2026-12-14T19:27:57Z",
+  "source": "Crystallography Open Database",
+  "source_url": "https://www.crystallography.net/cod/result.php"
+}

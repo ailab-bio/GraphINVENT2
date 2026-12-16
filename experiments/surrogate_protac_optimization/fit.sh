@@ -55,10 +55,13 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 # does not exist, and the committed pickles' own logs name a fourth. One name
 # per (target, endpoint) now, written here, and nothing else renames it.
 #
-# The committed smarca2/optimization.pickle is the pDC50 fit under the
-# superseded name and is what protac_goal_directed loads today; re-running this
-# script writes smarca2/pdc50.pickle beside it and experiment.yaml must be
-# repointed in the same change.
+# NO PICKLE IS COMMITTED: `*.pickle` is gitignored with no exceptions since
+# 2026-12-16, so a clone has none of these and this script is how they exist at
+# all. RUN.md section C and its "Model artifacts" table are the instructions.
+# `smarca2/{optimization,evaluation}.pickle`, the superseded names, are written
+# by nothing and loaded by nothing -- both configs were repointed at
+# pooled/pdc50.pickle and surrogate_protac_evaluation/smarca2_pdc50.pickle --
+# so delete them from any working copy that still has them.
 #
 # OPEN: CLAUDE.md says the two endpoints are "combined, equally weighted" into
 # one composite reward, manuscript/experiment-plan.md says Dmax is descriptive

@@ -59,27 +59,43 @@ scikit-learn artifacts from about 2019, and nothing has yet checked whether they
 
 ### The cluster
 
-**Berzelius is the primary cluster**, and the Hopper half of it — 16 DGX-H200 nodes — is the
-target. Which GPU generation you get follows the login node you submit from rather than any
-`#SBATCH` flag. Arrhenius is the secondary target and differs in one way that reaches past the
-`slurm:` block: it is aarch64 Grace-Hopper where Berzelius is x86_64, which decides which torch
-wheel is correct. `RUN.md` Step 3 is the only step that branches on the machine; everything else is
-values in `config/defaults.yaml`, whose comments carry both sets.
+**Arrhenius is the primary cluster** as of 2026-12-16, and the thing to know before anything else
+is that **it is two architectures**: the `gpu` partition is aarch64 (4 × GH200 with Arm Grace, 72
+cores) and `cpu` and `fat` are x86-64 (AMD Turin, 128 cores). Everything trained runs on `gpu`,
+every `preprocess` job runs on `cpu`, and **one container image cannot serve both**. Berzelius is
+the documented variant and has its own section in `RUN.md`; you need no step of it unless you are
+running there.
 
-Submit your first job into Berzelius' `devel` reservation — one GPU, two hours — by setting
-`slurm.reservation: devel`. Jobs inside a reservation are also exempt from the GPU Usage Efficiency
-Policy, which otherwise terminates a job that leaves its GPU idle; a `generate` job decodes in a
-sequential Python loop and is a plausible candidate for that.
+Two Arrhenius conventions reach past the `slurm:` block and into what you type:
 
-**You run in a container there, and you build it yourself**:
-`apptainer build graphinvent.sif container/graphinvent.def`, then set `slurm.container` to the
-`.sif`. It is one command and it installs PROTAC-Splitter, RetroTAC and REINVENT4 for you, which is
-four of the old setup steps gone. Two things to know. **Rebuild it when `uv.lock`,
-`pyproject.toml` or `tools/install.sh` changes** — nothing warns you, and a stale image is a
-silently old environment. And **nobody will give you a `.sif`**: images are not committed or shared,
-because the architecture decides which torch wheel is correct inside one. On your laptop there is no
-container at all; `RUN.md` Step 3 has the native install, which is also the fallback if the cluster
-refuses an unprivileged build.
+- **The account carries the partition.** `<project>-gpu` for the GPU nodes, `<project>-cpu` for the
+  CPU and fat ones, and a submission with no `-A` is rejected. You put the **base** project in
+  `$NAISS_PROJECT` and `submit.py` appends the suffix each job needs — so the only way to get it
+  wrong is to put a suffix in the variable, which `scripts/cluster-env.sh` refuses.
+- **`cpu` is the default partition.** A GPU job that names no partition does not fail; it lands on
+  CPU nodes with no GPU, where `device: cuda` raises inside an allocation. `submit.py` always emits
+  `-p`.
+
+`RUN.md` Step 1 sets up the five `~/.bashrc` variables everything else is written in terms of, and
+Step 3 is the only step that branches on the machine; everything else is values in
+`config/defaults.yaml`, whose comments carry both clusters' sets.
+
+**You run in a container there, and you build TWO of them yourself**, each in an interactive job on
+the partition it is for: `apptainer build --fakeroot "$GI2_SIF_GPU" container/graphinvent.def` on
+`gpu`, and the same with `$GI2_SIF_CPU` on `cpu`. One definition, two images; `submit.py` picks
+between them from each job's own `gpus`. It is one command each and it installs PROTAC-Splitter,
+RetroTAC and REINVENT4 for you, which is four of the old setup steps gone. Three things to know.
+**Rebuild when `uv.lock`, `pyproject.toml` or `tools/install.sh` changes** — nothing warns you, and
+a stale image is a silently old environment. **Nobody will give you a `.sif`**: images are not
+committed or shared, because the architecture decides which torch wheel is correct inside one, and
+here that is not a formality. And **the images must live on project storage**, not under `$HOME`,
+which Arrhenius refuses to run an image from at all. On your laptop there is no container;
+`RUN.md` Step 3 has the native install, which is also the fallback if the cluster refuses an
+unprivileged build.
+
+**Arrhenius documents no idle-GPU termination policy**, unlike Berzelius, so a `generate` job's low
+duty cycle is not a standing risk here — but an idle GPU is still charged for its whole wall time,
+and the allocations are **per month** and do not roll over.
 
 ## 2. The experiments, per program
 

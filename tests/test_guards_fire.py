@@ -504,65 +504,123 @@ def test_success_threshold_is_not_inherited_from_a_default():
 # ---------------------------------------------------------------------------
 # Environment expansion in config values
 #
-# Justification: `config/defaults.yaml` ships `account: ${BZ_PROJECT}` and
-# `container: ${PROJ_SIF}` so that running on a cluster edits no tracked file --
-# this repository is public and a SLURM account identifies a funded project.
-# That makes the expansion load-bearing, and its dangerous failure is not the
-# obvious one. An unset variable resolving to "" is caught, because
-# `submit.py`'s `if not slurm["account"]` guard treats an empty string as
-# falsy. An unexpanded LITERAL `${BZ_PROJECT}` is truthy, so it walks straight
-# past that guard and renders `#SBATCH -A ${BZ_PROJECT}`, which sbatch rejects
-# at submission -- on a preprocess-then-train chain, after the preprocess job
-# has already run. Nothing else in the suite reads config/defaults.yaml's own
-# values, so a regression here would be invisible on a laptop, where both
-# variables are unset and null is the correct answer either way.
+# Justification: `config/defaults.yaml` ships `account: ${NAISS_PROJECT}` and
+# `container_gpu` / `container_cpu` as `${GI2_SIF_GPU}` / `${GI2_SIF_CPU}`, so
+# that running on a cluster edits no tracked file -- this repository is public
+# and a project name identifies a funded allocation. That makes the expansion
+# load-bearing, and its dangerous failure is not the obvious one. An unset
+# variable resolving to "" is caught, because `submit.py`'s
+# `if not slurm["account"]` guard treats an empty string as falsy. An
+# unexpanded LITERAL `${NAISS_PROJECT}` is truthy, so it walks straight past
+# that guard and renders `#SBATCH -A ${NAISS_PROJECT}-gpu`, which sbatch
+# rejects at submission -- on a preprocess-then-train chain, after the
+# preprocess job has already run. Nothing else in the suite reads
+# config/defaults.yaml's own values, so a regression here would be invisible on
+# a laptop, where the variables are unset and null is the correct answer either
+# way.
+#
+# The account-suffix and two-image cases below guard the Arrhenius contract
+# added 2026-12-16: the account string must end in `-gpu` for the GPU partition
+# and `-cpu` for the CPU one, and the two partitions are two ARCHITECTURES, so
+# a GPU job must carry the aarch64 image and a CPU job the x86-64 one. Getting
+# either backwards is not a crash: a mismatched account is rejected at
+# submission, and a mismatched image fails as an exec format error inside a job
+# that has already queued and waited.
 # ---------------------------------------------------------------------------
 
 
 class TestEnvironmentExpansion:
+    _GPU_JOB = "experiments/tutorial_unconditional/jobs/debug"
+    _CPU_JOB = "experiments/tutorial_preprocess/jobs/debug"
+
     def _defaults(self):
         from parameters.config import _read_yaml
 
         return _read_yaml(_REPO / "config/defaults.yaml")
 
+    def _set_env(self, monkeypatch):
+        monkeypatch.setenv("NAISS_PROJECT", "naiss-test-1")
+        monkeypatch.setenv("GI2_SIF_GPU", "/nobackup/x/me/gi2-aarch64.sif")
+        monkeypatch.setenv("GI2_SIF_CPU", "/nobackup/x/me/gi2-x86_64.sif")
+
+    def _render(self, job):
+        sys.path.insert(0, str(_REPO))
+        import submit
+        from parameters import config
+
+        return submit.render_slurm_script(config.resolve(_REPO / job))
+
     def test_unset_resolves_to_none_not_empty_and_not_literal(self, monkeypatch):
-        for var in ("BZ_PROJECT", "PROJ_SIF"):
+        for var in ("NAISS_PROJECT", "GI2_SIF_GPU", "GI2_SIF_CPU"):
             monkeypatch.delenv(var, raising=False)
         slurm = self._defaults()["slurm"]
         assert slurm["account"] is None
-        assert slurm["container"] is None
+        assert slurm["container_gpu"] is None
+        assert slurm["container_cpu"] is None
 
     def test_set_values_are_substituted(self, monkeypatch):
-        monkeypatch.setenv("BZ_PROJECT", "berzelius-test-1")
-        monkeypatch.setenv("PROJ_SIF", "/proj/x/users/me/graphinvent2-x86_64.sif")
+        self._set_env(monkeypatch)
         slurm = self._defaults()["slurm"]
-        assert slurm["account"] == "berzelius-test-1"
-        assert slurm["container"] == "/proj/x/users/me/graphinvent2-x86_64.sif"
+        assert slurm["account"] == "naiss-test-1"
+        assert slurm["container_gpu"] == "/nobackup/x/me/gi2-aarch64.sif"
+        assert slurm["container_cpu"] == "/nobackup/x/me/gi2-x86_64.sif"
 
     def test_no_unexpanded_literal_ever_reaches_a_rendered_script(self, monkeypatch):
         """
         The failure this file exists for: a truthy value that is not a real
         account walks past `submit.py`'s emptiness guard and reaches sbatch.
         """
-        monkeypatch.setenv("BZ_PROJECT", "berzelius-test-1")
-        monkeypatch.setenv("PROJ_SIF", "/proj/x/users/me/graphinvent2-x86_64.sif")
-        sys.path.insert(0, str(_REPO))
-        import submit
-        from parameters import config
-
-        script = submit.render_slurm_script(
-            config.resolve(_REPO / "experiments/tutorial_unconditional/jobs/debug")
-        )
+        self._set_env(monkeypatch)
+        script = self._render(self._GPU_JOB)
         assert "${" not in script, "an unexpanded variable reached run.sbatch"
-        assert "#SBATCH -A berzelius-test-1" in script
+        assert "#SBATCH -A naiss-test-1-gpu" in script
 
     def test_account_unset_still_raises_rather_than_rendering(self, monkeypatch):
-        monkeypatch.delenv("BZ_PROJECT", raising=False)
+        monkeypatch.delenv("NAISS_PROJECT", raising=False)
         sys.path.insert(0, str(_REPO))
         import submit
         from parameters import config
 
         with pytest.raises(ValueError, match="slurm.account is unset"):
-            submit.render_slurm_script(
-                config.resolve(_REPO / "experiments/tutorial_unconditional/jobs/debug")
-            )
+            submit.render_slurm_script(config.resolve(_REPO / self._GPU_JOB))
+
+    def test_the_account_suffix_follows_the_partition(self, monkeypatch):
+        """
+        Arrhenius charges the GPU nodes to `<project>-gpu` and the CPU and fat
+        nodes to `<project>-cpu`, and rejects a submission whose account does
+        not match the partition it asks for.
+        """
+        self._set_env(monkeypatch)
+        gpu, cpu = self._render(self._GPU_JOB), self._render(self._CPU_JOB)
+        assert "#SBATCH -A naiss-test-1-gpu" in gpu
+        assert "#SBATCH -p gpu" in gpu
+        assert "#SBATCH -A naiss-test-1-cpu" in cpu
+        assert "#SBATCH -p cpu" in cpu
+        # And never both, in either direction.
+        assert "-A naiss-test-1-cpu" not in gpu
+        assert "-A naiss-test-1-gpu" not in cpu
+
+    def test_an_account_that_already_carries_a_suffix_is_left_alone(
+        self, monkeypatch
+    ):
+        """
+        An explicit override, and the Berzelius variant, set the whole string.
+        Appending a second suffix would produce `<project>-gpu-gpu`.
+        """
+        self._set_env(monkeypatch)
+        monkeypatch.setenv("NAISS_PROJECT", "naiss-test-1-gpu")
+        assert "#SBATCH -A naiss-test-1-gpu\n" in self._render(self._GPU_JOB)
+
+    def test_each_partition_gets_its_own_architecture_image(self, monkeypatch):
+        """
+        The gpu partition is aarch64 and the cpu partition is x86-64, so an
+        image built for one cannot run on the other.
+        """
+        self._set_env(monkeypatch)
+        gpu, cpu = self._render(self._GPU_JOB), self._render(self._CPU_JOB)
+        assert "gi2-aarch64.sif" in gpu and "gi2-x86_64.sif" not in gpu
+        assert "gi2-x86_64.sif" in cpu and "gi2-aarch64.sif" not in cpu
+        # --nv binds the host NVIDIA driver and belongs only on the GPU job;
+        # the cpu partition has no driver to bind.
+        assert "apptainer exec --nv" in gpu
+        assert "--nv" not in cpu

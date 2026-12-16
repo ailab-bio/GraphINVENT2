@@ -353,7 +353,7 @@ def write_into(config_path: Path, result: dict) -> int:
     """
     Replace the job's slurm time, with the derivation beside it.
 
-    It wrote a `memory` key too until 2026-12-15. Berzelius allocates RAM in
+    It wrote a `memory` key too until 2026-12-15. Both target clusters allocate RAM in
     proportion to the GPU request -- 128 GB per GPU on a thin node -- so an
     explicit `--mem` can only ask for LESS than what is already there, and the
     177 per-job values this repository carried were at best inert. The memory
@@ -370,7 +370,7 @@ def write_into(config_path: Path, result: dict) -> int:
         "# This is a CPU extrapolation. Training will finish well inside it on a",
         "# GPU; generation gains much less, because it is a sequential",
         "# autoregressive loop with a Python-level decode. Re-measure on",
-        "# Berzelius and replace the number with what was observed.",
+        "# the cluster and replace the number with what was observed.",
     ]
     lines = text.splitlines()
     out: list = []

@@ -762,3 +762,45 @@ class TestSdfMatchesSmiles:
         for mol in load.molecules(rewritten):
             editable = Chem.RWMol(mol)
             Chem.Kekulize(editable, clearAromaticFlags=True)
+
+
+class TestSmilesHeaderDetection:
+    """
+    A fifth case, on the same justification: `load.molecules` decided whether a
+    SMILES file has a header by looking for the exact string "SMILES", and
+    `scripts/cage-create-dataset.py` writes its header as lowercase `smiles`.
+    The header line was therefore handed to the parser as a molecule, came back
+    None, and was counted among the corpus's unparseable rows -- a silently
+    wrong molecule count in the one place this project reports corpus sizes
+    from. No SMILES string can contain the letters of "smiles" in order, since
+    m, i, l and e are not atom symbols, so the case-insensitive test cannot
+    mistake a molecule for a header.
+    """
+
+    MOLECULES = ["CCO", "c1ccccc1", "CCN"]
+
+    @pytest.mark.parametrize("header", ["SMILES\tname", "smiles\tname", "Smiles\tname"])
+    def test_a_header_of_any_case_is_not_read_as_a_molecule(self, tmp_path, header):
+        from parameters import load
+
+        path = tmp_path / "corpus.smi"
+        path.write_text(header + "\n" + "\n".join(self.MOLECULES) + "\n")
+
+        # A for-loop rather than `list(...)`: RDKit's SmilesMolSupplier
+        # implements both `__len__` and the iterator protocol, and `list()`
+        # returns EMPTY on a fresh one while iteration returns every molecule.
+        molecules = [mol for mol in load.molecules(path)]
+        assert len(molecules) == len(self.MOLECULES)
+        assert all(mol is not None for mol in molecules)
+        assert [Chem.MolToSmiles(mol) for mol in molecules] == [
+            Chem.MolToSmiles(Chem.MolFromSmiles(s)) for s in self.MOLECULES
+        ]
+
+    def test_a_headerless_file_keeps_its_first_molecule(self, tmp_path):
+        from parameters import load
+
+        path = tmp_path / "corpus.smi"
+        path.write_text("\n".join(self.MOLECULES) + "\n")
+
+        molecules = [m for m in load.molecules(path) if m is not None]
+        assert len(molecules) == len(self.MOLECULES)

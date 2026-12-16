@@ -1,5 +1,25 @@
-# Ignore the QSAR model to be used for fine-tuning in RL jobs
-data/fine-tuning/qsar_model.pickle
+# NO PICKLE IS EVER COMMITTED, anywhere in the tree. Settled 2026-12-16.
+#
+# Every model artifact this project uses is either FITTED HERE by a named
+# script -- the three `experiments/surrogate_*/fit.sh`, which rebuild their own
+# label tables from the committed corpora first -- or DOWNLOADED by
+# `tools/install.sh` from a pinned Hugging Face revision into `tools/hf-cache/`,
+# which `tools/.gitignore` already excludes. Neither belongs in git history:
+# these are 625 MB on this laptop, two of them are over GitHub's 100 MB blob
+# limit and would fail a push outright, and a refit stores the whole file again
+# on every commit.
+#
+# THE ARTIFACT OF RECORD IS THE `.log` BESIDE THE PICKLE, plus the directory's
+# PERFORMANCE.md, and both are committed. `RUN.md` § "Model artifacts" is the
+# one place that lists every pickle, the command that produces it, and which
+# experiment loads it.
+#
+# This replaces seven narrower rules that named individual fits and a
+# `data/fine-tuning/qsar_model.pickle` that has not existed for a long time:
+# between them they missed ~140 MB of per-target fits, because those file names
+# matched none of the patterns.
+*.pickle
+*.pkl
 
 # The Apptainer image. Never committed and never distributed: it is 8-10 GB,
 # and which torch wheel is correct inside it depends on the architecture it was
@@ -46,8 +66,14 @@ data/raw/*
 !data/raw/*/
 data/raw/*/*
 !data/raw/*/MANIFEST.json
-# The COMBINED PROTAC corpus, excluded 2026-12-15 for the reason the two pooled
-# rewards below are: it is ~1.32M molecules of SMILES, on the order of 160 MB,
+# PROVENANCE.json for the same reason, added 2026-12-16: `data/raw/cod_pilot/`
+# carries one and NO manifest, because `scripts/cod-fetch-cages.py` writes none,
+# so the rule above rescued nothing there and the COD cage pilot reached a clone
+# with no provenance at all. That the fetcher writes no manifest is a defect of
+# its own, for whenever the metal-organic corpus work resumes.
+!data/raw/*/PROVENANCE.json
+# The COMBINED PROTAC corpus, excluded 2026-12-15 for the reason the surrogate
+# pickles are: it is ~1.32M molecules of SMILES, on the order of 160 MB,
 # and GitHub rejects any blob over 100 MB at the remote, so a push carrying it
 # fails outright rather than merely bloating the clone. The small real-degrader
 # corpus beside it (tpddb_protac.smi, 2.6 MB) IS committed, and so is this one's
@@ -58,8 +84,10 @@ data/datasets/tpddb_protac_combined/*.smi
 data/datasets/tpddb_protac_combined/*.tsv
 
 # Derived files are rebuilt by the preprocessing scripts from the dated raw
-# snapshot, so they are not committed either. The 1k development subset under
-# data/datasets/zinc1k/ is the deliberate exception.
+# snapshot, so they are not committed either. The deliberate exceptions are the
+# development corpora under data/datasets/dev_*/, which the test suite and every
+# tutorial job read and which are a few tens of KB each. This comment named a
+# `data/datasets/zinc1k/` that has never existed; corrected 2026-12-16.
 data/processed/
 
 # Ignore all .h5 files in the entire project. `*.h5.chunked` was here until
@@ -82,7 +110,11 @@ data/processed/
 # distinguishes a metal-organic corpus is that it POPULATES it. There is
 # therefore no committed regression fixture for the dative decode path, which is
 # a real gap and is recorded as one rather than papered over.
-data/datasets/cage_mcd/*.sdf
+#
+# A `data/datasets/cage_mcd/*.sdf` rule sat here until 2026-12-16 and matched
+# nothing: MCD was dropped on 2026-12-14 for want of a licence, and the live
+# directory is spelled `cage_moc`, whose corpus does not exist yet. An SDF
+# corpus built there in future is derived and should be excluded by name then.
 _previous_run*/
 train.csv
 
@@ -93,38 +125,18 @@ data/pre-training/*.csv
 experiments/*/jobs/*/results/
 experiments/*/jobs/*/checkpoints/
 experiments/*/jobs/*/logs/
+# scripts/fetch-and-build-data.sbatch writes its SLURM output here.
+/logs/
 # Rendered per submission by `submit.py --slurm`, and it bakes in the absolute
 # repo root and interpreter of whichever machine rendered it. Committing one
 # ships a laptop's paths to the cluster, where `cd` and the venv both fail.
 experiments/*/jobs/*/run.sbatch
 slurm*.out
 
-# Diagnostic surrogate fits: regenerable by their fit.sh in seconds, never
-# loaded by any oracle, and their numbers live in the .log beside them, which
-# IS committed. A tracked pickle costs its full size in git history on every
-# refit -- these three were 17 MB of the 50 MB the GSPT1 classifier added --
-# so the artifact of record for a diagnostic is its log, and for a reward it
-# is the pickle.
-experiments/surrogate_*/*_scaffold_grouped.pickle
-experiments/surrogate_*/*_series_grouped.pickle
-experiments/surrogate_*/*_poi_grouped.pickle
-experiments/surrogate_*/*_descriptors_only.pickle
-experiments/surrogate_*/*/*_poi_grouped.pickle
-
-# The two pooled PROTAC rewards, excluded 2026-12-13 for a harder reason: they
-# are 208 MB and 146 MB, and GitHub rejects any blob over 100 MB at the remote,
-# so a push carrying them fails outright rather than merely bloating the clone.
-# They are this size because --store-folds keeps the five CV fold models beside
-# the main forest -- six 200-tree forests over 2,106 features -- and the folds
-# are the reward-hacking detector CLAUDE.md requires, so they cannot be dropped
-# to shrink the file.
-#
-# Unlike the diagnostics above, the log is NOT the artifact of record here:
-# protac_goal_directed/experiment.yaml loads pooled/pdc50.pickle as the reward.
-# Refit both with `bash experiments/surrogate_protac_optimization/fit.sh`, whose
-# .log files beside them ARE committed and record what the fit measured.
-experiments/surrogate_protac_optimization/pooled/pdc50.pickle
-experiments/surrogate_protac_optimization/pooled/dmax.pickle
+# macOS Finder droppings. Two were in the tree on 2026-12-16, one of them
+# inside the tracked data/cages/. `.venv/` and `.pytest_cache/` need no rule
+# here: each carries its own `.gitignore` holding `*`.
+.DS_Store
 
 # Ignore Python cache files and directories
 **/__pycache__/

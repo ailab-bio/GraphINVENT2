@@ -151,10 +151,15 @@ def molecules(path: Union[str, Path]) -> Union[SmilesMolSupplier, List]:
             f"Connection table: {', '.join(SDF_SUFFIXES)}."
         )
 
-    # check first line of SMILES file to see if contains header
+    # check first line of SMILES file to see if contains header. Case
+    # insensitively: `cage-create-dataset.py` writes `smiles\tname`, and with an
+    # exact match that header line is handed to the parser as a molecule and
+    # counted as unparseable. No SMILES string can contain the letters of
+    # "smiles" in order -- m, i, l and e are not atom symbols -- so this cannot
+    # mistake a molecule for a header.
     with open(path) as smi_file:
         first_line = smi_file.readline()
-        has_header = bool("SMILES" in first_line)
+        has_header = "smiles" in first_line.lower()
 
     # Property columns are tab-separated, so RDKit must be told the delimiter;
     # with the default it hands the whole "SMILES\tvalue" line to the parser and

@@ -2,12 +2,23 @@
 # cluster; the laptop uses the uv venv in RUN.md Step 3 instead, because
 # Apptainer does not run on macOS and a container cannot reach MPS.
 #
-#   apptainer build graphinvent.sif container/graphinvent.def
-#   apptainer run --nv graphinvent.sif submit.py experiments/<exp>/jobs/<job>
+#   apptainer build graphinvent2-<arch>.sif container/graphinvent.def
+#   apptainer run --nv graphinvent2-<arch>.sif submit.py experiments/<exp>/jobs/<job>
 #
 # The .sif is NOT committed and NOT distributed. Every user builds their own on
 # the machine they will run on, because the architecture decides which torch
 # wheel is correct (see %post) and an image built elsewhere hides that choice.
+#
+# ON ARRHENIUS THAT MEANS TWO IMAGES, ONE PER PARTITION ARCHITECTURE, built
+# from this one definition in two jobs:
+#
+#   gpu partition   aarch64, 4 x GH200 with Arm Grace   -> $GI2_SIF_GPU
+#   cpu / fat       x86-64, 2 x AMD Turin               -> $GI2_SIF_CPU
+#
+# `submit.py` picks between them from the job's `gpus`, exactly as it picks the
+# partition and the account suffix. Build each one IN A JOB ON THE PARTITION IT
+# IS FOR -- which is what the Arrhenius documentation says and what the %post
+# assertion below enforces on the GPU side. RUN.md step A3 has both commands.
 #
 # WHAT IS INSIDE, and why each piece is here rather than bind-mounted:
 #
@@ -88,24 +99,33 @@ From: ubuntu:24.04
     # which is the whole point of building from it.
     uv sync --frozen --no-install-project --extra metrics --extra surrogates
 
-    # No architecture branch. Berzelius is x86_64 on both its Ampere and Hopper
-    # clusters, where the PyPI torch wheel is already a CUDA build. A branch
-    # reinstalling a cu130 wheel on aarch64 lived here until 2026-12-15, for
-    # Arrhenius; that cluster is no longer a target. The assertion below is what
-    # makes its absence safe -- if a CPU-only wheel ever arrives, the build
-    # fails rather than the jobs running silently at CPU speed.
-
-    # Assert it before going any further. torch.version.cuda is a property of
-    # the build, so this is answerable on a machine with no GPU, and it is the
-    # failure that otherwise surfaces as a job that runs correctly at CPU speed.
+    # TORCH AND THE ARCHITECTURE. The x86_64 PyPI wheel is a CUDA build, so on
+    # that side `uv sync --frozen` above is the whole story and nothing is
+    # layered over the lock. On aarch64 it has historically NOT been -- the
+    # wheel was CPU-only, which is why a cu130 reinstall lived here until
+    # 2026-12-15, when Arrhenius stopped being a target. Rather than reinstate
+    # that unconditionally, the assertion below decides: it is answerable on a
+    # machine with no GPU, because torch.version.cuda is a property of the
+    # build, and the failure it catches is the one that otherwise surfaces as a
+    # job running correctly at CPU speed for its whole walltime.
+    #
+    # IF IT FIRES ON AN aarch64 BUILD, the fix is to layer the CUDA wheel over
+    # the lock here -- `uv pip install --python /opt/.venv/bin/python \
+    # --index-url https://download.pytorch.org/whl/cu130 torch` -- rather than
+    # to declare that index in uv.lock, which would force it on the laptop too.
+    # UNVERIFIED either way: no aarch64 build of this image has been made.
+    # Arrhenius' own GPU build environment is CUDA 13.0, which is where cu130
+    # comes from.
     /opt/.venv/bin/python - <<'CHECK'
 import platform
 import torch
 print(platform.machine(), torch.__version__, torch.version.cuda)
 assert torch.version.cuda is not None, (
     "this image holds a CPU-only torch build; it would run every job at CPU "
-    "speed and report plausible metrics. The x86_64 PyPI wheel is normally a "
-    "CUDA build, so this firing means the index served something else."
+    "speed and report plausible metrics. On x86_64 the PyPI wheel is a CUDA "
+    "build, so this firing there means the index served something else; on "
+    "aarch64 it means the wheel is CPU-only and the cu130 index has to be "
+    "layered over the lock. See the comment above this check."
 )
 CHECK
 
@@ -115,9 +135,10 @@ CHECK
     bash /opt/tools/install.sh
 
     # The RetroTAC ensemble: 27 members, about 1.5 GB, downloaded on first use.
-    # RUN.md's checklist step A4 does this on the login node for a native
-    # install; here it happens at build time, which is what makes a compute node
-    # with no outbound network sufficient.
+    # Here it happens at build time, which is what makes a compute node with no
+    # outbound network sufficient -- and whether an Arrhenius compute node has
+    # one is undocumented, so this is not a theoretical concern. The native
+    # route warms it by hand; RUN.md has that command.
     export HF_HOME=/opt/tools/hf-cache
     /opt/tools/RetroTAC/.venv/bin/python - <<'WARM'
 from retrotac.models.ensemble import RetroTAC

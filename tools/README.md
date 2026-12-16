@@ -21,6 +21,14 @@ a failure waiting to happen. Inside the image they land in the image, and
 
 **A dependency used but not listed here is a bug.** If you add one, add it here.
 
+**This file covers what is DOWNLOADED. The models fitted here are in `RUN.md`
+§ "Model artifacts", and between the two every artifact is accounted for.** No
+`.pickle` or `.pkl` is committed anywhere, settled 2026-12-16, so a clone has
+neither kind: a downloaded one is pinned by revision or sha256 and reproduces
+bit-for-bit from `install.sh`, while a fitted one comes from one of the three
+`experiments/surrogate_*/fit.sh` and is pinned only by its script, its seed and
+the `.log` beside it, both of which are committed.
+
 ---
 
 ## Apptainer — required, and the default way to run on a cluster
@@ -56,7 +64,7 @@ outside and are bind-mounted, the first two by the rendered `run.sbatch`.
 
 *Unverified: no image has been built. Apptainer does not run on macOS, so every
 line of the definition is documentation-derived, including whether an
-unprivileged `apptainer build` is permitted on Berzelius. Build it before
+unprivileged `apptainer build` is permitted on Arrhenius. Build it before
 trusting any of it; see TODO 102.*
 
 ---

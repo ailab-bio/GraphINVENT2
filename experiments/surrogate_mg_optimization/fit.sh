@@ -146,9 +146,12 @@ done
 #                                   scaffold does NOT separate a congeneric
 #                                   series, so read it as an upper bound.
 #
-# Only the first writes a committed pickle. The other two are gitignored --
-# nothing loads them, this script regenerates them in seconds, and their
-# .log files are committed and are the artifact of record. See .gitignore.
+# NONE of the three pickles is committed: `*.pickle` is gitignored with no
+# exceptions since 2026-12-16, so every one of them is produced by running this
+# script and the .log beside each IS the artifact of record. The first is
+# `mg_goal_directed`'s reward and so has to be refit before that campaign can
+# run at all -- RUN.md section C4 and its "Model artifacts" table. The other two
+# are read from their logs and nothing loads them.
 #   series-grouped, descriptors     the ablation: no fingerprint, so size and
 #                                   polarity only. The arm above has to beat
 #                                   THIS, not the majority class. Two classes
