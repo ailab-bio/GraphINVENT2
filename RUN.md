@@ -89,22 +89,23 @@ since the counts each build prints are what you are checking:
 **The interactive CPU session, for B2 and B4:**
 
 ```bash
-interactive --nodes=1 -A "$ARR_CPU" -p cpu -t 04:00:00
+interactive -A "$ARR_CPU" -p cpu -n 1 -c 16 -t 04:00:00
 ```
 
 **`$ARR_CPU` and `-p cpu` go together**: Arrhenius charges the CPU and fat nodes to
 `<project>-cpu` and the GPU nodes to `<project>-gpu`, and the account has to agree with the
 partition. (`"${NAISS_PROJECT}-cpu"` is the same string if you keep only the base.) No `--gpus` and
 no `-C`: this is parsing and file writing, the `cpu` partition is x86-64, and the documentation
-names no node features. Arrhenius defaults a job to **2 hours**, so
-`-t` is set explicitly. Once inside, `gi2`, and prefix each command with the **x86-64** image if you
+names no node features. **`-n 1 -c 16` rather than `--nodes=1`**, which would book all 128 cores of
+a node and bill them — the scheduling page says setting `-N` at all allocates the full node.
+Arrhenius defaults a job to **2 hours**, so `-t` is set explicitly. Once inside, `gi2`, and prefix each command with the **x86-64** image if you
 are on the container route:
 
 ```bash
 apptainer exec -B "$GI2_ROOT" "$GI2_SIF_CPU" python scripts/check-kekulization.py
 ```
 
-`salloc --nodes=1 -A "$ARR_CPU" -p cpu -t 04:00:00` plus `jobsh <node>` from a second
+`salloc -A "$ARR_CPU" -p cpu -n 1 -c 16 -t 04:00:00` plus `jobsh <node>` from a second
 window is the documented alternative if you want the allocation to outlive the terminal.
 
 **Re-pull AutoTPD+ immediately before B2 and do not reuse a cached copy.** It is a
@@ -712,7 +713,7 @@ nothing after it in the same block would run.
 **The aarch64 image, for the `gpu` partition:**
 
 ```bash
-interactive --nodes=1 -A "$ARR_GPU" -p gpu -t 01:00:00
+interactive -A "$ARR_GPU" -p gpu --gpus=1 -t 01:00:00
 ```
 
 ```bash
@@ -726,7 +727,7 @@ exit
 the data-build job run on:
 
 ```bash
-interactive --nodes=1 -A "$ARR_CPU" -p cpu -t 01:00:00
+interactive -A "$ARR_CPU" -p cpu -n 1 -c 16 -t 01:00:00
 ```
 
 ```bash
@@ -744,6 +745,18 @@ What each line is for:
 
 - **`-A` with the matching suffix**, because the account has to agree with the
   partition: `-gpu` reaches the GPU nodes and `-cpu` the CPU and fat ones.
+- **`--gpus=1`, and no `--nodes` or `-N`.** Two separate traps, both of which
+  quietly bill you for a whole node. `salloc` with no `--gpus` allocates **every
+  GPU on the node** — "A number of GPUs not specified. Allocating 4 per node for
+  a total of 4 GPUs", observed 2026-12-16 — and the Arrhenius scheduling page
+  says setting `-N` at all "will allocate the full node for you". An hour of
+  this build is then 4 GPU-hours instead of 1, and it waits for a whole free
+  node rather than a slice. **The build needs no GPU whatsoever**: `%test` only
+  asserts `torch.version.cuda`, which is a property of the wheel, so what the
+  `gpu` partition is for here is its aarch64 *architecture*. `--gpus=1` is the
+  smallest request that partition takes.
+- **`-n 1 -c 16` on the CPU side**, for the same reason: cores are billed
+  individually on a shared CPU node, and a bare `--nodes=1` books all 128.
 - **`--fakeroot`**, the unprivileged build. **Unverified on Arrhenius**: the
   documentation says Apptainer can build but does not say whether `--fakeroot`
   is permitted. If it is refused, try without it, and fall back to the native
@@ -1074,7 +1087,7 @@ you nothing about the schedule below.)
 GPU, which is what is being measured:
 
 ```bash
-interactive --nodes=1 -A "$ARR_GPU" -p gpu --gpus=1 -t 01:00:00
+interactive -A "$ARR_GPU" -p gpu --gpus=1 -t 01:00:00
 ```
 
 Then, inside it, build a subset, preprocess it, and time a single epoch:
@@ -1453,7 +1466,7 @@ default, but that extrapolation is unverified.
 To find it in one sitting:
 
 1. Grab an interactive GPU node:
-   `interactive --nodes=1 -A "$ARR_GPU" -p gpu --gpus=1 -t 01:00:00`
+   `interactive -A "$ARR_GPU" -p gpu --gpus=1 -t 01:00:00`
    An interactive session is the right place for a sweep that leaves the GPU
    idle between runs -- and on Arrhenius nothing terminates it for that, unlike
    on Berzelius.
@@ -1523,6 +1536,15 @@ consequences:
   for `warhead_scaffold`, which pools at most 8 interpreters. On the GPU side 16
   is just under one GPU's share of a 4-GPU, 72-core Grace node, so `--gpus=1`
   does not book the whole node's CPU and block the other three.
+
+**Two ways to be billed for a whole node without asking for one.** `salloc` and
+`interactive` allocate **every GPU on the node** when no `--gpus` is given — it
+says so when it happens: "A number of GPUs not specified. Allocating 4 per node
+for a total of 4 GPUs" — and setting `--nodes`/`-N` at all allocates the full
+node, per the scheduling page. Every `interactive` line in this document
+therefore names `--gpus=1` or `-n 1 -c 16`, and none names `-N`. A batch job is
+safe either way, since `submit.py` always emits `--gpus` for a GPU job and never
+emits `-N`.
 
 **Arrhenius documents no idle-GPU policy**, unlike Berzelius, where a job under
 90 W of moving-average power, or holding no GPU on a GPU node, is terminated and
