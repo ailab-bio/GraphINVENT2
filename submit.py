@@ -121,41 +121,48 @@ def render_slurm_script(params: dict) -> str:
     slurm = params["slurm"]
     job_dir = Path(params["job_dir"]).resolve()
 
-    if not slurm["account"]:
-        raise ValueError(
-            "slurm.account is unset, and SLURM rejects a job without one.\n"
-            "It is deliberately absent from this repository, which is public: an\n"
-            "account identifies a funded project. Put it in your shell instead --\n"
-            "`export NAISS_PROJECT=<your project>` in ~/.bashrc -- and pass it in.\n"
-            "`projinfo` prints it. Give the BASE string: Arrhenius requires a\n"
-            "`-gpu` or `-cpu` suffix and this script appends the one the job's\n"
-            "partition needs. See config/defaults.yaml."
-        )
-
     _check_walltime(slurm, job_dir)
 
     # THE PARTITION IS NOT OPTIONAL ON ARRHENIUS. `cpu` is the default, so a GPU
     # job that names no partition is placed on CPU nodes with no GPU; and the
-    # account suffix below has to agree with the partition, so the two are
-    # derived from one thing, the job's own `gpus`.
+    # account has to agree with the partition, so the two are derived from one
+    # thing, the job's own `gpus`.
     gpu_job = bool(slurm["gpus"])
     partition = slurm["partition"] or (
         slurm["partition_gpu"] if gpu_job else slurm["partition_cpu"]
     )
 
-    # THE ACCOUNT CARRIES THE PARTITION on Arrhenius: the string must end in
-    # `-gpu` to reach the GPU nodes and `-cpu` to reach the CPU and fat ones, so
-    # `account` holds the base and the suffix is appended here. A value that
-    # already carries either suffix is used as it stands, which is what makes an
-    # explicit per-experiment override still work -- and what lets the Berzelius
-    # variant, where one account serves both partitions, set the whole string.
+    # THE ACCOUNT CARRIES THE PARTITION on Arrhenius: it must end in `-gpu` to
+    # reach the GPU nodes and `-cpu` to reach the CPU and fat ones. Two ways to
+    # supply it, in this order:
     #
-    # This derivation existed until 2026-12-15, was deleted with the Arrhenius
-    # target, and is back with it. The difference is that it is now keyed off
-    # the same `gpus` the partition is, so the two cannot disagree.
-    account = slurm["account"]
-    if not account.endswith(("-gpu", "-cpu")):
-        account = f"{account}-gpu" if gpu_job else f"{account}-cpu"
+    #   1. `account_gpu` / `account_cpu`, the whole strings, which is what a
+    #      user who keeps both in their shell already has. Preferred, because
+    #      nothing is derived: the string submitted is the string they maintain.
+    #   2. `account`, the base, with the suffix appended here. A base that
+    #      already ends in either suffix is used as it stands, which is what
+    #      lets the Berzelius variant -- one account for both partitions -- set
+    #      the whole string.
+    #
+    # Keyed off the same `gpus` as the partition, so the two cannot disagree.
+    account = (slurm.get("account_gpu") if gpu_job else slurm.get("account_cpu")) or ""
+    if not account:
+        account = slurm["account"] or ""
+        if account and not account.endswith(("-gpu", "-cpu")):
+            account = f"{account}-gpu" if gpu_job else f"{account}-cpu"
+    if not account:
+        wanted = "account_gpu" if gpu_job else "account_cpu"
+        var = "ARR_GPU" if gpu_job else "ARR_CPU"
+        raise ValueError(
+            f"No SLURM account for this job, and SLURM rejects a job without one.\n"
+            f"This is a {'GPU' if gpu_job else 'CPU'} job, so it needs "
+            f"slurm.{wanted} or slurm.account.\n"
+            "Both are deliberately absent from this repository, which is public: an\n"
+            "account identifies a funded allocation. Put them in your shell --\n"
+            f"`export {var}=<project>-{'gpu' if gpu_job else 'cpu'}` in ~/.bashrc, or\n"
+            "`export NAISS_PROJECT=<project>` for the base, which this script then\n"
+            "suffixes per partition. `projinfo` prints them. See config/defaults.yaml."
+        )
 
     extra = []
     if partition:

@@ -4,20 +4,19 @@
 #
 # Submit it from $GI2_ROOT, after `source scripts/cluster-env.sh`:
 #
-#   GRAPHINVENT_SIF=$GI2_SIF_GPU sbatch -A "${NAISS_PROJECT}-gpu" \
-#       scripts/cluster_selftest.sbatch
+#   GRAPHINVENT_SIF=$GI2_SIF_GPU sbatch -A "$ARR_GPU" scripts/cluster_selftest.sbatch
 #
 # or, against a native venv instead of the image:
 #
-#   sbatch -A "${NAISS_PROJECT}-gpu" scripts/cluster_selftest.sbatch
+#   sbatch -A "$ARR_GPU" scripts/cluster_selftest.sbatch
 #
-# THE `-gpu` SUFFIX IS NOT OPTIONAL on Arrhenius: the GPU nodes are charged to
+# THE GPU ACCOUNT, NOT THE CPU ONE: Arrhenius charges the GPU nodes to
 # <project>-gpu and the CPU and fat nodes to <project>-cpu, and the account has
-# to agree with the partition. `submit.py` appends it for a rendered job; here
-# you pass it, because the account comes from the command line rather than from
-# this file -- it identifies a funded allocation and this repository is public.
-# Everything else matches the slurm: block in config/defaults.yaml; edit both
-# together.
+# to agree with the partition. `$ARR_GPU` holds that whole string (RUN.md step
+# A1); `"${NAISS_PROJECT}-gpu"` is the same thing if you keep only the base.
+# Either way it comes from the command line rather than from this file, because
+# it identifies a funded allocation and this repository is public. Everything
+# else matches the slurm: block in config/defaults.yaml; edit both together.
 #
 # WHAT THIS PROVES, and the reason to run it before anything expensive: the
 # account is chargeable, the image exists and its imports work on the GPU

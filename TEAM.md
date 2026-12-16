@@ -64,17 +64,20 @@ partition is aarch64 (4 × GH200 with Arm Grace, 72 cores) and `cpu` and `fat` a
 128 cores). Everything trained runs on `gpu`, every `preprocess` job on `cpu`, and one container
 image cannot serve both. Berzelius has its own section in `RUN.md`; skip it unless you run there.
 
-Two Arrhenius conventions reach past the `slurm:` block and into what you type:
+Three Arrhenius conventions reach past the `slurm:` block and into what you type:
 
 - **The account carries the partition.** `<project>-gpu` for the GPU nodes, `<project>-cpu` for the
-  CPU and fat ones, and a submission with no `-A` is rejected. You put the **base** project in
-  `$NAISS_PROJECT` and `submit.py` appends the suffix each job needs — so the only way to get it
-  wrong is to put a suffix in the variable, which `scripts/cluster-env.sh` refuses.
+  CPU and fat ones, and a submission with no `-A` is rejected. Keep both whole strings in `$ARR_GPU`
+  and `$ARR_CPU` — what `submit.py` renders is then exactly what you maintain — or keep the base in
+  `$NAISS_PROJECT` and let it append the suffix each job needs.
+- **The storage project need not be the project your jobs charge.** Nothing derives a path from an
+  account: `$GI2_DATA` is set directly, and it is as likely to be a shared group directory as a
+  per-user one.
 - **`cpu` is the default partition.** A GPU job that names no partition does not fail; it lands on
   CPU nodes with no GPU, where `device: cuda` raises inside an allocation. `submit.py` always emits
   `-p`.
 
-`RUN.md` Step 1 sets up the five `~/.bashrc` variables everything else is written in terms of, and
+`RUN.md` Step 1 sets up the `~/.bashrc` accounts and paths everything else is written in terms of, and
 Step 3 is the only step that branches on the machine; everything else is values in
 `config/defaults.yaml`, whose comments carry both clusters' sets.
 

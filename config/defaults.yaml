@@ -450,13 +450,26 @@ slurm:
   # Give THE BASE STRING, with no `-gpu` or `-cpu` suffix: submit.py appends the
   # one the partition requires, since a job cannot charge the GPU account and
   # run on a CPU node. A value that already carries a suffix is left as it
-  # stands, so an explicit override still works. The same string is also the
-  # project storage directory name here, unlike on Berzelius, where account and
-  # directory differ.
+  # stands, so an explicit override still works. `account_gpu` and `account_cpu`
+  # below are the alternative, and they win when set.
+  #
+  # DO NOT DERIVE A PATH FROM THIS. An Arrhenius project name is also a
+  # directory name under /nobackup/proj/disk, but the compute allocation and the
+  # storage allocation can be DIFFERENT projects, and data is often in a shared
+  # subdirectory rather than under $USER. `$GI2_DATA` is its own value for that
+  # reason; see RUN.md step A1.
   #
   # An unset variable resolves to null, so a laptop behaves as before and
   # submit.py raises its named error instead of rendering `#SBATCH -A `.
   account: ${NAISS_PROJECT}
+
+  # THE WHOLE STRINGS, ONE PER PARTITION, AND THESE WIN over `account` above.
+  # Set them if you keep both accounts in your shell: nothing is derived, so
+  # what reaches `#SBATCH -A` is exactly what you maintain. Leave them null to
+  # have submit.py suffix the base instead. Either way the account has to agree
+  # with the partition, and submit.py picks from the job's own `gpus`.
+  account_gpu: ${ARR_GPU}
+  account_cpu: ${ARR_CPU}
 
   # OPTIONAL override, normally null: submit.py picks from the pair below.
   partition: null

@@ -5,15 +5,17 @@
 # Submit it from $GI2_ROOT, after `source scripts/cluster-env.sh`:
 #
 #   mkdir -p logs
-#   sbatch -A "${NAISS_PROJECT}-cpu" scripts/fetch-and-build-data.sbatch
+#   sbatch -A "$ARR_CPU" scripts/fetch-and-build-data.sbatch
 #
 # `mkdir -p logs` FIRST: sbatch resolves the -o and -e paths before the script
 # runs, so a missing directory means the job's output goes nowhere.
 #
-# THE `-cpu` SUFFIX IS MANDATORY: Arrhenius charges the CPU and fat nodes to
+# THE CPU ACCOUNT, NOT THE GPU ONE: Arrhenius charges the CPU and fat nodes to
 # <project>-cpu and the GPU nodes to <project>-gpu, and the account has to agree
-# with the partition. It comes from the command line rather than from this file,
-# because it identifies a funded allocation and this repository is public.
+# with the partition. `$ARR_CPU` holds that whole string (RUN.md step A1);
+# `"${NAISS_PROJECT}-cpu"` is the same thing if you keep only the base. Either
+# way it comes from the command line rather than from this file, because it
+# identifies a funded allocation and this repository is public.
 #
 # ON THE `cpu` PARTITION, which is also where the right architecture is: `cpu`
 # and `fat` are x86-64 AMD Turin while `gpu` is aarch64 Grace, so this job runs

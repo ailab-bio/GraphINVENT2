@@ -65,12 +65,11 @@ was the target between 2026-12-15 and 2026-12-16 and is now the documented varia
 handling deleted with Arrhenius then has returned with it.
 
 **The account carries the partition.** Arrhenius requires `<project>-gpu` for the GPU nodes and
-`<project>-cpu` for the CPU and fat ones, and rejects a submission with no `-A` at all. So
-`slurm.account` holds the **base** string, read from `$NAISS_PROJECT`, and `submit.py` appends the
-suffix the job's partition needs. A string already ending in either is used as it stands, which is
-how the Berzelius variant sets one account for both partitions. That base string is also the project
-storage directory name here, unlike on Berzelius, where account and directory are different
-strings.
+`<project>-cpu` for the CPU and fat ones, and rejects a submission with no `-A` at all. Two keys
+supply them and the first wins: `slurm.account_gpu` / `slurm.account_cpu`, the whole strings read
+from `$ARR_GPU` and `$ARR_CPU`, or `slurm.account`, the base from `$NAISS_PROJECT`, which
+`submit.py` suffixes per job. A base already ending in either suffix is used as it stands, which is
+how the Berzelius variant sets one account for both partitions.
 
 **Three allocations, granted and reported separately** by `projinfo`: GPU-hours, CPU core-hours and
 storage, **per month**, so an unspent month does not roll over. A `gpus: 0` job spends the CPU
@@ -130,12 +129,14 @@ correct inside it is decided by the architecture it was built on.
   `if cluster == "arrhenius"`, stop. A key may legitimately be null on one cluster and set on
   another: `partition`, `reservation` and `constraint` all are, and no `#SBATCH` line is written
   for a null one, because a Berzelius GPU job names no partition while an Arrhenius one must.
-  **Four things are derived from the job's own `gpus` rather than from a cluster name**, and that
+  **Four things are chosen from the job's own `gpus` rather than from a cluster name**, and that
   is the pattern to follow for anything similar: the partition (`partition_gpu` / `partition_cpu`),
-  the account suffix (`-gpu` / `-cpu` on Arrhenius, nothing where the account is already whole),
-  the image (`container_gpu` / `container_cpu`, because the two partitions are two architectures),
-  and whether `--nv` and `constraint` are emitted at all — a CPU node has no NVIDIA driver to bind
-  and matches no GPU feature, and a CPU job carrying `-C thin` pends forever rather than failing.
+  the account (`account_gpu` / `account_cpu`, or the `-gpu` / `-cpu` suffix appended to a base
+  `account`), the image (`container_gpu` / `container_cpu`, because the two partitions are two
+  architectures), and whether `--nv` and `constraint` are emitted at all — a CPU node has no NVIDIA
+  driver to bind and matches no GPU feature, and a CPU job carrying `-C thin` pends forever rather
+  than failing. Each pair takes precedence over its single-value form, so an explicit `account` or
+  `container` still overrides.
   `container` is the explicit override of that pair and is the same shape of key: an image path on
   a cluster, null on the laptop, where the rendered `run.sbatch` runs the interpreter that rendered
   it instead. Where the external tools
@@ -156,19 +157,21 @@ correct inside it is decided by the architecture it was built on.
   directories have small quotas — 30 GiB on Arrhenius, and it cannot be raised — and data belongs on
   project storage, so the `data/` and `experiments/` roots are configurable and never hard-coded. A
   project name identifies a funded allocation and this repository is public: it appears in no
-  committed file. **Five variables carry every per-person path, and all five live in the user's
-  `~/.bashrc`** (`RUN.md` step A1): `NAISS_PROJECT`, which is cluster-wide rather than specific to
-  this repository and holds the **base** project with no partition suffix, and `GI2_DATA`,
-  `GI2_ROOT`, `GI2_SIF_GPU` and `GI2_SIF_CPU`, which are this project's and are named so they
-  cannot collide with another project's roots in the same file. `scripts/cluster-env.sh` **checks**
-  them rather than deriving them, refuses a project that already carries a `-gpu` or `-cpu` suffix,
-  and refuses to proceed outside `/nobackup`. It derived the paths per session until 2026-12-16,
-  which left them unexpanded in any shell that had not sourced it. All 17 experiments hard-coded an
-  account until 2026-12-15.
+  committed file. **Every per-person value lives in the user's `~/.bashrc`** (`RUN.md` step A1): the
+  accounts, as `ARR_GPU` and `ARR_CPU` (the whole strings, one per partition) or as `NAISS_PROJECT`
+  (the base, which `submit.py` suffixes per job), and the paths `GI2_DATA`, `GI2_ROOT`,
+  `GI2_SIF_GPU` and `GI2_SIF_CPU`, named so they cannot collide with another project's roots in the
+  same file. **THE STORAGE PROJECT NEED NOT BE THE PROJECT THE JOBS CHARGE**, and a group's data is
+  as likely to sit in a shared subdirectory as under `$USER`, so `GI2_DATA` is set directly and
+  nothing derives a path from an account. This document claimed the account doubled as the directory
+  name until 2026-12-16, which is true of an Arrhenius project in general and false of any particular
+  setup. `scripts/cluster-env.sh` **checks** these rather than deriving them, accepts either account
+  route, collapses repeated slashes in the paths, and refuses to proceed outside `/nobackup`. All 17
+  experiments hard-coded an account until 2026-12-15.
   **A `${VAR}` in any config value is expanded from the environment**, which is what makes that
-  promise keepable rather than aspirational: `config/defaults.yaml` ships `account: ${NAISS_PROJECT}`
-  and the two `container_*` keys as `${GI2_SIF_GPU}` and `${GI2_SIF_CPU}`, so nobody edits a tracked
-  file to run on a cluster. Until 2026-12-16 there was no expansion at all and `RUN.md` told the
+  promise keepable rather than aspirational: `config/defaults.yaml` ships `account_gpu: ${ARR_GPU}`,
+  `account_cpu: ${ARR_CPU}`, `account: ${NAISS_PROJECT}` and the two `container_*` keys as
+  `${GI2_SIF_GPU}` and `${GI2_SIF_CPU}`, so nobody edits a tracked file to run on a cluster. Until 2026-12-16 there was no expansion at all and `RUN.md` told the
   reader to write the account into `config/defaults.yaml`, two paragraphs above a warning not to
   commit it. **An unset variable resolves the value to null**, not to an empty string and not to the
   literal, so the laptop behaves exactly as before — `slurm.account` is null there and `submit.py`

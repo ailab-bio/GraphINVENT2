@@ -538,8 +538,15 @@ class TestEnvironmentExpansion:
 
         return _read_yaml(_REPO / "config/defaults.yaml")
 
-    def _set_env(self, monkeypatch):
-        monkeypatch.setenv("NAISS_PROJECT", "naiss-test-1")
+    def _set_env(self, monkeypatch, accounts="base"):
+        monkeypatch.delenv("ARR_GPU", raising=False)
+        monkeypatch.delenv("ARR_CPU", raising=False)
+        monkeypatch.delenv("NAISS_PROJECT", raising=False)
+        if accounts in ("base", "both"):
+            monkeypatch.setenv("NAISS_PROJECT", "naiss-test-1")
+        if accounts in ("pair", "both"):
+            monkeypatch.setenv("ARR_GPU", "naiss-pair-9-gpu")
+            monkeypatch.setenv("ARR_CPU", "naiss-pair-9-cpu")
         monkeypatch.setenv("GI2_SIF_GPU", "/nobackup/x/me/gi2-aarch64.sif")
         monkeypatch.setenv("GI2_SIF_CPU", "/nobackup/x/me/gi2-x86_64.sif")
 
@@ -551,10 +558,12 @@ class TestEnvironmentExpansion:
         return submit.render_slurm_script(config.resolve(_REPO / job))
 
     def test_unset_resolves_to_none_not_empty_and_not_literal(self, monkeypatch):
-        for var in ("NAISS_PROJECT", "GI2_SIF_GPU", "GI2_SIF_CPU"):
+        for var in ("NAISS_PROJECT", "ARR_GPU", "ARR_CPU", "GI2_SIF_GPU", "GI2_SIF_CPU"):
             monkeypatch.delenv(var, raising=False)
         slurm = self._defaults()["slurm"]
         assert slurm["account"] is None
+        assert slurm["account_gpu"] is None
+        assert slurm["account_cpu"] is None
         assert slurm["container_gpu"] is None
         assert slurm["container_cpu"] is None
 
@@ -576,12 +585,18 @@ class TestEnvironmentExpansion:
         assert "#SBATCH -A naiss-test-1-gpu" in script
 
     def test_account_unset_still_raises_rather_than_rendering(self, monkeypatch):
-        monkeypatch.delenv("NAISS_PROJECT", raising=False)
+        """
+        A laptop sets none of the three account variables, so the guard has to
+        fire there rather than rendering `#SBATCH -A ` and letting sbatch reject
+        the job after the preprocess job in the chain has run.
+        """
+        for var in ("NAISS_PROJECT", "ARR_GPU", "ARR_CPU"):
+            monkeypatch.delenv(var, raising=False)
         sys.path.insert(0, str(_REPO))
         import submit
         from parameters import config
 
-        with pytest.raises(ValueError, match="slurm.account is unset"):
+        with pytest.raises(ValueError, match="No SLURM account for this job"):
             submit.render_slurm_script(config.resolve(_REPO / self._GPU_JOB))
 
     def test_the_account_suffix_follows_the_partition(self, monkeypatch):
@@ -624,3 +639,34 @@ class TestEnvironmentExpansion:
         # the cpu partition has no driver to bind.
         assert "apptainer exec --nv" in gpu
         assert "--nv" not in cpu
+
+    def test_the_explicit_account_pair_wins_over_the_base(self, monkeypatch):
+        """
+        `ARR_GPU` and `ARR_CPU` hold the whole strings, which is what a user who
+        keeps both accounts in their shell already has. Nothing is derived from
+        them, so what reaches `#SBATCH -A` is what they maintain.
+        """
+        self._set_env(monkeypatch, accounts="both")
+        gpu, cpu = self._render(self._GPU_JOB), self._render(self._CPU_JOB)
+        assert "#SBATCH -A naiss-pair-9-gpu" in gpu
+        assert "#SBATCH -A naiss-pair-9-cpu" in cpu
+        # The base is set too, and must not have been used.
+        assert "naiss-test-1" not in gpu and "naiss-test-1" not in cpu
+
+    def test_the_pair_alone_is_enough(self, monkeypatch):
+        """A user may keep only the two whole strings and no base at all."""
+        self._set_env(monkeypatch, accounts="pair")
+        assert self._defaults()["slurm"]["account"] is None
+        assert "#SBATCH -A naiss-pair-9-gpu" in self._render(self._GPU_JOB)
+        assert "#SBATCH -A naiss-pair-9-cpu" in self._render(self._CPU_JOB)
+
+    def test_no_account_at_all_names_the_variable_for_this_job_type(self, monkeypatch):
+        """
+        The error has to name the right one of the two accounts: a CPU job
+        cannot be fixed by setting the GPU one.
+        """
+        self._set_env(monkeypatch, accounts="none")
+        with pytest.raises(ValueError, match="ARR_CPU"):
+            self._render(self._CPU_JOB)
+        with pytest.raises(ValueError, match="ARR_GPU"):
+            self._render(self._GPU_JOB)

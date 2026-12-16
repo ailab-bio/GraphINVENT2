@@ -31,10 +31,12 @@ later on a quota rather than immediately, and an image under `$HOME` is refused 
 | A6 | Run one tutorial job through SLURM | a `metrics.json` appears | [Step 6](#step-6-run-one-development-job-through-slurm) |
 | A7 | **Measure one epoch on the GPU** and update the anchors | `scripts/estimate-walltime.py` numbers come from your hardware | [Step 7](#step-7-measure-one-epoch-on-the-gpu-before-trusting-any-walltime) |
 
-**A1 is where every path in this document comes from.** The five variables it writes into
-`~/.bashrc` — `NAISS_PROJECT`, `GI2_DATA`, `GI2_ROOT`, `GI2_SIF_GPU`, `GI2_SIF_CPU` — are what the
-rest of the checklist, the self-test, the data job and `config/defaults.yaml` read. Nothing below
-names a literal path, and no file in the repository holds your project.
+**A1 is where every path and account in this document comes from.** The variables it writes into
+`~/.bashrc` — `ARR_GPU` and `ARR_CPU` (or `NAISS_PROJECT`), plus `GI2_DATA`, `GI2_ROOT`,
+`GI2_SIF_GPU` and `GI2_SIF_CPU` — are what the rest of the checklist, the self-test, the data job and
+`config/defaults.yaml` read. Nothing below names a literal path, and no file in the repository holds
+your project. **The storage project need not be the project your jobs charge**, so `GI2_DATA` is set
+directly rather than derived from an account.
 
 **A3 builds two images because Arrhenius is two architectures**: `gpu` is aarch64 (GH200 with Arm
 Grace) and `cpu` and `fat` are x86-64 (AMD Turin), so an image built for one will not run on the
@@ -67,7 +69,7 @@ splitter and the ensemble are both untested there.
 **Section B is all CPU work; none of it wants a GPU.** Either run it as one job:
 
 ```bash
-mkdir -p logs && sbatch -A "${NAISS_PROJECT}-cpu" scripts/fetch-and-build-data.sbatch
+mkdir -p logs && sbatch -A "$ARR_CPU" scripts/fetch-and-build-data.sbatch
 ```
 
 which is B1, B2, B4 and B5 in order on the `cpu` partition, asking for 4 hours — see [the data
@@ -87,13 +89,14 @@ since the counts each build prints are what you are checking:
 **The interactive CPU session, for B2 and B4:**
 
 ```bash
-interactive --nodes=1 -A "${NAISS_PROJECT}-cpu" -p cpu -t 04:00:00
+interactive --nodes=1 -A "$ARR_CPU" -p cpu -t 04:00:00
 ```
 
-**The `-cpu` suffix and the `cpu` partition go together**: Arrhenius charges the CPU and fat nodes
-to `<project>-cpu` and the GPU nodes to `<project>-gpu`, and the account has to agree with the
-partition. No `--gpus` and no `-C`: this is parsing and file writing, the `cpu` partition is
-x86-64, and the documentation names no node features. Arrhenius defaults a job to **2 hours**, so
+**`$ARR_CPU` and `-p cpu` go together**: Arrhenius charges the CPU and fat nodes to
+`<project>-cpu` and the GPU nodes to `<project>-gpu`, and the account has to agree with the
+partition. (`"${NAISS_PROJECT}-cpu"` is the same string if you keep only the base.) No `--gpus` and
+no `-C`: this is parsing and file writing, the `cpu` partition is x86-64, and the documentation
+names no node features. Arrhenius defaults a job to **2 hours**, so
 `-t` is set explicitly. Once inside, `gi2`, and prefix each command with the **x86-64** image if you
 are on the container route:
 
@@ -101,7 +104,7 @@ are on the container route:
 apptainer exec -B "$GI2_ROOT" "$GI2_SIF_CPU" python scripts/check-kekulization.py
 ```
 
-`salloc --nodes=1 -A "${NAISS_PROJECT}-cpu" -p cpu -t 04:00:00` plus `jobsh <node>` from a second
+`salloc --nodes=1 -A "$ARR_CPU" -p cpu -t 04:00:00` plus `jobsh <node>` from a second
 window is the documented alternative if you want the allocation to outlive the terminal.
 
 **Re-pull AutoTPD+ immediately before B2 and do not reuse a cached copy.** It is a
@@ -116,7 +119,7 @@ files are not.
 ```bash
 gi2                      # cd "$GI2_ROOT" && source scripts/cluster-env.sh
 mkdir -p logs            # sbatch resolves -o before the script runs
-sbatch -A "${NAISS_PROJECT}-cpu" scripts/fetch-and-build-data.sbatch
+sbatch -A "$ARR_CPU" scripts/fetch-and-build-data.sbatch
 squeue -u "$USER"
 ```
 
@@ -514,22 +517,29 @@ Four consequences, the first being the one to act on:
 - **Apptainer refuses to run an image stored under `$HOME`**, so the images
   belong on project storage regardless of quota.
 
-### One string, and one suffix to get right
+### Two accounts, and a storage project that need not match either
 
-Arrhenius is simpler than Berzelius here: `projinfo` prints the project, and
-**the same string is the directory name** under `/nobackup/proj/disk`. There is
-no second string to confuse it with.
+**The GPU nodes are charged to `<project>-gpu` and the CPU and fat nodes to
+`<project>-cpu`.** The account has to agree with the partition the job asks for,
+and a submission with no `-A` is rejected outright. Supply them either way:
 
-What does trip people is the **partition suffix**. The GPU nodes are charged to
-`<project>-gpu` and the CPU and fat nodes to `<project>-cpu`, the account must
-agree with the partition the job asks for, and a submission with no `-A` is
-rejected outright. So `$NAISS_PROJECT` holds the **base** string and `submit.py`
-appends the suffix each job needs, from the same `gpus` value it picks the
-partition from. `scripts/cluster-env.sh` refuses a base that already carries a
-suffix, because that would send every job to one partition's account.
+- **`$ARR_GPU` and `$ARR_CPU`**, the two whole strings. Nothing is derived, so
+  what reaches `#SBATCH -A` is what you maintain. This is what `config/defaults.yaml`
+  reads into `slurm.account_gpu` and `slurm.account_cpu`, and it wins when set.
+- **or `$NAISS_PROJECT`**, the base with no suffix, which `submit.py` suffixes
+  per job from the same `gpus` value it picks the partition from.
+  `scripts/cluster-env.sh` refuses a base that already carries a suffix, since
+  that would send every job to one partition's account.
 
-**It appears nowhere in this repository**, which is public: a project name
-identifies a funded allocation. It is read from your shell.
+**Do not derive a storage path from any of them.** An Arrhenius project name is
+also a directory name under `/nobackup/proj/disk`, which makes it tempting — but
+**the compute allocation and the storage allocation can be different projects**,
+and a group often keeps its data in a shared subdirectory rather than under
+`$USER`. `$GI2_DATA` is therefore its own value, set directly, and nothing in
+the code builds it from an account.
+
+**None of these appears in this repository**, which is public: a project name
+identifies a funded allocation. All are read from your shell.
 
 ---
 
@@ -544,39 +554,43 @@ password plus two-factor. A EuroHPC allocation logs in through the EFP SSH CA
 instead. `tl.hpc.arrhenius.naiss.se` is the ThinLinc server if you want a
 desktop.
 
-### The one string only you know
+### What only you know
 
 ```bash
-projinfo          # the project to charge, and the name of your storage directory
+projinfo          # the projects you can charge, and their directory names
 storagequota      # how much room you have -- in BYTES AND IN FILES
+ls /nobackup/proj/disk    # which storage project this work should live under
 ```
 
-`projinfo` prints the base project. Jobs charge `<project>-gpu` or
-`<project>-cpu` depending on the partition, and `submit.py` appends whichever a
-job needs, so the base is the only thing you ever type.
+Two things come out of that, and **they need not be the same project**: the
+compute allocation your jobs charge, and the storage allocation your data lives
+in. Jobs charge `<project>-gpu` or `<project>-cpu` depending on the partition.
 
-### Five variables for the .bashrc
+### The accounts and paths, into .bashrc
 
-Paste these two blocks. Each appends to a file and nothing more, and each has a
-`grep` guard, so pasting twice is safe and an existing `NAISS_PROJECT` from
-another project of yours is left alone. The quoted heredoc marker is what keeps
-`$NAISS_PROJECT` and `$USER` **unexpanded** in the file, so they resolve in each
-new shell rather than being frozen now:
+Paste these two blocks. Each only appends to a file, and each has a `grep` guard,
+so pasting twice is safe and anything you already have is left alone. The quoted
+heredoc marker keeps `$GI2_DATA` **unexpanded** in the file, so the paths built
+from it resolve in each new shell rather than being frozen now:
 
 ```bash
-grep -q 'NAISS_PROJECT=' ~/.bashrc || cat >> ~/.bashrc <<'EOF'
+grep -q 'ARR_GPU=' ~/.bashrc || cat >> ~/.bashrc <<'EOF'
 
-# --- Arrhenius: shared by every project of yours on this cluster -----------
-# The BASE project, with no -gpu or -cpu suffix: submit.py appends the one each
-# job's partition requires. `projinfo` prints it, and it is also the directory
-# name under /nobackup/proj/disk.
-export NAISS_PROJECT=CHANGEME_project_from_projinfo
+# --- Arrhenius accounts: what each partition charges ------------------------
+# The whole strings, one per partition: `sbatch -A` needs the suffix to agree
+# with the partition, and submit.py reads these straight through. `projinfo`
+# prints the project they are built from.
+export ARR_GPU=CHANGEME_project-gpu      # the gpu partition
+export ARR_CPU=CHANGEME_project-cpu      # the cpu and fat partitions
 EOF
 
 grep -q 'GI2_ROOT' ~/.bashrc || cat >> ~/.bashrc <<'EOF'
 
-# --- GraphINVENT2 ----------------------------------------------------------
-export GI2_DATA=/nobackup/proj/disk/$NAISS_PROJECT/$USER  # everything lives here
+# --- GraphINVENT2 -----------------------------------------------------------
+# Where everything lives. SET THIS DIRECTLY: it is a STORAGE project, which need
+# not be the project the jobs charge, and a shared subdirectory is as valid as a
+# per-user one. Shape: /nobackup/proj/disk/<storage project>/<whatever you use>
+export GI2_DATA=CHANGEME_absolute_path_under_nobackup
 export GI2_ROOT=$GI2_DATA/GraphINVENT2                    # the clone
 
 # TWO IMAGES, because the two partitions are two architectures: gpu is aarch64
@@ -590,51 +604,55 @@ alias gi2='cd "$GI2_ROOT" && source scripts/cluster-env.sh'
 EOF
 ```
 
-Now replace the `CHANGEME_project_from_projinfo` placeholder in `~/.bashrc` with
-your real project — `scripts/cluster-env.sh` refuses to proceed while it
-survives, so a forgotten one fails at the next step rather than at submission —
-then **paste this on its own**, since it replaces the shell and nothing after it
-in the same block would run:
+Replace the three `CHANGEME_*` placeholders with your real values —
+`scripts/cluster-env.sh` refuses to proceed while any survives, so a forgotten
+one fails at the next step rather than at submission — then **paste this on its
+own**, since it replaces the shell and nothing after it in the same block would
+run:
 
 ```bash
 exec bash -l
 ```
+
+**If you keep only the base project** — `export NAISS_PROJECT=<project>`, with no
+suffix — that works too: `submit.py` appends `-gpu` or `-cpu` per job. Set either
+the pair or the base; the pair wins when both are set, and
+`scripts/cluster-env.sh` checks that one route is complete.
 
 - **MY TIME:** 8 minutes
 - **WALL CLOCK:** immediate
 - **DEPENDS ON:** nothing
 - **CHECK BEFORE CONTINUING:**
   ```bash
-  echo "$NAISS_PROJECT | $GI2_ROOT | $GI2_SIF_GPU | $GI2_SIF_CPU"
+  echo "$ARR_GPU | $ARR_CPU | $GI2_ROOT | $GI2_SIF_GPU | $GI2_SIF_CPU"
   ```
-  Four non-empty values, the project carrying **no** `-gpu` or `-cpu` suffix,
-  and the three paths under `/nobackup/proj/disk/<your project>/<you>`. And
-  `storagequota` reports room in **both** columns: budget tens of GB for a
-  drug-like dataset and about 7 GB for the combined PROTAC corpus once
-  preprocessed, and remember that the FILE count is the quota that usually runs
-  out first. [Storage](#storage-and-the-data-root) has the arithmetic.
+  Five non-empty values: two accounts differing only in their `-gpu` / `-cpu`
+  suffix, and three paths under `/nobackup`. And `storagequota` reports room in
+  **both** columns — budget tens of GB for a drug-like dataset and about 7 GB
+  for the combined PROTAC corpus once preprocessed, and remember that the FILE
+  count is the quota that usually runs out first.
+  [Storage](#storage-and-the-data-root) has the arithmetic.
 - **IF IT FAILED:** a placeholder left unedited shows up as `CHANGEME_` in the
-  output. A project ending in `-gpu` or `-cpu` is the base string with a suffix
-  already on it — drop the suffix. No project directory at all means no
-  allocation on project storage, and nothing below works; a GPU allocation, a
-  CPU allocation and a storage allocation are three separate things and this
+  output. Two accounts that differ by more than the suffix are two different
+  projects — check which one has the GPU hours. No storage directory at all
+  means no allocation to write into, and nothing below works; a GPU allocation,
+  a CPU allocation and a storage allocation are three separate grants and this
   project needs all three.
 
-**Why these five, and why in `~/.bashrc`.** `NAISS_PROJECT` is cluster-wide, so
-if you run anything else on Arrhenius you may already have it; the four `GI2_*`
-are this project's, named so they cannot collide with another project's roots in
-the same file. They live in `~/.bashrc` rather than being derived per session
-because three things outside your terminal read them: `sbatch` copies your
-environment into the batch job, `config/defaults.yaml` expands the `${...}`
-values when a config layer is read, and `scripts/fetch-and-build-data.sbatch`
-picks its interpreter from `$GI2_SIF_CPU`. Variables that existed only in sourced
-sessions would make all three depend on remembering to source.
+**Why these live in `~/.bashrc` rather than being derived per session.** Three
+things outside your terminal read them: `sbatch` copies your environment into the
+batch job, `config/defaults.yaml` expands the `${...}` values when a config layer
+is read, and `scripts/fetch-and-build-data.sbatch` picks its interpreter from
+`$GI2_SIF_CPU`. Variables that existed only in sourced sessions would make all
+three depend on remembering to source. The `GI2_*` names are this project's, so
+they cannot collide with another project's roots in the same file.
 
 **Nothing per-person is edited into a tracked file.** This repository is public
 and a project name identifies a funded allocation, so `config/defaults.yaml`
-ships `account: ${NAISS_PROJECT}` and the two `container_*` keys as
-`${GI2_SIF_GPU}` / `${GI2_SIF_CPU}` and reads all three from your shell. On a
-laptop, where none is set, each resolves to null.
+ships `account_gpu: ${ARR_GPU}`, `account_cpu: ${ARR_CPU}`,
+`account: ${NAISS_PROJECT}` and the two `container_*` keys as `${GI2_SIF_GPU}` /
+`${GI2_SIF_CPU}`, and reads every one of them from your shell. On a laptop, where
+none is set, each resolves to null.
 
 ---
 
@@ -686,7 +704,7 @@ nothing after it in the same block would run.
 **The aarch64 image, for the `gpu` partition:**
 
 ```bash
-interactive --nodes=1 -A "${NAISS_PROJECT}-gpu" -p gpu -t 01:00:00
+interactive --nodes=1 -A "$ARR_GPU" -p gpu -t 01:00:00
 ```
 
 ```bash
@@ -700,7 +718,7 @@ exit
 the data-build job run on:
 
 ```bash
-interactive --nodes=1 -A "${NAISS_PROJECT}-cpu" -p cpu -t 01:00:00
+interactive --nodes=1 -A "$ARR_CPU" -p cpu -t 01:00:00
 ```
 
 ```bash
@@ -861,13 +879,15 @@ documentation-derived. No image has been built anywhere; see TODO 102.*
 is public, and an account identifies a funded project, so the instruction and
 the warning underneath it contradicted each other.
 
-All three values are read from your environment instead. `config/defaults.yaml`
+Every value is read from your environment instead. `config/defaults.yaml`
 ships:
 
 ```yaml
 slurm:
-  account: ${NAISS_PROJECT}         # from ~/.bashrc, Step 1. The BASE string:
-                                    # submit.py appends -gpu or -cpu.
+  account_gpu: ${ARR_GPU}           # from ~/.bashrc, Step 1. Whole strings,
+  account_cpu: ${ARR_CPU}           # one per partition. These win when set.
+  account: ${NAISS_PROJECT}         # or the BASE string, which submit.py
+                                    # suffixes -gpu / -cpu per job.
   container_gpu: ${GI2_SIF_GPU}     # aarch64, for the gpu partition
   container_cpu: ${GI2_SIF_CPU}     # x86-64, for the cpu partition
 ```
@@ -937,7 +957,7 @@ rest of the `slurm:` block.
 ## Step 5: submit the self-test
 
 ```bash
-GRAPHINVENT_SIF="$GI2_SIF_GPU" sbatch -A "${NAISS_PROJECT}-gpu" \
+GRAPHINVENT_SIF="$GI2_SIF_GPU" sbatch -A "$ARR_GPU" \
     scripts/cluster_selftest.sbatch
 squeue -u "$USER"
 ```
@@ -1046,7 +1066,7 @@ you nothing about the schedule below.)
 GPU, which is what is being measured:
 
 ```bash
-interactive --nodes=1 -A "${NAISS_PROJECT}-gpu" -p gpu --gpus=1 -t 01:00:00
+interactive --nodes=1 -A "$ARR_GPU" -p gpu --gpus=1 -t 01:00:00
 ```
 
 Then, inside it, build a subset, preprocess it, and time a single epoch:
@@ -1189,7 +1209,7 @@ Molecules above `max_nodes` are dropped before splitting and counted as
 is far above 1% of the set, the percentile is not describing your data.
 
 Keep the repository and the data on the project filesystem. This is the layout
-the five variables of [Step 1](#step-1-log-in-and-set-up-your-shell) describe:
+the variables of [Step 1](#step-1-log-in-and-set-up-your-shell) describe:
 
 ```
 /nobackup/proj/disk/$NAISS_PROJECT/$USER/  == $GI2_DATA
@@ -1318,6 +1338,14 @@ Previous outputs are not overwritten in place. A rerun moves the old
 kill followed by a restart cannot leave one run's molecules beside another
 run's metrics.
 
+**If `$GI2_DATA` is a shared group directory**, which is a reasonable thing for
+it to be, that same mechanism is the thing to agree a convention about: two
+people submitting the same job from the same clone write into the same
+`results/`, and the second one displaces the first's into `_previous_run_*`
+rather than refusing. Nothing detects it. Either one person submits a given
+experiment, or each person clones into their own `$GI2_ROOT` and shares only the
+images and `data/`.
+
 ## The walltime estimation procedure
 
 `-t` must be set explicitly on every job: Arrhenius defaults a job to 2 hours,
@@ -1417,7 +1445,7 @@ default, but that extrapolation is unverified.
 To find it in one sitting:
 
 1. Grab an interactive GPU node:
-   `interactive --nodes=1 -A "${NAISS_PROJECT}-gpu" -p gpu --gpus=1 -t 01:00:00`
+   `interactive --nodes=1 -A "$ARR_GPU" -p gpu --gpus=1 -t 01:00:00`
    An interactive session is the right place for a sweep that leaves the GPU
    idle between runs -- and on Arrhenius nothing terminates it for that, unlike
    on Berzelius.

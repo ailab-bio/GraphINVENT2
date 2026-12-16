@@ -44,20 +44,30 @@
 
 # --- the values that come from your ~/.bashrc -------------------------------
 
+# THE ACCOUNT CAN COME TWO WAYS. Either ARR_GPU and ARR_CPU, the whole strings
+# one per partition, or NAISS_PROJECT, the base that submit.py suffixes. At
+# least one route has to be there; the paths are required either way.
 _gi2_missing=""
-for _gi2_var in NAISS_PROJECT GI2_DATA GI2_ROOT GI2_SIF_GPU GI2_SIF_CPU; do
+for _gi2_var in GI2_DATA GI2_ROOT GI2_SIF_GPU GI2_SIF_CPU; do
     eval "_gi2_value=\${$_gi2_var:-}"
     [ -n "${_gi2_value}" ] || _gi2_missing="${_gi2_missing} ${_gi2_var}"
 done
 unset _gi2_var _gi2_value
 
+if [ -z "${NAISS_PROJECT:-}" ] && { [ -z "${ARR_GPU:-}" ] || [ -z "${ARR_CPU:-}" ]; }; then
+    _gi2_missing="${_gi2_missing} an-account (ARR_GPU+ARR_CPU, or NAISS_PROJECT)"
+fi
+
 if [ -n "${_gi2_missing}" ]; then
     echo "FATAL: these are not set in this shell:${_gi2_missing}" >&2
     echo >&2
-    echo "  NAISS_PROJECT  the project, as \`projinfo\` prints it, WITHOUT the" >&2
-    echo "                 -gpu or -cpu suffix. It is also the directory name" >&2
-    echo "                 under /nobackup/proj/disk." >&2
-    echo "  GI2_DATA       /nobackup/proj/disk/\$NAISS_PROJECT/\$USER" >&2
+    echo "  ARR_GPU        <project>-gpu, the account the GPU nodes charge" >&2
+    echo "  ARR_CPU        <project>-cpu, for the cpu and fat nodes" >&2
+    echo "                 OR set NAISS_PROJECT to the base, with no suffix," >&2
+    echo "                 and submit.py appends the one each job needs." >&2
+    echo "  GI2_DATA       where this project's data, images and clone live," >&2
+    echo "                 under /nobackup/proj/disk/<STORAGE project>/... --" >&2
+    echo "                 which need not be the project the jobs charge." >&2
     echo "  GI2_ROOT       \$GI2_DATA/GraphINVENT2, the clone" >&2
     echo "  GI2_SIF_GPU    the aarch64 image, for the gpu partition" >&2
     echo "  GI2_SIF_CPU    the x86-64 image, for the cpu partition" >&2
@@ -72,16 +82,21 @@ if [ -n "${_gi2_missing}" ]; then
 fi
 unset _gi2_missing
 
-case "${NAISS_PROJECT}" in
+case "${NAISS_PROJECT:-}${ARR_GPU:-}${ARR_CPU:-}" in
     *CHANGEME*)
         echo "FATAL: a CHANGEME placeholder survives in your ~/.bashrc." >&2
         echo >&2
-        echo "  NAISS_PROJECT = ${NAISS_PROJECT}" >&2
+        echo "  NAISS_PROJECT = ${NAISS_PROJECT:-unset}" >&2
+        echo "  ARR_GPU       = ${ARR_GPU:-unset}" >&2
+        echo "  ARR_CPU       = ${ARR_CPU:-unset}" >&2
         echo >&2
-        echo "Replace it with the project \`projinfo\` prints, then open a new" >&2
-        echo "shell: \`exec bash -l\`. RUN.md step A1." >&2
+        echo "Replace it with what \`projinfo\` prints, then open a new shell:" >&2
+        echo "\`exec bash -l\`. RUN.md step A1." >&2
         return 1 2>/dev/null || exit 1
         ;;
+esac
+
+case "${NAISS_PROJECT:-}" in
     *-gpu|*-cpu)
         # Arrhenius charges the GPU nodes to <project>-gpu and the CPU and fat
         # nodes to <project>-cpu, and `submit.py` appends whichever the job
@@ -93,11 +108,38 @@ case "${NAISS_PROJECT}" in
         echo >&2
         echo "Set it to the BASE project, with no -gpu or -cpu: submit.py adds" >&2
         echo "the suffix each job needs, since the account has to agree with" >&2
-        echo "the partition. It is also the storage directory name, which" >&2
-        echo "carries no suffix either." >&2
+        echo "the partition. To give both whole strings instead, set ARR_GPU" >&2
+        echo "and ARR_CPU and leave NAISS_PROJECT unset." >&2
         return 1 2>/dev/null || exit 1
         ;;
 esac
+
+# --- normalize the paths ----------------------------------------------------
+
+# A trailing slash on `GI2_DATA` makes `$GI2_DATA/GraphINVENT2` carry a `//`.
+# Nothing breaks on it -- POSIX collapses repeated slashes -- but it reaches
+# `run.sbatch` as a bind path, every log line, and every `grep` for the clone's
+# path. It is collapsed here, once, and re-exported; ~/.bashrc is left exactly
+# as written.
+#
+# THIS RECURS RATHER THAN BEING A ONE-OFF: bash tab-completion appends a slash
+# to a directory, so anyone who rebuilds that line by completing a path puts one
+# back. Until 2026-12-16 the comparison below was made on the raw string, so a
+# single trailing slash printed the "come apart from \$GI2_ROOT" note in every
+# session -- a false alarm that teaches the reader to ignore a real one.
+_gi2_tidy() {
+    printf '%s' "$1" | sed 's|//*|/|g; s|\(.\)/$|\1|'
+}
+for _gi2_var in GI2_DATA GI2_ROOT GI2_SIF_GPU GI2_SIF_CPU; do
+    eval "_gi2_before=\$$_gi2_var"
+    _gi2_after="$(_gi2_tidy "${_gi2_before}")"
+    if [ "${_gi2_before}" != "${_gi2_after}" ]; then
+        eval "export $_gi2_var=\"\${_gi2_after}\""
+        _gi2_tidied="yes"
+    fi
+done
+unset _gi2_var _gi2_before _gi2_after
+unset -f _gi2_tidy
 
 # --- the session-only part --------------------------------------------------
 
@@ -145,22 +187,44 @@ esac
 # paths from wherever it is run -- but every instruction in RUN.md says
 # $GI2_ROOT, so say that they have come apart rather than letting the reader
 # wonder later.
-if [ "${_gi2_cwd}" != "${GI2_ROOT}" ]; then
-    echo "note: \$GI2_ROOT is ${GI2_ROOT}, and you are in ${_gi2_cwd}." >&2
+#
+# Compared against the normalized path: `pwd -P` never reports a `//`, so a
+# trailing slash in ~/.bashrc made these unequal and printed the note every
+# session. See the normalization block above.
+_gi2_root_norm="$(printf '%s' "${GI2_ROOT}" | sed 's|//*|/|g; s|/$||')"
+if [ "${_gi2_cwd}" != "${_gi2_root_norm}" ]; then
+    echo "note: \$GI2_ROOT is ${_gi2_root_norm}, and you are in ${_gi2_cwd}." >&2
     echo "      Jobs run fine from here; the \`gi2\` alias will not bring you" >&2
     echo "      back to it. Move the clone or fix GI2_ROOT in ~/.bashrc." >&2
 fi
-unset _gi2_cwd
+unset _gi2_cwd _gi2_root_norm
 
 # --- what the session now has ------------------------------------------------
 
+# Which account each partition will charge, however it was supplied: the whole
+# strings if ARR_GPU and ARR_CPU are set, otherwise the suffixed base.
+_gi2_acct_gpu="${ARR_GPU:-${NAISS_PROJECT:+${NAISS_PROJECT}-gpu}}"
+_gi2_acct_cpu="${ARR_CPU:-${NAISS_PROJECT:+${NAISS_PROJECT}-cpu}}"
+
+# Name the variable the value actually came from, so a reader can tell the two
+# routes apart at a glance.
+if [ -n "${ARR_GPU:-}" ] || [ -n "${ARR_CPU:-}" ]; then
+    _gi2_acct_src="\$ARR_GPU / \$ARR_CPU"
+else
+    _gi2_acct_src="\$NAISS_PROJECT + suffix"
+fi
+
 cat <<EOF
 cluster-env: ready
-  project       \$NAISS_PROJECT   ${NAISS_PROJECT}
-                                 jobs charge ${NAISS_PROJECT}-gpu or ${NAISS_PROJECT}-cpu
+  account, gpu  ${_gi2_acct_gpu}
+  account, cpu  ${_gi2_acct_cpu}   (${_gi2_acct_src})
   data          \$GI2_DATA        ${GI2_DATA}
   clone         \$GI2_ROOT        ${GI2_ROOT}
   image, gpu    \$GI2_SIF_GPU     ${GI2_SIF_GPU}$([ -f "${GI2_SIF_GPU}" ] || printf '   (not built yet)')
   image, cpu    \$GI2_SIF_CPU     ${GI2_SIF_CPU}$([ -f "${GI2_SIF_CPU}" ] || printf '   (not built yet)')
   apptainer tmp \$APPTAINER_TMPDIR ${APPTAINER_TMPDIR}
 EOF
+if [ -n "${_gi2_tidied:-}" ]; then
+    echo "  (repeated slashes collapsed for this session; ~/.bashrc untouched)"
+fi
+unset _gi2_acct_gpu _gi2_acct_cpu _gi2_acct_src _gi2_tidied

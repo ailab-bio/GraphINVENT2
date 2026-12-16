@@ -25,7 +25,7 @@ The tables below cover the whole directory.
 | `scan_features.py` | report a corpus's feature vocabulary and `max_n_nodes` |
 | `cluster_selftest.py` | check the whole stack on a new machine or node |
 | `cluster_selftest.sbatch` | the same check as a GPU job |
-| `cluster-env.sh` | check a cluster session: the five `~/.bashrc` variables and that the working directory is on project storage. **Source it, do not run it** |
+| `cluster-env.sh` | check a cluster session: the `~/.bashrc` accounts and paths, and that the working directory is on project storage. **Source it, do not run it** |
 
 **Cluster and jobs**
 
