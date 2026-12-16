@@ -25,7 +25,6 @@ device: cuda
 # The value below is a placeholder and is NOT a derivation.
 slurm:
   time: "12:00:00"
-  memory: 19G
   gpus: 1
 
 # The virtual screening baseline, and this campaign's only claim of having

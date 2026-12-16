@@ -15,10 +15,12 @@ job_type: null
 
 # Where datasets live. A relative dataset_dir is resolved against this, so a
 # cluster points it at a project filesystem instead of editing every job.
-# Cluster home directories have small quotas and preprocessed HDF5 runs to tens
-# of gigabytes, so on a cluster this is an absolute path on the project
-# filesystem, e.g.
-#   data_root: /nobackup/proj/disk/naiss2024-5-630/GraphINVENT2/data/datasets
+#
+# Berzelius gives home 20 GB and the project filesystem 2,000 GiB, and a
+# preprocessed HDF5 runs to gigabytes, so on the cluster this is an absolute
+# path under /proj. No real project directory appears here: this repository is
+# public and a project identifies funding.
+#   data_root: /proj/<project-dir>/users/<username>/GraphINVENT2/data/datasets
 # The experiments root needs no setting of its own: the job directory is the
 # argument to submit.py, so it is wherever the repository was cloned.
 data_root: data/datasets
@@ -152,12 +154,47 @@ resume_from: null
 # These keys come from the checkpoint when resume_from or pretrained_model_path
 # is set. Setting one to a conflicting value there is an error.
 
-enn_depth: 2
+# The EDGE NETWORK: the per-bond-type MLP that turns a neighbour's hidden state
+# into a message. It is the GGNN's message function, not a separate module and
+# not the edge-memory network (EMN), which is a different one of the original
+# GraphINVENT's six MPNNs and is not implemented here. Mercado et al. (2021)
+# Appendix B.2.1 writes the GGNN message as MLP^e(h_j^l), one MLP per edge type
+# e, and its Table F4 lists enn_depth and enn_hidden_dim under GGNN.
+#
+# 4 and 500, RAISED from 2 and 128 on 2026-12-16 to the published values. The
+# paper fixed "the *hidden_dim, *depth, and message_passes parameters ... to
+# 500, 4, and 3" from hyperparameter optimization on GDB-13 1K and reused them
+# for MOSES; message_passes 3, hidden_node_features 100 and message_size 100
+# below already match it, and this was the one part of the message-passing path
+# that did not. At 2 and 128 the edge network held 211,700 parameters against
+# the published 4,260,500 -- a 20x reduction in the only place the molecular
+# representation is formed. The whole model goes from 33.6M to 37.6M, measured
+# at the PROTAC vocabulary and cap 150.
+#
+# The two output heads are deliberately NOT raised to 4 and 500; see mlp2 below.
+enn_depth: 4
 enn_dropout_p: 0.0
-enn_hidden_dim: 128
+enn_hidden_dim: 500
 mlp1_depth: 2
 mlp1_dropout_p: 0.0
 mlp1_hidden_dim: 256
+# mlp2 is the graph-conditioned output head, and it is the one place this
+# configuration departs from the published GGNN on purpose. The paper tuned all
+# MLP depths and hidden dims together to 4 and 500; these stay at 2 and 256.
+#
+# The reason is the output dimensionality rather than taste. fAddNet2 maps
+# max_n_nodes x f_add_elems + graph_emb to max_n_nodes x f_add_elems, which at
+# cap 150 and this vocabulary is 63,100 -> 63,000, so the head already holds
+# 33.2M of the model's 37.6M parameters at depth 2 and width 256. Taking it to
+# 4 and 500 adds about 34M more, doubling the model to carry a head that is
+# close to a large re-weighting of an already-flat output. Measured, not
+# assumed: 33,553,165 parameters at 2/256 against 73,919,325 at 4/500 with the
+# edge network raised in both.
+#
+# REVISIT IF THE ACTION DISTRIBUTION UNDERFITS. The symptom would be a training
+# loss that plateaus while validation NLL is still falling, which is the head
+# and not the message passing. Nothing has been trained yet, so this is a
+# reasoned default and not a measured one.
 mlp2_depth: 2
 mlp2_dropout_p: 0.0
 mlp2_hidden_dim: 256
@@ -369,88 +406,127 @@ property_window:
   logp: [null, 5.0]
   hbd: [null, 5.0]
   hba: [null, 10.0]
-
 # --- SLURM -----------------------------------------------------------------
 
 # Everything that differs between clusters lives here. Another cluster is a
 # different block, not a code change.
 #
-# THE VALUES BELOW ARE BERZELIUS, which is the primary cluster for this work --
-# an NVIDIA DGX system dedicated to AI and ML, 94 DGX-A100 nodes on its Ampere
-# half and 16 DGX-H200 nodes (node101-node116, 8 H200 each) on its Hopper half.
-# Hopper is the target. The Arrhenius values are kept in comments on each key,
-# because that is the other machine this project can run on and a GH200 is a
-# different shape of node rather than a faster one.
+# THE VALUES BELOW ARE BERZELIUS AMPERE, the only cluster this project targets.
+# NSC's DGX system for AI and ML: x86_64, originally 94 DGX-A100 nodes with
+# about 11 retired as of 2026-09-25, 8 GPUs to a node. It splits into THIN
+# nodes (A100 40 GB, 128 cores, 1 TB RAM) and FAT ones (A100 80 GB, 128 cores,
+# 2 TB RAM), selected with `constraint` below.
 #
-# One difference is architectural and reaches past this block: Berzelius is
-# x86_64 and Arrhenius GPU nodes are aarch64 Grace-Hopper. That decides which
-# torch wheel is correct -- see RUN.md Step 3 -- and it is why every dependency
-# must resolve on both.
+# Berzelius HOPPER IS A DIFFERENT CLUSTER, not a partition of this one: its own
+# login host, its own project allocation, 16 DGX-H200 nodes at 141 GB and 14
+# cores per GPU, and no node constraint. Running there means a second block and
+# a separately built image; RUN.md has the variant section. Arrhenius was a
+# second target until 2026-12-15 and is gone, along with the aarch64 handling it
+# required.
+#
+# CHARGING IS PER GPU-HOUR AND NOT UNIFORM. Per running hour: A100 40 GB costs
+# 1, A100 80 GB costs 2, H200 costs 1, and a MIG slice costs 0.25. On the CPU
+# partitions a core costs 1/16 of an A100 40 GB. So `constraint: fat` doubles
+# the bill and is asked for by exactly one experiment; see cage_prior.
 
 slurm:
-  # MANDATORY: the project to charge. Submission fails without it.
-  # Berzelius names a project `berzelius-<year>-<n>` and takes it as-is.
-  # On Arrhenius a GPU job wants a `-gpu` suffix and a CPU job the bare name,
-  # e.g. naiss2024-5-630-gpu against naiss2024-5-630.
-  account: null
+  # MANDATORY, and deliberately null here: submission fails without it, by a
+  # named error in submit.py rather than a SLURM rejection.
+  #
+  # NOT IN THIS FILE AND NOT IN ANY experiment.yaml. This repository is public
+  # and an account identifies a funded project, so the value belongs in your
+  # shell, not in git: `export BZ_PROJECT=<your account>` in ~/.bashrc, then
+  # pass it through. All 17 experiments hard-coded one until 2026-12-15.
+  #
+  # `projinfo` prints the account. NOTE THAT THE ACCOUNT AND THE /proj
+  # DIRECTORY NAME ARE DIFFERENT STRINGS: `projinfo` shows the first and
+  # `ls /proj` the second, and confusing them is the most common first mistake.
+  # Read from $BZ_PROJECT rather than written here, because this repository is
+  # public and an account identifies a funded project. Put the value in
+  # ~/.bashrc once (RUN.md Step 2) and leave this line alone. An unset variable
+  # resolves to null, so a laptop behaves exactly as before and `submit.py`
+  # raises its named error instead of rendering a broken directive.
+  account: ${BZ_PROJECT}
 
-  # Only for a cluster that names the CPU account something other than the
-  # GPU account with `-gpu` removed, which submit.py already handles. Inert on
-  # Berzelius, where one account serves both.
-  account_cpu: null
-
-  # OPTIONAL, and null on Berzelius: its documented batch script passes no
-  # `-p`, and the single default partition is correct for every job here. With
-  # all three null, no `#SBATCH -p` line is written at all. On Arrhenius set
-  # partition_cpu: cpu and partition_gpu: gpu, and the right one is chosen from
-  # whether the job asks for a GPU.
+  # OPTIONAL override, normally null: a GPU job needs no `-p` on Berzelius,
+  # where the default partition is correct.
   partition: null
-  partition_cpu: null
+
+  # berzelius-cpu IS NOT OPTIONAL AND IS NOT A TUNING CHOICE. Berzelius
+  # terminates a job that "was submitted without any GPU allocation on a GPU
+  # resource", so every `gpus: 0` job in this repository -- all the preprocess
+  # jobs and battery's three funnel jobs, 17 in total -- must be steered off the
+  # GPU partition or it is killed. This key was null until 2026-12-15, which
+  # emitted no `-p` at all and sent exactly those jobs to the default GPU
+  # partition. submit.py picks between these two from whether `gpus` is truthy.
+  partition_cpu: berzelius-cpu
   partition_gpu: null
 
-  # Berzelius' `devel` reservation is 1 GPU for up to 2 hours and exists for
-  # exactly this: a first job, a smoke job, anything short. Jobs inside a
-  # reservation are also exempt from the GPU Usage Efficiency Policy, which
-  # otherwise terminates a job that leaves its GPU idle -- worth knowing for a
-  # `generate` job, whose decode is a sequential Python loop. Confirm the
-  # current reservation names against the NSC guide; they are documented for
-  # the Ampere half and not stated for Hopper.
+  # Reservations, all on the Ampere side: `devel` is one node for development
+  # and troubleshooting, `1g.10gb` is a MIG slice at a quarter of the charge,
+  # and `safe` is five thin nodes for work that needs an exemption from the
+  # efficiency policy below. A reservation does not replace the account, GPU
+  # and wall-time requests.
+  #
+  # THE EFFICIENCY POLICY IS WHY THIS KEY MATTERS. A job may be terminated when
+  # the moving-average power per allocated GPU falls below 100 W -- an idle GPU
+  # draws 50 to 60 W -- or when it holds no GPU on a GPU resource. Exempt are
+  # jobs under an hour old, `interactive` sessions for eight hours, jobs in
+  # `devel` or `safe`, and MIG jobs. The exposed job type here is `generate`,
+  # whose decode is a sequential Python loop that leaves the GPU mostly idle;
+  # how exposed is unmeasured. Access to `safe` is not documented -- ask NSC.
   reservation: null
 
-  # Ampere only, and a memory selector rather than a GPU count: `thin` is the
-  # 40 GB A100 and `fat` the 80 GB one. The H200 nodes need no constraint --
-  # the GPU generation follows the login node the job is submitted from, not a
-  # batch directive -- so this stays null for Hopper.
-  constraint: null
+  # thin (A100 40 GB) or fat (A100 80 GB). Null lets SLURM place the job on
+  # either, which risks the doubled fat rate by accident, so this is pinned.
+  # Every dense mini-batch this repository derives fits in 40 GB; cage_prior
+  # overrides to fat and says why. Hopper takes no constraint.
+  constraint: thin
 
-  # Always set explicitly. Both clusters default to about 2 hours, which kills
-  # a real training run part-way through. See the walltime procedure in RUN.md.
+  # Always set explicitly. Berzelius defaults an interactive session to two
+  # hours and that is no basis for a training run. See RUN.md's walltime
+  # procedure.
   time: "24:00:00"
 
-  # One GPU's share of a DGX node, not a whole node: 8 GPUs to 112 cores gives
-  # 14, which is also Berzelius' own default interactive allocation. Ask for
-  # all 8 with `--exclusive` and `-N 1` instead of raising this.
-  # On Arrhenius one GH200 superchip is 1 GPU and 72 cores.
+  # THE CLUSTER'S HARD CEILING, checked by submit.py before a script is
+  # rendered. Berzelius documents a 72-hour maximum, so a longer job is
+  # rejected at submission -- after its preprocess job has already run. Two jobs
+  # declared 128 and 86 hours until 2026-12-15. Raising this does not raise the
+  # cluster's limit; re-derive the walltime instead.
+  max_time: "72:00:00"
+
+  # One GPU's share of a node rather than a whole node. Ask for all 8 with
+  # `--exclusive` and `-N 1` instead of raising this.
+  #
+  # cpus_per_task is 16 because an Ampere GPU request carries 16 cores and
+  # 128 GB with it automatically -- it was 14, which is the HOPPER figure. The
+  # `-c` directive is therefore close to redundant on Berzelius, but the value
+  # is not: the template exports OMP_NUM_THREADS from it, and left unset the
+  # OpenMP runtimes behind torch, numpy and RDKit size their pools from the
+  # node's 128 cores rather than from this job's cpuset.
   gpus: 1
   ntasks: 1
-  cpus_per_task: 14
+  cpus_per_task: 16
 
-  # null leaves it to the partition default, which on Berzelius is 256 GB for a
-  # single-GPU allocation -- ample for every block size this repository
-  # derives. See BLOCK_BYTE_BUDGET under Sparse graph storage in CLAUDE.md.
+  # Null, and it should stay null. RAM arrives in proportion to the GPU request
+  # -- 128 GB per GPU on a thin node, 256 GB on a fat one -- so an explicit
+  # `--mem` can only ask for LESS than what is already allocated. The per-job
+  # `memory` values this repository carried until 2026-12-15 ranged from 8G to
+  # 128G and were at best inert.
   memory: null
 
-  # Path to the Apptainer image, which is how a cluster job is meant to run:
-  # `apptainer build graphinvent.sif container/graphinvent.def`, then set this
-  # to the .sif. The rendered run.sbatch then enters the image with --nv and
-  # binds the repository and, when it is absolute, data_root. Null runs the
-  # interpreter that rendered the script instead, which is what a laptop does.
-  # The image is per machine and per architecture and is never committed; see
-  # the header of container/graphinvent.def.
-  container: null
+  # Path to the Apptainer image, which is how a cluster job is meant to run.
+  # Build it on a COMPUTE node, not a login node, and keep it on /proj: see
+  # RUN.md. Null runs the interpreter that rendered the script instead, which
+  # is what a laptop does. The image is never committed; see the header of
+  # container/graphinvent.def.
+  # Read from $PROJ_SIF, which `scripts/cluster-env.sh` derives. Null on a
+  # laptop -- where Apptainer does not run at all -- so `run.sbatch` falls back
+  # to the interpreter that rendered it, which is the documented laptop
+  # behavior rather than a fallback path.
+  container: ${PROJ_SIF}
 
-  # Lmod modules, loaded in order. A different cluster is a different list, and
-  # an empty list is a valid one: on Berzelius the environment comes from the
-  # uv venv alone and no module load is needed. Arrhenius needs its compiler
-  # and CUDA runtime, which was `GPU/buildenv-nvhpc/25.9-cu13.0`.
+  # Lmod modules, loaded in order. Empty is correct on Berzelius: Apptainer
+  # needs no module, the GPU driver is present without one, and the Python
+  # environment is inside the image.
   modules: []

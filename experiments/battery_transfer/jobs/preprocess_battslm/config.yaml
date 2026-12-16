@@ -10,7 +10,6 @@ batch_size: 1000
 slurm:
   time: "04:00:00"
   gpus: 0
-  memory: "32G"
 
 # The transfer pair shares one feature vocabulary with the small prior; see
 # prior_small/jobs/preprocess_zinc/config.yaml, which scans this corpus from

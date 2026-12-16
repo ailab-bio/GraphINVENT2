@@ -48,7 +48,6 @@ device: cuda
 # what was observed.
 slurm:
   time: "06:00:00"
-  memory: 16G
   gpus: 1
 
 # THE BUDGET IS THE STOPPING RULE, and here it is also the benchmark's

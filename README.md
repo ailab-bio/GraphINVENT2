@@ -7,7 +7,7 @@ making both easier to use and more efficient.
 This is a research codebase with one maintainer. It is not a library, a product or a framework.
 
 **If you have just joined the project, read [TEAM.md](TEAM.md) first**, then run from
-**[RUN.md](RUN.md)**. TEAM.md says who runs which program, what a finished experiment looks like,
+[RUN.md](RUN.md). TEAM.md says who runs which program, what a finished experiment looks like,
 which number is the result for each experiment type, and what to do on your first day without a
 cluster. RUN.md opens with a checklist that is the whole sequence in order, and nothing else here is
 a runbook.
@@ -24,12 +24,12 @@ The rest answer different questions, and you need none of them to run a job:
 | **[tools/README.md](tools/README.md)** | the external dependencies. What each is, which metrics need it, its pin, and what records null without it |
 | **[NOTICE](NOTICE)** | the third-party work this repository contains, ports or builds on, with licences and the citations each asks for |
 
-The walkthroughs in **[tutorials/](tutorials/)** are one per job type, each runnable end to end on a
+The walkthroughs in [tutorials/](tutorials/) are one per job type, each runnable end to end on a
 laptop CPU in a few minutes.
 
 ## What is being optimized
 
-Five **programs**, each one chemistry with its own task corpus, its own size regime and its own
+Five programs, each one chemistry with its own task corpus, its own size regime and its own
 oracle. **All of them start from the same base corpus.** Since 2026-12-15 every prior trains on
 ZINC250k and nothing else, and a program becomes itself at the transfer step; there are three
 priors, differing only in `max_n_nodes`, because that key sets the width of every stored tensor and
@@ -37,26 +37,27 @@ one checkpoint cannot serve two size regimes.
 
 | Program | Task molecules | Prior | Optimized toward | Triage stack | State |
 |---|---|---|---|---|---|
-| PROTAC | bifunctional degraders, **150** heavy atoms | `protac_prior` | predicted pDC50, per target | `bifunctional` | five campaigns, oracle fitted |
-| molecular glue | glues, **75** | `prior_small` | GSPT1-selectivity classifier | `drug_like` | one campaign, oracle fitted |
-| battery | electrolyte solvents, 75 | `prior_small` | permittivity, donor number | `battery_solvent` | **no oracle**; the labels are not in the public release |
-| surfactant | amphiphiles, 75 | `prior_small` | in-house pCMC model | `surfactant` | **corpus and model both pending** |
-| coordination cage | organic and M4L6 cages, **440** | `cage_prior` | — | `coordination_cage` | prior and transfer exist; **no optimization stage** |
+| PROTAC | bifunctional degraders, 150 heavy atoms | `protac_prior` | predicted pDC50, per target | `bifunctional` | five campaigns, oracle fitted |
+| molecular glue | glues, 75 | `prior_small` | GSPT1-selectivity classifier | `drug_like` | one campaign, oracle fitted |
+| battery | electrolyte solvents, 75 | `prior_small` | permittivity, donor number | `battery_solvent` | **no oracle**: the labels are not in the public release |
+| surfactant | amphiphiles, 75 | `prior_small` | in-house pCMC model | `surfactant` | **no corpus and no model**: both pending |
+| coordination cage | organic and M₄L₆ cages, 440 | `cage_prior` | — | `coordination_cage` | **no optimization stage**: prior and transfer only |
 
-The **edge vocabulary is the same four features everywhere** — SINGLE, DOUBLE, TRIPLE, DATIVE —
-which is what makes one prior able to serve the cage program at all: `use_dative_bonds` sets the
+**The edge vocabulary is the same four features for every program** — SINGLE, DOUBLE, TRIPLE,
+DATIVE — and that is what lets one prior serve the cage program at all: `use_dative_bonds` sets the
 tensor width, so a prior trained without it could never be fine-tuned onto a metal-organic corpus.
 Aromatic rings are stored in their Kekulé form.
 
-**Read the State column before quoting a number.** Only PROTAC and molecular glue have an oracle on
-disk, and `CLAUDE.md` § Status is the authority on what exists versus what is specified — this table
-is an index, not a claim that any of it has run.
+**Read the State column before quoting a number.** Bold there marks what is missing, and three of the
+five programs are missing something that stops a number coming out at all. Only PROTAC and molecular
+glue have an oracle on disk, and `CLAUDE.md` § Status is the authority on what exists versus what is
+specified — this table is an index, not a claim that any of it has run.
 
 Each program's `instructions.md` states what it claims, in what order its jobs run, and what it looks
 like when it has gone wrong. **Virtual screening is every program's only baseline**: a generative
 method that does not beat a random draw at matched oracle budget has demonstrated nothing.
 
-The comparison against **REINVENT4 and Saturn** is not inside any program. It is one experiment,
+**The comparison against REINVENT4 and Saturn is not inside any program.** It is one experiment,
 `benchmark_sample_efficiency`, on five standard tasks — DRD2, JNK3, GSK3β, Sitagliptin MPO and Deco
 Hop — following the PMO protocol of 10,000 oracle calls scored by `auc_top10`. A comparison on a
 bespoke surrogate measures the surrogate.
@@ -93,9 +94,10 @@ uv pip install -e . -e ".[dev]"
 bash tools/install.sh              # PROTAC-Splitter, RetroTAC, REINVENT4, GuacaMol, MCF data
 ```
 
-This is also the fallback if a cluster refuses an unprivileged image build. On Linux aarch64 the
-CUDA wheel then goes on top of the locked one, because the locked resolution is the CPU-only build
-there; `RUN.md` Step 3 has the line and the check that it worked.
+This is also the fallback if a cluster refuses an unprivileged image build. It installs exactly the
+lock: Berzelius is x86_64, where the PyPI torch wheel is already a CUDA build, so nothing is layered
+over it. `RUN.md` Step 4 has the check that it worked — and note that this route carries no CUDA
+assertion of its own, unlike the image, so a wrong wheel here runs at CPU speed rather than failing.
 
 Every external tool that is not a plain install is inventoried in
 [tools/README.md](tools/README.md), including this image.
@@ -159,7 +161,7 @@ baseline and the cross-seed aggregator. Each prints what it did and writes its o
 ```bash
 pytest                                      # the test suite
 python scripts/check-experiments.py         # every job config resolves, every input exists
-python scripts/estimate-walltime.py         # the derived walltime and memory per job
+python scripts/estimate-walltime.py         # the derived walltime per job
 python manuscript/check-manuscript.py       # the manuscript's mechanical checks
 ```
 

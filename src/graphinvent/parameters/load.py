@@ -29,18 +29,36 @@ def is_sdf(path: Union[str, Path]) -> bool:
     return Path(path).suffix.lower() in SDF_SUFFIXES
 
 
-def _sanitize_flags() -> int:
+def sanitize_flags() -> int:
     """
-    Everything except kekulization.
+    Everything except kekulization and aromaticity perception.
 
-    Kekulizing a metal complex fails on the aromatic rings bound to metals, and
-    the failure is not chemically meaningful: the ring is aromatic and the metal
-    is not part of it. Valence checking stays on, so a genuinely broken
+    Kekulization is skipped because kekulizing a metal complex can fail on the
+    aromatic rings bound to metals, and the failure is not chemically
+    meaningful: the ring is aromatic and the metal is not part of it.
+
+    AROMATICITY PERCEPTION IS SKIPPED SO THE FILE'S OWN BOND ORDERS SURVIVE,
+    and that is the point of reading a connection table in the first place. With
+    it on, RDKit discards the single/double pattern the file states and replaces
+    it with aromatic flags, which `SDWriter` then re-emits as MDL bond type 4 --
+    a bond order that says "aromatic" and no longer says which bonds were single
+    and which double. Reading that back needs a Kekule structure to be
+    re-derived, and for a ring carrying an exocyclic =O or =S there may be none.
+    So the round trip corpus -> split file -> graph was LOSSY: measured
+    2026-12-16 on 60 dev_zinc molecules, the corpus kekulized 0/60 failures
+    while the split files written from it failed 3/60, and preprocessing died
+    partway through the test split on a molecule that had entered as valid
+    SMILES.
+    
+    With both flags off the molecules carry whatever the file says: a kekulized
+    file gives single and double bonds, a type-4 file gives aromatic ones, and
+    nothing is re-derived. Valence checking stays on, so a genuinely broken
     structure is still rejected.
     """
     return (
         rdkit.Chem.SanitizeFlags.SANITIZE_ALL
         ^ rdkit.Chem.SanitizeFlags.SANITIZE_KEKULIZE
+        ^ rdkit.Chem.SanitizeFlags.SANITIZE_SETAROMATICITY
     )
 
 
@@ -68,7 +86,7 @@ def sdf_molecules(path: Union[str, Path]) -> List[rdkit.Chem.Mol]:
         if mol is None:
             continue
         problems = rdkit.Chem.SanitizeMol(
-            mol, sanitizeOps=_sanitize_flags(), catchErrors=True
+            mol, sanitizeOps=sanitize_flags(), catchErrors=True
         )
         if problems != rdkit.Chem.SanitizeFlags.SANITIZE_NONE:
             continue
@@ -81,6 +99,28 @@ def sdf_molecules(path: Union[str, Path]) -> List[rdkit.Chem.Mol]:
         # do this: it is a no-op under `sanitize=False`, which these files need
         # so their metals survive.
         mol = rdkit.Chem.RemoveHs(mol, sanitize=False)
+        # RECOMPUTE IMPLICIT VALENCE, or every hydrogen count is zero.
+        #
+        # `RemoveHs(sanitize=False)` deletes the explicit hydrogen ATOMS and
+        # leaves each heavy atom's implicit-hydrogen count at whatever it was
+        # when the file said "these hydrogens are explicit", which is zero. The
+        # count is not recomputed, because recomputing it is part of
+        # sanitization and sanitization is off here on purpose.
+        #
+        # Nothing failed. `GetTotalNumHs()` simply returned 0, and that number
+        # is a NODE FEATURE: `imp_H` is one of the four fields
+        # `PreprocessingGraph.atom_features` encodes, and `scan_corpus_features`
+        # builds the `imp_H` vocabulary from it. Measured 2026-12-16 against the
+        # SMILES reader on the same five molecules: benzene came back as six
+        # carbons with no hydrogens, ethanol's hydroxyl as an oxygen with none,
+        # and all five disagreed. Every graph built from an SDF carried wrong
+        # node features, and a model trained on one would have learned a
+        # hydrogen-free chemistry.
+        #
+        # `strict=False` is the metal tolerance this whole function exists for:
+        # it recomputes the valences it can and leaves an atom whose valence has
+        # no organic rule alone, rather than raising on the Fe.
+        mol.UpdatePropertyCache(strict=False)
         if any(atom.GetSymbol() == "H" for atom in mol.GetAtoms()):
             raise ValueError(
                 f"A structure in {path} keeps explicit hydrogens after "

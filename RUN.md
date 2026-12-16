@@ -17,20 +17,30 @@ depend on each other. The **detail** column points at the section further down t
 
 ## A. Get the cluster working (once, about an hour of your attention)
 
+**Read [Storage](#storage-three-areas-and-only-one-is-yours-to-fill) before A1.** Berzelius has three
+storage areas, one 20 GB, and putting the clone or the image in the wrong one fails hours later on a
+quota rather than immediately.
+
 | | Do this | Done when | Detail |
 |---|---|---|---|
-| A1 | Log in, check quotas, pick a project filesystem | you know where `data/` and `experiments/` will live | [Step 1](#step-1-log-in-and-check-your-quotas) |
-| A2 | Clone into a path with **no spaces** | `pwd` has no spaces in it | [Step 2](#step-2-clone-the-repository-somewhere-with-no-spaces-in-the-path) |
-| A3 | **Build the Apptainer image**, on the login node | `apptainer run --nv graphinvent.sif -c "import torch; print(torch.version.cuda)"` prints a version, not `None` | [Step 3](#step-3-build-the-environment) |
-| A4 | Set `slurm.container` to the `.sif` and `slurm.account` to your project | a rendered `run.sbatch` names your image, and submission stops failing with "account unset" | [Step 5](#step-5-point-the-config-at-your-account-and-your-image) |
-| A5 | Submit the self-test | it reports CUDA true | [Step 4](#step-4-submit-the-self-test) |
-| A6 | Run one tutorial job through SLURM | a `metrics.json` appears | [Step 6](#step-6-run-one-development-job-through-slurm) |
-| A7 | **Measure one epoch on the GPU** and update the anchors | `scripts/estimate-walltime.py` numbers come from your hardware | [Step 7](#step-7-measure-one-epoch-on-the-gpu-before-trusting-any-walltime) |
+| A1 | Log in; find your account and your project directory | `projinfo` and `ls /proj` each print something, and they **differ** | [Step 1](#step-1-log-in-and-record-your-project) |
+| A2 | Put `BZ_PROJECT` and `BZ_PROJECT_DIR` in `~/.bashrc` | `echo "$BZ_PROJECT $BZ_PROJECT_DIR"` prints two different non-empty strings | [Step 2](#step-2-put-the-two-project-values-in-your-shell) |
+| A3 | Clone into `/proj`, then `source scripts/cluster-env.sh` | it prints `cluster-env: ready` and five paths, all under `/proj` | [Step 3](#step-3-clone-into-the-project-filesystem) |
+| A4 | **Build the Apptainer image, inside an interactive job** | `apptainer run --nv "$PROJ_SIF" -c "import torch; print(torch.version.cuda)"` prints a version, not `None` | [Step 4](#step-4-build-the-environment) |
+| A5 | **Nothing to edit** — confirm `$BZ_PROJECT` and `$PROJ_SIF` reached the rendered script | `run.sbatch` carries `#SBATCH -A <your account>` and an `apptainer exec` line | [Step 6](#step-6-check-the-account-and-image-reached-the-config) |
+| A6 | Submit the self-test | it reports CUDA true and `/proj` writable from inside the image | [Step 5](#step-5-submit-the-self-test) |
+| A7 | Run one tutorial job through SLURM | a `metrics.json` appears | [Step 7](#step-7-run-one-development-job-through-slurm) |
+| A8 | **Measure one epoch on the GPU** and update the anchors | `scripts/estimate-walltime.py` numbers come from your hardware | [Step 8](#step-8-measure-one-epoch-on-the-gpu-before-trusting-any-walltime) |
 
-**Do not skip A7.** Every walltime in the repository is a laptop-CPU extrapolation until you do, and three jobs
-are currently sized above a typical partition limit because of it.
+**A4 is on a compute node, not a login node**, which is what NSC documents. Step 4 has the two
+paste-safe blocks; `interactive` replaces your shell, so it cannot share a block with the build.
 
-**A3 replaces four steps that used to be separate**, and that is the reason the container is the
+**Do not skip A8.** Every walltime in the repository is a laptop-CPU extrapolation until you do.
+Berzelius caps a job at **72 hours** and `submit.py` now refuses to render anything longer, so an
+over-cap job fails locally with an explanation rather than being rejected by `sbatch` after its
+preprocess job has already run.
+
+**A4 replaces four steps that used to be separate**, and that is the reason the container is the
 default: the image build runs `tools/install.sh`, and it downloads the **1.5 GB** `ailab-bio/RetroTAC`
 ensemble while it still has a network. A compute node with no outbound network cannot fetch that
 mid-job, and before the image that meant warming a cache on the login node and remembering to.
@@ -53,7 +63,7 @@ splitter and the ensemble are both untested there.
 | B2 | Build the corpora (commands below) | the row counts below match | [Step 2.3](#step-23-build-the-degrader-datasets) |
 | B3 | Re-render the sbatch scripts with cluster paths | `run.sbatch` files carry your project path | [Step 2.1](#step-21-re-render-every-sbatch-with-cluster-paths) |
 | B4 | **Kekulize every corpus as a pre-flight** (command below) | 0 failures on each, or you know which molecules to drop | [B4 below](#b4-the-kekulization-pre-flight) |
-| B5 | `python scripts/check-experiments.py` | far fewer "RESOLVE FAILED" lines than before B2 | — |
+| B5 | `python scripts/check-experiments.py` | far fewer "RESOLVE FAILED" lines than before B2, and **`0 inputs a job names that do not exist`** | — |
 
 **Re-pull AutoTPD+ immediately before B2 and do not reuse a cached copy.** It is a
 *living* database that Yaochen updates monthly; two pulls hours apart on
@@ -65,6 +75,21 @@ files are not.
 ### B2: the build commands
 
 ```bash
+# ZINC250k, THE CORPUS ALL THREE PRIORS TRAIN ON. Do this one first: without it
+# every job in section D fails on a missing `smiles_file`, and that is three
+# preprocess jobs and three multi-day training runs.
+#
+# The output FILENAME is derived from the directory name, so the directory has
+# to be `zinc250k` exactly -- that is what `prior_small`, `protac_prior` and
+# `cage_prior` all name as `data/datasets/zinc250k/zinc250k.smi`.
+#
+# The raw release is a CSV whose SMILES field is double-quoted and contains a
+# newline inside the quotes, so each record spans two physical lines; pointing a
+# preprocess job at the CSV makes it read a leading `"` as part of the first
+# molecule and fail on line 1. This script is the one place that is parsed.
+python scripts/zinc-create-dataset.py --output data/datasets/zinc250k
+# Expect: 249455 usable, 0 unparseable, 0 multi-fragment, 0 over the size cap.
+
 # The PROTAC task corpus: real degraders AND the enumerated recombinant library,
 # merged into ONE corpus and deduplicated on canonical SMILES. This is what the
 # single transfer stage trains on.
@@ -103,6 +128,7 @@ inside a preprocess run. Measured on the 2026-12-15 pull:
 
 | corpus | molecules | heavy atoms | excluded by the cap |
 |---|---|---|---|
+| `zinc250k` | **249,455** | 6–38 | none; no cap is applied |
 | `tpddb_protac` (real only) | **23,276** | 3–141 | **4**, at 151–193 |
 | `tpddb_glue` | **5,523** | 13–71 | none |
 | `tpddb_protac_combined` | ~1.32M | 3–141 | the same 4 |
@@ -211,10 +237,37 @@ vocabulary, and the surfactant corpus is the only one in the project whose
 - **Wait for the corpus** if you can. Building without it yields a checkpoint
   `surfactant_transfer` structurally cannot load.
 - **Or drop the entry and accept a rebuild.** The glue and battery programs then
-  work immediately and the ~128-hour prior run has to be repeated once the
-  surfactant corpus lands.
+  work immediately and the prior run has to be repeated once the surfactant
+  corpus lands.
 
 There is no third option: the vocabulary is baked into the checkpoint.
+
+**D1 is also the one job with no walltime headroom, and you should know that
+before you submit it.** `prior_small/jobs/prior_zinc` asks for **72:00:00**,
+which is exactly Berzelius' documented maximum, so there is nothing to raise it
+to. The other two ask for 48 hours. All three are **laptop-CPU extrapolations**
+until A8 replaces the anchors — the CPU estimate for this job is about 128 hours,
+which is where that number in the walltime table comes from, and a GPU is
+expected to come in far under the 72 asked for. Expected is not measured.
+
+So if A8's measurement says 40 epochs at cap 75 will not fit in 72 hours, the
+remedy is not a longer job. It is one of:
+
+- **Let it be killed and resubmit it.** A training job writes
+  `model_restart_<epoch>.pth` every epoch, so a kill at the wall costs **at most
+  one epoch**. Set `restart: true` in the job's config and resubmit; it finds
+  its own state, including the optimizer and the learning-rate schedule. This is
+  the ordinary remedy and it needs no config surgery —
+  [What survives a walltime kill](#what-survives-a-walltime-kill) is the table
+  of what each job type recovers. Note that `restart: true` is the key for
+  resuming *this* job; `resume_from` is a different thing, naming *another*
+  experiment's checkpoint for transfer learning.
+- **A larger batch size**, if [the tuning
+  procedure](#the-batch-size-tuning-procedure) shows headroom on a 40 GB card.
+
+Nothing orders the resubmission for you. There is no `--dependency` flag in
+`submit.py`, so a chained run is submitted by hand once the previous one lands,
+and the same applies to the preprocess-then-train pair in every row above.
 
 ## E. The first real test: the PROTAC transfer-learning program
 
@@ -319,75 +372,215 @@ produces its numbers.
 Everything below explains a line of the checklist. Read it when you need it.
 
 ---
-
 # Part 1: from nothing to a working GPU job
 
-Everything here was written on a MacBook with no cluster access and no NVIDIA
-GPU. The local commands were run; **nothing involving SLURM, CUDA or aarch64
-was**. Steps that could not be tested say so, and every default taken from the
-Arrhenius documentation is marked unverified. Treat the expected output as a
-prediction to check, not a promise.
+**The cluster is Berzelius Ampere**, NSC's DGX system for AI and ML. Everything
+here was written on a MacBook with no cluster access and no NVIDIA GPU: the
+local commands were run, **nothing involving SLURM, CUDA or Apptainer was**. The
+cluster facts come from the NSC documentation and are marked where they were
+checked against it. Treat the expected output as a prediction to check.
 
-The whole of Part 1 is about an hour of attention, with the slow parts
-submitted and left.
+The whole of Part 1 is about an hour of attention, with the slow parts submitted
+and left.
 
 ---
 
-## Step 1: log in and check your quotas
+## Storage: three areas, and only one is yours to fill
+
+**Read this before you copy anything anywhere.** Berzelius has three storage
+areas and they are easy to confuse. Putting the clone, the image or a results
+tree in the wrong one does not fail immediately — it fails hours later, on a
+quota, with the job half done.
+
+| Area | Size | Backed up | What belongs there |
+|---|---|---|---|
+| `/home/$USER` | **20 GB**, 1 M files | nightly | `~/.bashrc` and `~/.ssh`. **Nothing else** — no clone, no image, no caches, no output |
+| `/proj/<dir>/users/$USER` | **2,000 GiB**, 2 M files, **per project not per user** | **no** | The clone, the image, the data, every result |
+| `/scratch/local` | node-local NVMe | no | Staging inside a job only. **Erased between jobs.** Copy anything you want back to `/proj` before the job ends |
+
+Two consequences worth stating once:
+
+- **The file count is a quota too**, two million per project, and it is shared
+  by everyone on the project. This is the reason the environment is a container
+  rather than a conda tree: a conda environment is on the order of a hundred
+  thousand small files on a parallel filesystem, and NSC documents relocating
+  `~/.conda` to `/proj` precisely because such environments are large. An
+  Apptainer image is **one file**.
+- **The project directory is not backed up.** Raw downloads are re-fetchable and
+  derived files are rebuildable, which is why neither is committed; the thing
+  that is neither is a trained checkpoint.
+
+### The account and the directory are different strings
+
+This trips nearly everyone. `projinfo` prints the **SLURM account** you charge
+jobs to. `ls /proj` shows the **directory name** your storage lives under. They
+may look alike. They are not interchangeable, and using one where the other
+belongs fails in two different confusing ways — a rejected submission, or a
+path that does not exist.
+
+**Neither appears anywhere in this repository**, which is public: an account
+identifies a funded project. Both are read from your shell.
+
+---
+
+## Step 1: log in and record your project
+
+Berzelius Ampere and Berzelius Hopper are **separate clusters** with separate
+login hosts and separate allocations. This document is Ampere; the Hopper
+differences are in one section at the end.
 
 ```bash
-ssh <username>@arrhenius.nsc.liu.se
-quota
-storagequota
-df -h /nobackup/proj/disk/naiss2024-5-630
+ssh <username>@berzelius.nsc.liu.se
+```
+
+That is the load-balanced endpoint; `berzelius1` and `berzelius2` are the direct
+hosts behind it. Expect a password prompt and then a one-time code.
+
+Then find the two strings and check what you have:
+
+```bash
+projinfo
+ls /proj
+nscquota
 ```
 
 - **MY TIME:** 5 minutes
 - **WALL CLOCK:** immediate
 - **DEPENDS ON:** nothing
-- **CHECK BEFORE CONTINUING:** `storagequota` reports a project directory under
-  `/nobackup` with room for your datasets. Budget from the numbers in
-  [Storage](#storage-and-the-data-root): plan on tens of GB for a drug-like
-  dataset and over a hundred for anything PROTAC-sized.
-- **IF IT FAILED:** `/home` has a 30 GiB quota and is not for project data.
-  If `storagequota` shows no project directory, you do not have an allocation
-  on the project filesystem yet, and nothing below will work. Sort that first.
-
-*Unverified: the login hostname, and that `quota` and `storagequota` are the
-commands. Taken from the Arrhenius quickstart.*
+- **CHECK BEFORE CONTINUING:** `projinfo` prints an account, `ls /proj` shows a
+  directory you can enter, and `nscquota` reports room. Budget from
+  [Storage](#storage-and-the-data-root): tens of GB for a drug-like dataset, and
+  the combined PROTAC corpus preprocesses to about 7 GB.
+- **IF IT FAILED:** no project directory means no allocation on the project
+  filesystem, and nothing below works. Sort that first. A GPU-hour allocation
+  and a storage allocation are separate things and you need both.
 
 ---
 
-## Step 2: clone the repository somewhere with no spaces in the path
+## Step 2: put the two project values in your shell
+
+This is the one piece of per-person configuration, and it lives in `~/.bashrc`
+rather than in the repository.
+
+**You may already have these.** `BZ_PROJECT` and `BZ_PROJECT_DIR` are not
+specific to this project — they name your Berzelius account and your `/proj`
+directory, so any other project of yours on this cluster wants the same two
+values. Check first:
 
 ```bash
-cd /nobackup/proj/disk/naiss2024-5-630
+echo "${BZ_PROJECT:-UNSET} ${BZ_PROJECT_DIR:-UNSET}"
+```
+
+If that prints two different non-empty strings, **skip to Step 3**; you are done
+with this step.
+
+**Otherwise paste this block on its own.** It only appends to a file, and the
+`grep` guard makes it safe to paste twice:
+
+```bash
+grep -q 'BZ_PROJECT_DIR' ~/.bashrc || cat >> ~/.bashrc <<'EOF'
+# Berzelius. The account and the directory are DIFFERENT strings:
+# `projinfo` prints the first, `ls /proj` shows the second.
+export BZ_PROJECT=<the account projinfo printed>
+export BZ_PROJECT_DIR=<the directory ls /proj showed>
+EOF
+```
+
+Now edit the two placeholders in `~/.bashrc` to your real values, then **paste
+this second block on its own** — it replaces the shell, so nothing after it in
+the same block would run:
+
+```bash
+exec bash -l
+```
+
+- **MY TIME:** 3 minutes
+- **WALL CLOCK:** immediate
+- **DEPENDS ON:** 1
+- **CHECK BEFORE CONTINUING:** `echo "$BZ_PROJECT $BZ_PROJECT_DIR"` prints two
+  non-empty, **different** strings. If they are the same, you have pasted one
+  value twice; go back to `projinfo` and `ls /proj`.
+- **IF IT FAILED:** a placeholder left unedited shows up as a literal `<the`
+  in the output. `~/.bashrc` is one of the two things that belong in `/home`.
+
+**These two are the only GraphINVENT2 values in `~/.bashrc`, and that is
+deliberate.** If you keep other projects on this cluster you may be used to
+putting their derived paths there too — a data root, a repository root, an image
+path. This project derives its three (`PROJ_DATA`, `PROJ_ROOT`, `PROJ_SIF`) in
+`scripts/cluster-env.sh` instead, which you source once per session in Step 3.
+The reason is that the guard in that script, which refuses to run outside
+`/proj`, only helps if it runs; a path exported from `~/.bashrc` is present in
+every shell whether or not the clone is where it should be. So **`$PROJ_ROOT`
+is empty in a fresh login shell, and that is correct** — source the script and
+it appears.
+
+---
+
+## Step 3: clone into the project filesystem
+
+```bash
+mkdir -p "/proj/$BZ_PROJECT_DIR/users/$USER"
+cd "/proj/$BZ_PROJECT_DIR/users/$USER"
 git clone <repo-url> GraphINVENT2
 cd GraphINVENT2
+source scripts/cluster-env.sh
 ```
+
+`scripts/cluster-env.sh` defines `$PROJ_DATA`, `$PROJ_ROOT` and `$PROJ_SIF` from
+the two values in Step 2, points Apptainer's cache away from your 20 GB home,
+and **refuses to succeed if the working directory is not under `/proj`**. Source
+it at the start of every session. Every instruction below uses those variables
+rather than a literal path.
 
 - **MY TIME:** 2 minutes
 - **WALL CLOCK:** under a minute
-- **DEPENDS ON:** 1
-- **CHECK BEFORE CONTINUING:** `pwd` contains no spaces, and
-  `ls config/defaults.yaml submit.py` succeeds.
-- **IF IT FAILED:** a path containing spaces breaks the editable install; this
-  is why the laptop copy runs with `python submit.py` from the repo root. On
-  the cluster just avoid the problem.
+- **DEPENDS ON:** 2
+- **CHECK BEFORE CONTINUING:** `cluster-env: ready` and five paths, all under
+  `/proj`. Then `pwd -P` equals `$PROJ_ROOT` and contains **no spaces**.
+- **IF IT FAILED:** the guard prints what it expected and how to move a clone
+  that landed in the wrong place. A path containing spaces breaks the editable
+  install, which is why the laptop copy runs `python submit.py` from the repo
+  root; on the cluster, just avoid it.
 
 ---
 
-## Step 3: build the environment
+## Step 4: build the environment
 
-**On a cluster this is one command and you should not do it any other way.**
+**The container is how a cluster job runs, and this is the only supported way to
+build it.** NSC states it plainly: "Build Apptainer images on a compute node, not
+a login node." So the build happens inside an interactive job.
+
+**Paste this block on its own** — `interactive` replaces your shell, so nothing
+after it in the same block would run:
 
 ```bash
-apptainer build graphinvent.sif container/graphinvent.def
+interactive -A "$BZ_PROJECT" --gpus=1 -C thin -t 01:00:00
 ```
 
-Run it on a login node — it needs a network — and keep the `.sif` on the project
-filesystem, not in `$HOME`: it is 8 to 10 GB. It is gitignored and is never
-copied between machines, for the reason in the next paragraph.
+You are now on a compute node, in a fresh shell, with none of Step 2's exports
+resolved against this directory. **Paste the second block there:**
+
+```bash
+cd "/proj/$BZ_PROJECT_DIR/users/$USER/GraphINVENT2"
+source scripts/cluster-env.sh
+mkdir -p "$APPTAINER_CACHEDIR"
+apptainer build --fakeroot "$PROJ_SIF" container/graphinvent.def
+exit
+```
+
+Four things in there are load-bearing:
+
+- **`--fakeroot`**, which is what NSC documents for an unprivileged build.
+- **`$APPTAINER_CACHEDIR` under `/scratch/local`**, set by `cluster-env.sh`.
+  Apptainer's cache defaults to `~/.apptainer`, and an 8–10 GB image against a
+  20 GB home quota fails partway through. The NSC pages do not mention these two
+  variables; they are set because the arithmetic says the default will not fit.
+- **`$PROJ_SIF`**, which puts the image on the project filesystem rather than in
+  `$HOME`.
+- **`exit`**, which releases the GPU. An interactive session is charged for its
+  whole wall time whether or not you are using it.
+
+The image is gitignored and is never copied between machines.
 
 The image holds the project's dependencies resolved from `uv.lock`, plus
 PROTAC-Splitter, RetroTAC and REINVENT4 in their own interpreters and the
@@ -398,43 +591,39 @@ a config or a source file takes effect without a rebuild. **Rebuild when
 that for you, and a stale image is a silently old environment rather than an
 error. The header of `container/graphinvent.def` says what is inside and why.
 
-**Why the image is per machine.** The one thing that genuinely differs between
-clusters is which torch wheel is correct, and the image decides it at build time
-from `uname -m`:
+**Why the image is not committed.** It is 8–10 GB, and it is built against the
+machine it runs on. Berzelius is x86_64 on both its clusters, where the PyPI
+torch wheel is already a CUDA build, so there is no architecture branch left in
+the definition — one existed for Arrhenius until 2026-12-15 and went with that
+cluster. What remains is the assertion: `%post` and `%test` both check that
+`torch.version.cuda` is not `None`, because a CPU-only build imports fine, runs
+fine, and produces correct metrics at CPU speed rather than failing.
 
-```bash
-uname -m          # x86_64 on Berzelius, aarch64 on Arrhenius GPU nodes
-```
-
-The trap is aarch64-only. **On Linux aarch64 the plain PyPI torch wheel is
-CPU-only up to and including 2.10**: such a build imports fine, runs fine, and
-reports `torch.cuda.is_available() == False` with no error anywhere, so the job
-produces correct metrics at CPU speed rather than failing. `pyproject.toml` pins
-`torch>=2.11` for exactly this reason and the definition installs the `cu130`
-wheel over the lock on aarch64 only. On x86_64 the PyPI wheel is already a CUDA
-build. An image built on one architecture and copied to the other therefore
-carries the wrong answer, which is why `*.sif` is gitignored and nobody ships one.
-
-- **MY TIME:** 5 minutes
-- **WALL CLOCK:** 30 to 60 minutes, mostly downloading torch and the RetroTAC ensemble
-- **DEPENDS ON:** 2
+- **MY TIME:** 5 minutes, plus waiting for the interactive job to start
+- **WALL CLOCK:** 30 to 60 minutes, mostly downloading torch and the RetroTAC
+  ensemble. Charged as GPU time, so do not leave the session open afterwards.
+- **DEPENDS ON:** 3
 - **CHECK BEFORE CONTINUING:**
-  `apptainer run --nv graphinvent.sif -c "import platform, torch; print(platform.machine(), torch.__version__, torch.version.cuda)"`
-  prints your architecture, a version of 2.11 or higher, and a CUDA version that
-  is **not** `None`. The build asserts the same thing in `%post` and `%test`, so
-  if it got this far it has already passed once; this confirms the image you
-  have is the image it built. On Berzelius expect `x86_64`.
+  `apptainer run --nv "$PROJ_SIF" -c "import platform, torch; print(platform.machine(), torch.__version__, torch.version.cuda)"`
+  prints `x86_64`, a version of 2.11 or higher, and a CUDA version that is
+  **not** `None`. The build asserts the same in `%post` and `%test`, so if it
+  got this far it has already passed once; this confirms the image you have is
+  the image it built.
 - **IF IT FAILED:**
-  - `apptainer: command not found` — check `module avail apptainer`. NSC
-    documents Apptainer on Berzelius; if it is only on compute nodes, build
-    inside the `devel` reservation instead of on the login node.
-  - A permission error from `build` means unprivileged builds are disabled.
-    Try `--fakeroot`, and if that is also refused, fall back to the native
-    install below and say so in `TODO.md`.
+  - A permission error from `build` means `--fakeroot` was refused. NSC
+    documents it "within certain limitations"; if it will not work, fall back to
+    the native install below and record that in `TODO.md`.
+  - **Out of space, or a quota error.** Check that `$APPTAINER_CACHEDIR` is
+    under `/scratch/local` and not `~/.apptainer` — `source
+    scripts/cluster-env.sh` sets it, and a build started before sourcing it
+    writes 8–10 GB into a 20 GB home.
   - `Building wheel for <package>` means a dependency fell through to a source
     build. The image carries no compiler deliberately, so this fails rather
     than compiling for twenty minutes and then failing; check that package
     against the audit rather than adding a toolchain.
+  - `apptainer: command not found` — unexpected: NSC documents Apptainer on both
+    login and compute nodes, with no module load. Check `module avail` before
+    concluding anything.
 
 ### The native install, which is the laptop route and the cluster fallback
 
@@ -454,12 +643,6 @@ source .venv/bin/activate
 
 uv sync --frozen --extra metrics --extra surrogates   # everything from uv.lock
 
-# ONLY on aarch64 (Arrhenius). Deliberately not in the lock: see the comment on
-# torch in pyproject.toml. Skip this line entirely on Berzelius, where the PyPI
-# wheel is already a CUDA build and this downloads a second one over it.
-#   module load GPU/buildenv-nvhpc/25.9-cu13.0
-#   uv pip install --index-url https://download.pytorch.org/whl/cu130 "torch>=2.11"
-
 uv pip install -e .                # the project itself, editable
 uv pip install -e ".[dev]"         # pytest, pytest-timeout: needed to run the suite
 bash tools/install.sh              # PROTAC-Splitter, RetroTAC and the MCF data
@@ -470,8 +653,9 @@ unconditional number does not exist. It is a pure-Python wheel over
 torch/numpy/scipy and the ChemNet weights ship inside it, so there is nothing to
 download at run time and nothing to point at a cache.
 
-Then warm the RetroTAC ensemble on the login node, which the image build does
-for you and this route does not:
+Then warm the RetroTAC ensemble, which the image build does for you and this
+route does not. A compute node has no outbound network, so this has to happen
+before the first job that needs it:
 
 ```bash
 export HF_HOME="$PWD/tools/hf-cache"
@@ -481,24 +665,28 @@ m = RetroTAC.from_pretrained('ailab-bio/RetroTAC', device='cpu')
 print(m.predict(['CCO', 'c1ccccc1']))"
 ```
 
-Three failure modes, all aarch64:
+Two things to avoid:
 
-- A torch wheel around 100 to 150 MB is the CPU-only aarch64 build. Reinstall
-  with `--index-url https://download.pytorch.org/whl/cu130`.
 - **Do not load an `hdf5` module.** The h5py wheel bundles its own libhdf5, and
   two copies in one process abort with a version mismatch.
-- `vina` has no aarch64 wheel at any version, so `uv sync --extra docking` will
-  try to compile it. Leave that extra alone until you need docking, then install
-  Vina into a separate conda-forge environment and call it as a subprocess. On
-  x86_64 it resolves.
+- **Do not create a conda environment on the project filesystem.** The file
+  count is a quota — two million per project, shared — and a conda tree is on
+  the order of a hundred thousand small files. NSC documents relocating
+  `~/.conda` to `/proj` because such environments are large, and recommends
+  containers for AI/ML work. This uv venv is a few thousand files and the image
+  is one; a conda tree is the thing to keep out of both.
 
-*Unverified on either machine: that `apptainer build` is permitted, the module
-name, that uv's managed CPython 3.13 resolves, and every wheel resolution. All
+**This route is the fallback, not the plan.** It carries no CUDA assertion, so a
+wrong torch wheel here shows up as a job that runs at CPU speed and reports
+plausible metrics; and it warms no RetroTAC cache, which is the step above.
+
+*Unverified: that `apptainer build --fakeroot` is permitted, that uv's managed
+CPython 3.13 resolves on Berzelius, and every wheel resolution. All
 documentation-derived. No image has been built anywhere; see TODO 102.*
 
 ---
 
-## Step 4: submit the self-test
+## Step 5: submit the self-test
 
 ```bash
 GRAPHINVENT_SIF=$PWD/graphinvent.sif \
@@ -509,12 +697,13 @@ squeue -u $USER
 `GRAPHINVENT_SIF` is what makes the self-test exercise the image rather than a
 venv, and the whole point of this job is to find out whether the environment the
 real jobs will use works. Leave it unset only if you took the native route.
-On Arrhenius the account takes a `-gpu` suffix and Berzelius takes its project
-name as it stands.
+Berzelius takes the account `projinfo` prints, as it stands: one account serves
+both the GPU and the CPU partitions, and `submit.py` no longer derives a
+variant of it.
 
 - **MY TIME:** 2 minutes to submit, 5 to read the output
 - **WALL CLOCK:** under 10 minutes once it starts
-- **DEPENDS ON:** 3
+- **DEPENDS ON:** 4
 - **CHECK BEFORE CONTINUING:** `selftest-<jobid>.out` ends with
   `PASS: all 7 checks passed.`
 - **IF IT FAILED:** the script stops at the first failure and names it. The
@@ -541,30 +730,43 @@ On the laptop all seven pass in about 10 seconds.
 
 ---
 
-## Step 5: point the config at your account and your image
+## Step 6: check the account and image reached the config
 
-Two values, both per machine. `slurm.account` is mandatory and submission fails
-without it, by design, rather than letting the scheduler reject the job later.
-`slurm.container` is what makes a submitted job run in the image; left null,
-every `run.sbatch` runs whatever interpreter rendered it, which is the laptop
-behavior and on a cluster means the native venv of Step 3.
+**There is nothing to edit here.** This step used to say "put your account in
+`config/defaults.yaml`", which was a trap: that file is tracked, this repository
+is public, and an account identifies a funded project, so the instruction and
+the warning underneath it contradicted each other.
 
-Put them where they apply to everything:
+Both values are read from your environment instead. `config/defaults.yaml`
+ships:
 
 ```yaml
-# config/defaults.yaml
 slurm:
-  account: berzelius-2026-1
-  container: /proj/berzelius-2026-1/GraphINVENT2/graphinvent.sif
+  account: ${BZ_PROJECT}      # from ~/.bashrc, Step 2
+  container: ${PROJ_SIF}      # from scripts/cluster-env.sh, Step 3
 ```
 
-or per experiment, which is better when one project pays for some jobs and
-another pays for the rest:
+A `${VAR}` in any config value is expanded when the layer is read. An **unset**
+variable resolves the value to null rather than to an empty string, which is
+what keeps a laptop behaving as it always did: no `$BZ_PROJECT` there, so
+`slurm.account` is null and `submit.py` raises its named error rather than
+rendering `#SBATCH -A ` and letting sbatch reject the job minutes later.
+
+So all this step does is confirm the two reached the rendered script:
+
+```bash
+source scripts/cluster-env.sh
+python submit.py experiments/tutorial_unconditional/jobs/debug --slurm
+grep -E '^#SBATCH -A|apptainer exec' experiments/tutorial_unconditional/jobs/debug/run.sbatch
+```
+
+If one project should pay for some jobs and another for the rest, override per
+experiment — and name a *variable* there too, not a literal:
 
 ```yaml
 # experiments/<exp>/experiment.yaml
 slurm:
-  account: berzelius-2026-1
+  account: ${BZ_PROJECT_OTHER}
 ```
 
 An absolute path for the image, not a relative one: `run.sbatch` is submitted
@@ -574,20 +776,24 @@ with `data_root` bound only when it is absolute — a relative one is inside the
 repository and already covered.
 
 - **MY TIME:** 2 minutes
-- **DEPENDS ON:** 1
-- **CHECK BEFORE CONTINUING:**
-  `python submit.py experiments/tutorial_unconditional/jobs/debug --slurm`
-  no longer raises the "slurm.account is unset" error.
-- **IF IT FAILED:** on Arrhenius a GPU job needs the `-gpu` suffix on the
-  account name and a CPU job uses the bare name. Getting this wrong is
-  rejected at submission, not at run time. *Unverified.*
+- **DEPENDS ON:** 3, 4
+- **CHECK BEFORE CONTINUING:** the `grep` above prints an `#SBATCH -A` line
+  carrying your account and an `apptainer exec` line carrying your image path.
+- **IF IT FAILED:** an empty `#SBATCH -A`, or the "slurm.account is unset"
+  error, means `$BZ_PROJECT` is not set in *this* shell — Step 2 writes it to
+  `~/.bashrc`, which a fresh login reads but a shell opened before that edit
+  does not. A missing `apptainer exec` line means `$PROJ_SIF` is unset, which
+  means `scripts/cluster-env.sh` was not sourced in this shell. Neither needs a
+  file edited. If the account itself is rejected at submission, check it against
+  `projinfo` and check you have not set it to the `/proj` directory name — they
+  are different strings.
 
 Nested config blocks merge key by key, so setting `account` alone keeps the
 rest of the `slurm:` block.
 
 ---
 
-## Step 6: run one development job through SLURM
+## Step 7: run one development job through SLURM
 
 ```bash
 python submit.py experiments/tutorial_unconditional/jobs/debug --slurm
@@ -595,7 +801,7 @@ python submit.py experiments/tutorial_unconditional/jobs/debug --slurm
 
 - **MY TIME:** 2 minutes
 - **WALL CLOCK:** a few minutes
-- **DEPENDS ON:** 4, 5
+- **DEPENDS ON:** 5, 6
 - **CHECK BEFORE CONTINUING:** four things, in this order:
   1. `experiments/tutorial_unconditional/jobs/debug/run.sbatch` exists and the
      `#SBATCH` lines say what you expect. It is byte-identical to the script
@@ -632,7 +838,7 @@ visible and it is only observable as a trajectory.
 
 ---
 
-## Step 7: measure one epoch on the GPU, before trusting any walltime
+## Step 8: measure one epoch on the GPU, before trusting any walltime
 
 **Every walltime in this repository is a CPU extrapolation.** The anchors in
 `scripts/estimate-walltime.py` were measured on a laptop, and three jobs come
@@ -649,7 +855,10 @@ you nothing about the schedule below.) Build a subset, preprocess it, and time a
 
 ```bash
 # A seeded 3,000-molecule subset of the corpus you already built.
-M=$SCRATCH/zinc_epoch
+# /scratch/local is node-local and erased between jobs, which is right for a
+# throwaway subset -- but it means this has to run INSIDE the interactive job,
+# not on the login node, and nothing here is kept.
+M=/scratch/local/$USER/zinc_epoch
 mkdir -p $M/data/zinc_subset $M/jobs/pre $M/jobs/train
 python - <<'PY'
 import os, pathlib, random
@@ -700,27 +909,28 @@ subgraphs from 2,400 molecules (23.8 per molecule):
 |---|---|---|---|---|
 | laptop CPU | 91.9 s | 1.612 ms | 85 h | 128 h |
 | laptop MPS | 54.9 s | 0.962 ms | 51 h | 76 h |
-| GH200 | **measure it** | | | |
+| A100 (Ampere) | **measure it** | | | |
 
-The MPS row is this laptop's GPU and is not a prediction of the GH200; it is
+The MPS row is this laptop's GPU and is not a prediction of the A100; it is
 there to show that the CPU row is an upper bound rather than the answer. Put
 your measured per-subgraph number into `ANCHORS` in
 `scripts/estimate-walltime.py` keyed by `max_nodes`, re-run it with `--write`,
 and every job in the project is re-sized from a number that came from the
 hardware it will run on.
 
-If the GH200 number still puts `prior_zinc` above the partition limit, split it
+If the measured number still puts `prior_zinc` above the 72-hour cluster
+maximum, split it
 across submissions. Training resumes from its last checkpoint with the
 optimizer and the learning-rate schedule intact, so three 40-hour submissions
 and one 120-hour submission reach the same model.
 
-## Step 8: find the usable batch size
+## Step 9: find the usable batch size
 
 See [the batch size tuning procedure](#the-batch-size-tuning-procedure).
 
 - **MY TIME:** 20 minutes
 - **WALL CLOCK:** 30 minutes of interactive GPU time
-- **DEPENDS ON:** 6
+- **DEPENDS ON:** 7
 
 ---
 
@@ -776,9 +986,10 @@ is far above 1% of the set, the percentile is not describing your data.
 Keep the repository and the data on the project filesystem:
 
 ```
-/nobackup/proj/disk/naiss2024-5-630/
-    GraphINVENT2/            the clone, including experiments/
-    data/datasets/           the datasets
+/proj/$BZ_PROJECT_DIR/users/$USER/        == $PROJ_DATA
+    GraphINVENT2/                         == $PROJ_ROOT, including experiments/
+    graphinvent2-x86_64.sif               == $PROJ_SIF
+    data/datasets/                        the datasets
 ```
 
 `data_root` in `config/defaults.yaml` is the base for any relative
@@ -786,13 +997,13 @@ Keep the repository and the data on the project filesystem:
 line:
 
 ```yaml
-data_root: /nobackup/proj/disk/naiss2024-5-630/data/datasets
+data_root: /proj/<project-dir>/users/<username>/data/datasets
 ```
 
 A job directory's outputs are written inside the job directory, so
 `experiments/` follows the clone. If you need it elsewhere, either pass the job
 path directly, since `submit.py` takes any path, or symlink
-`experiments -> /nobackup/.../experiments`. Nothing in the code assumes either
+`experiments -> $PROJ_DATA/experiments`. Nothing in the code assumes either
 location.
 
 ---
@@ -822,9 +1033,11 @@ run's metrics.
 
 ## The walltime estimation procedure
 
-`-t` must be set explicitly on every job: the Arrhenius default is 2 hours,
-which kills a real run part-way through. There is no way to extend a running
-job, so guess high.
+`-t` must be set explicitly on every job: Berzelius defaults an interactive
+session to 2 hours, which kills a real run part-way through. There is no way to
+extend a running job, so guess high -- but **the ceiling is 72 hours**, and
+`submit.py` refuses to render a script above `slurm.max_time` rather than
+letting `sbatch` reject it after the preprocess job has run.
 
 1. **Run a short job of the same type.** Set `epochs` to a number that
    finishes in a few minutes, keep every other setting identical to the real
@@ -858,7 +1071,7 @@ extrapolation is the right thing to request rather than a correction of it.
 
 A job whose dataset is not built yet cannot be sized, and the script says so
 per job instead of printing a number derived from a molecule count nobody
-measured. Re-run it after the datasets are built, then again on Arrhenius with
+measured. Re-run it after the datasets are built, then again on Berzelius with
 measured numbers in place of the anchors.
 
 **CPU numbers measured here, as a starting point.** 400 drug-like molecules,
@@ -915,7 +1128,7 @@ default, but that extrapolation is unverified.
 To find it in one sitting:
 
 1. Grab an interactive GPU node:
-   `interactive -A naiss2024-5-630-gpu -p gpu --gpus=1 -c 72 -t 01:00:00`
+   `interactive -A "$BZ_PROJECT" --gpus=1 -C thin -t 01:00:00`
    *(unverified: that `interactive` is the command on this cluster)*
 2. Copy a development job directory and point it at the real dataset.
 3. For `batch_size` in 250, 500, 1000, 2000, 4000: set it in the job's
@@ -933,18 +1146,88 @@ Then bring the number to a decision about whether to change the hyperparameter.
 
 ---
 
+## The GPU efficiency policy, and the one thing it changes here
+
+**Berzelius terminates jobs that hold a GPU without using it.** A job may be
+killed when either is true:
+
+- the moving-average power per allocated GPU is **below 100 W** — an idle A100
+  draws 50 to 60 W, so idle is under the line; or
+- it **holds no GPU on a GPU resource**.
+
+Exempt: jobs under an hour old, `interactive` sessions for their first eight
+hours, jobs in the `devel` or `safe` reservations, and MIG jobs.
+
+**This repository's answer to the second rule is `slurm.partition_cpu`, and it
+is not optional.** Seventeen jobs declare `gpus: 0` — every `preprocess` job and
+battery's three `funnel` jobs — because they are genuinely CPU work.
+`partition_cpu` is set to `berzelius-cpu` so `submit.py` emits
+`#SBATCH -p berzelius-cpu` for exactly those jobs. The key was null until
+2026-12-15, which emitted no `-p` at all and sent all seventeen to the default
+GPU partition: the second rule, precisely. Do not set it back to null.
+
+**The first rule is the one with an open risk, and it is the `generate` jobs.**
+Generation is a sequential autoregressive loop with a Python-level decode, so
+its GPU duty cycle is low by construction. How low is unmeasured. Three things
+follow:
+
+- Most `generate` jobs are budgeted at an hour and are therefore inside the
+  first-hour exemption anyway.
+- The ones at four hours — the cage samplers — are the exposed case. Watch the
+  first one.
+- If they are being killed, the documented remedies are the `safe` reservation
+  or a larger `batch_size` so more of the work is on the GPU at once. **Access to
+  `safe` is not documented; ask NSC.** Do not change `batch_size` to dodge this
+  without reading the batch-size procedure — it is a hyperparameter.
+
+Charging is worth knowing here too, since the CPU partitions are not free: one
+CPU core costs a sixteenth of an A100 40 GB per hour, so 16 cores and one A100
+cost the same. A preprocess job is not a way to avoid spending the allocation.
+
+---
+
+## Running on Hopper instead
+
+Berzelius Hopper is a **separate cluster**, not a partition: its own login host,
+its own project allocation, and its own nodes. Everything in Part 1 applies with
+five changes, and nothing else in this document branches.
+
+| | Ampere (this document) | Hopper |
+|---|---|---|
+| login | `berzelius.nsc.liu.se` | `berzelius-hopper.nsc.liu.se` |
+| GPUs | 8 × A100, 40 GB (thin) or 80 GB (fat) | 8 × H200, 141 GB |
+| cores per GPU | 16 | **14** |
+| node constraint | `-C thin` or `-C fat` | **none** — do not set `constraint` |
+| CPU partition | `berzelius-cpu` | `berzelius-hopper-cpu` |
+
+So a Hopper `slurm:` block is this document's with `cpus_per_task: 14`,
+`constraint: null` and `partition_cpu: berzelius-hopper-cpu`.
+
+Two things that are easy to get wrong. **The image must be built on Hopper**, in
+a Hopper interactive job, into its own `$PROJ_SIF` — both clusters are x86_64, so
+an image copied across will very likely work, but nothing checks that and the
+build is an hour. And **the allocation is separate**: having GPU-hours on Ampere
+says nothing about having any here, and `projinfo` on each cluster shows its own.
+
+An H200 costs the same per hour as an A100 40 GB and has three and a half times
+the memory, so where you have the allocation it is the better machine. This
+document is Ampere-first because that is where the project's allocation is.
+
+---
+
 ## What this repository assumes about the node
 
 Recorded here because these are the settings a cluster run depends on and the
 laptop never exercises. Everything in this section was reasoned from the code
-and the Arrhenius documentation; **none of it has been run on the cluster.**
+and the NSC Berzelius documentation; **none of it has been run on the cluster.**
 
 ### Thread counts are set from `slurm.cpus_per_task`
 
 `config/slurm.sh.template` exports `OMP_NUM_THREADS`, `MKL_NUM_THREADS` and
-`OPENBLAS_NUM_THREADS` from `slurm.cpus_per_task`, which defaults to 72 (one
-GH200 superchip). Left unset, the OpenMP runtimes behind torch, numpy and RDKit
-size their pools from the node's **256** cores rather than from the cpuset the
+`OPENBLAS_NUM_THREADS` from `slurm.cpus_per_task`, which defaults to **16** --
+what one Ampere GPU request carries with it. Left unset, the OpenMP runtimes
+behind torch, numpy and RDKit
+size their pools from the node's **128** cores rather than from the cpuset the
 job was allocated — oversubscription that is both antisocial on a shared node
 and slower than the correct count. PyTorch takes its intra-op thread count from
 `OMP_NUM_THREADS`, so no code change is involved.
@@ -958,8 +1241,8 @@ number may be faster — measure before changing it.
 
 `device: cuda` with no CUDA available falls back to CPU when you run
 interactively, so a laptop runs any job directory unchanged. **Inside a SLURM
-allocation it raises instead.** This matters because the aarch64 failure mode is
-silent: a CPU-only torch wheel reports `torch.cuda.is_available() == False` with
+allocation it raises instead.** This matters because the failure mode is silent:
+a CPU-only torch wheel reports `torch.cuda.is_available() == False` with
 no error of its own, and the old behavior spent the full walltime on CPU and
 wrote metrics that looked right. The check keys off `SLURM_JOB_ID`.
 
@@ -990,7 +1273,7 @@ one, it is tracked from before and needs `git rm --cached`.
 
 - **`cleanup.py` ignores `data_root`.** It looks in `data/datasets` and
   `experiments` relative to the working directory, so with a `data_root` under
-  `/nobackup` it will find nothing, delete nothing, and report success. Clean
+  `/proj` it will find nothing, delete nothing, and report success. Clean
   the project filesystem by hand until this is fixed.
 - **`src/oracles/_vina.py` sizes its process pool from `os.cpu_count()`**,
   which reports 256 on these nodes rather than the 72 the job was given, and
@@ -1006,10 +1289,15 @@ does not check the lock against `pyproject.toml`, so a lock that has drifted
 installs the old answer silently; `uv lock` after any `pyproject.toml` edit, and
 rebuild the image, which carries a copy of both.
 
-The one dependency outside the lock is the aarch64 CUDA torch wheel, for the
-reason in the comment on `torch` in `pyproject.toml`: declaring that index in
-the lock would force it on the laptop too. Step 3 installs it over the locked
-version on aarch64 only, and the image does the same at build time.
+**Every dependency is now inside the lock.** One was outside it until
+2026-12-15: an aarch64 CUDA torch wheel, installed over the locked version by
+both the native route and the image's `%post`, because declaring that index in
+the lock would have forced it on the laptop too. It was there for Arrhenius and
+went with that cluster. On Berzelius, which is x86_64, the PyPI wheel is already
+a CUDA build, so `uv sync --frozen` installs exactly the lock and nothing is
+layered over it. `pyproject.toml` still pins `torch>=2.11`, and the
+`torch.version.cuda` assertion in `%post` and `%test` is what would catch it if
+that ever stopped being true.
 
 ---
 
@@ -1071,12 +1359,13 @@ python scripts/render-sbatch.py --all
 
 - **MY TIME:** 15 minutes, mostly reading two of the scripts
 - **WALL CLOCK:** seconds
-- **DEPENDS ON:** Part 1 step 5, because the account must be set
-- **CHECK BEFORE CONTINUING:** `grep -c /nobackup experiments/protac_goal_directed/jobs/rl_smarca2/run.sbatch`
+- **DEPENDS ON:** Part 1 step 6, because the account must be set
+- **CHECK BEFORE CONTINUING:** `grep -c /proj experiments/protac_goal_directed/jobs/rl_smarca2/run.sbatch`
   returns a non-zero count, and no sbatch file contains `/Users/`. The versions committed to the repository were
   rendered on a MacBook and point at it, which is why this step exists and why it comes before any submission.
-- **IF IT FAILED:** `slurm.account is unset` means Part 1 step 5 did not take. Every experiment sets a
-  `naiss2024-5-630-gpu` account in its `experiment.yaml`; change it there if your project id differs.
+- **IF IT FAILED:** `slurm.account is unset` means Part 1 step 6 did not take. No `experiment.yaml` sets an
+  account any more -- all 17 did until 2026-12-15, with a real one, which does not belong in a public repo. The
+  value comes from `config/defaults.yaml` or from a per-experiment override you add yourself.
 
 ## Step 2.2: the downloads
 
@@ -1256,7 +1545,7 @@ has 100 numeric DC50 rows in total and RBM39 has none. Whether to run it at all 
 # Part 5: the battery program
 
 Three experiments, 18 jobs, and the most blocked of the three. In dependency order the blockers are: the oracle
-does not exist; PiNet2 is not installed and its aarch64 viability is unknown; PubChem-120K is not distributed and
+does not exist; PiNet2 is not installed; PubChem-120K is not distributed and
 cannot be reconstructed without the supporting information; `battp30k_dipole.smi` has no extraction script, though
 `Batt-P30K.h5` itself is on disk at its full 183,771,012 bytes with all 29,519 dipole labels; KBS-409 and the
 F/P-holdout are not in the source repository either.

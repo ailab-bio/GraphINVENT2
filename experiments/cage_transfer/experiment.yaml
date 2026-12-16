@@ -25,8 +25,6 @@ bifunctional: false
 # drug-like stack produced. That is the specified behavior, not a gap.
 triage_stack: coordination_cage
 seed: 1
-slurm:
-  account: naiss2024-5-630-gpu
 
 split_type: scaffold
 

@@ -17,5 +17,4 @@ device: cuda
 seed: 1
 slurm:
   time: "04:00:00"
-  memory: 38G
   gpus: 1

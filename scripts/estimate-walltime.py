@@ -35,8 +35,24 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # Measured CPU costs. Two anchors, because cost per molecule is set by molecule
 # size and the two corpora differ by a factor of three in subgraphs per
-# molecule: RUN.md's drug-like set at max_nodes 70, and
-# manuscript/experiment-plan.md's PROTAC set at max_nodes 108.
+# molecule: RUN.md's drug-like set at max_nodes 70, and a PROTAC set at
+# max_nodes 108.
+#
+# DO NOT RUN --write BEFORE MEASURING AN ANCHOR ON THE CLUSTER. Every anchor
+# here is a laptop CPU figure, and two things follow that are worse than merely
+# being approximate.
+#
+# The anchors stop at max_nodes 108 and the coordination cage program declares
+# 440, so every cage estimate is an extrapolation FOUR TIMES past the furthest
+# data point, on a cost that grows superlinearly with molecule size. Run with
+# --write on 2026-12-15 it moved the cage samplers from a hand-set 4 hours to 1,
+# which for a 440-atom sequential decode is very probably a kill. That write was
+# reverted.
+#
+# And a flagged job is not written at all -- see the refusal in main() -- so a
+# --write run on bad anchors silently leaves the longest jobs at whatever they
+# already said while rewriting everything else around them. Measure first:
+# RUN.md Step 8. A third anchor near the cage cap is the real fix.
 ANCHORS = {
     # max_nodes: (subgraphs per molecule, preprocess s/molecule, epoch s/subgraph)
     #
@@ -278,6 +294,7 @@ def main() -> int:
     jobs = sorted((ROOT / "experiments").glob("*/jobs/*/config.yaml"))
     unresolved: list = []
     written = 0
+    refused = 0
     for config_path in jobs:
         job = config_path.parent
         name = str(job.relative_to(ROOT))
@@ -308,28 +325,52 @@ def main() -> int:
                 "training resumes from its last checkpoint."
             )
         if args.write:
-            written += write_into(config_path, result)
+            # Refuse to write a value the cluster will reject. submit.py guards
+            # the same ceiling from the other side, so writing one here would
+            # only move the failure from this script to the next render --
+            # and it would overwrite a hand-set walltime that currently works
+            # with an unmeasured extrapolation that cannot be submitted. A flag
+            # here means the ANCHOR is wrong, not the config.
+            if flag:
+                refused += 1
+                print(
+                    "         NOT WRITTEN. This exceeds the cluster maximum, so "
+                    "writing it would replace a submittable walltime with one "
+                    "sbatch rejects. Measure the anchor first: RUN.md Step 8."
+                )
+            else:
+                written += write_into(config_path, result)
 
     print(
         f"\n{len(jobs)} job directories, "
-        f"{len(unresolved)} could not be sized, {written} written."
+        f"{len(unresolved)} could not be sized, {written} written"
+        + (f", {refused} refused as over the cluster maximum." if refused else ".")
     )
     return 0
 
 
 def write_into(config_path: Path, result: dict) -> int:
-    """Replace the job's slurm time and memory, with the derivation beside it."""
+    """
+    Replace the job's slurm time, with the derivation beside it.
+
+    It wrote a `memory` key too until 2026-12-15. Berzelius allocates RAM in
+    proportion to the GPU request -- 128 GB per GPU on a thin node -- so an
+    explicit `--mem` can only ask for LESS than what is already there, and the
+    177 per-job values this repository carried were at best inert. The memory
+    estimate is still printed, because it says whether a job is anywhere near
+    the proportional allocation, but it is no longer written into a config.
+    """
     text = config_path.read_text()
     derivation = [
-        "# WALLTIME AND MEMORY DERIVED, NOT MEASURED ON THE CLUSTER. By the",
-        "# RUN.md Part 1 procedure, from the CPU per-unit costs in RUN.md and",
-        "# manuscript/experiment-plan.md, times 1.5, rounded up to the hour:",
+        "# WALLTIME DERIVED, NOT MEASURED ON THE CLUSTER. By the",
+        "# RUN.md Part 1 procedure, from the CPU per-unit costs in RUN.md,",
+        "# times 1.5, rounded up to the hour:",
         f"#   {result['note']}",
         f"#   = {result['seconds'] / 3600:.2f} h x 1.5 -> {result['hours']} h",
         "# This is a CPU extrapolation. Training will finish well inside it on a",
         "# GPU; generation gains much less, because it is a sequential",
         "# autoregressive loop with a Python-level decode. Re-measure on",
-        "# Arrhenius and replace these two numbers with what was observed.",
+        "# Berzelius and replace the number with what was observed.",
     ]
     lines = text.splitlines()
     out: list = []
@@ -337,7 +378,7 @@ def write_into(config_path: Path, result: dict) -> int:
     while index < len(lines):
         line = lines[index]
         # Drop any previous derivation block, however it was worded.
-        if line.startswith("# WALLTIME AND MEMORY"):
+        if line.startswith(("# WALLTIME AND MEMORY", "# WALLTIME DERIVED")):
             while index < len(lines) and lines[index].startswith("#"):
                 index += 1
             continue
@@ -355,7 +396,6 @@ def write_into(config_path: Path, result: dict) -> int:
             out.extend(derivation)
             out.append("slurm:")
             out.append(f'  time: "{result["hours"]:02d}:00:00"')
-            out.append(f"  memory: {result['memory_gb']}G")
             out.extend(kept)
             continue
         out.append(line)

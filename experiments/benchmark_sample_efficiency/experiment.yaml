@@ -34,11 +34,6 @@ max_n_nodes: 75
 bifunctional: false
 triage_stack: drug_like
 seed: 1
-slurm:
-  account: naiss2024-5-630-gpu
-  # partition left unset on purpose: submit.py uses partition_gpu when
-  # gpus > 0 and partition_cpu otherwise, so a screening job with gpus: 0
-  # does not occupy a GPU node.
 
 # ZINC250k, scaffold split, which is what PMO standardizes on. Names the split
 # directory every job here reads; see Data splits.

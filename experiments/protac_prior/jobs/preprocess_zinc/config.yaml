@@ -27,7 +27,6 @@ batch_size: 1000
 # declared maximum, so this is the same cost as prior_small's run at cap 75.
 slurm:
   time: "05:00:00"
-  memory: 19G
   gpus: 0
 
 # The transfer chain shares one feature vocabulary. Without this the base and

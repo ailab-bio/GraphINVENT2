@@ -13,6 +13,7 @@ by ``main.run``, before the modules that read it are imported.
 import difflib
 import math
 import os
+import re
 from collections import namedtuple
 from pathlib import Path
 from typing import Tuple
@@ -149,6 +150,47 @@ constants = _Constants()
 # ---------------------------------------------------------------------------
 
 
+# Values that name the machine rather than the science: a funded project's
+# SLURM account, the path to a built image, a data root on a project
+# filesystem. They differ per person and per cluster, and THEY MUST NOT BE
+# EDITED INTO A TRACKED FILE -- this repository is public and an account
+# identifies a funded project. A `${VAR}` in any config value is therefore
+# expanded from the environment, so `config/defaults.yaml` can ship
+# `account: ${BZ_PROJECT}` and nobody edits anything.
+_ENV_PATTERN = re.compile(r"\$\{(\w+)\}")
+
+
+def _expand_env(value):
+    """
+    Expand `${VAR}` in a config value from the environment.
+
+    An UNSET variable resolves the whole value to None rather than to an empty
+    string or to the literal `${VAR}`. That is what keeps the laptop working and
+    keeps the failure loud: on a machine with no `$BZ_PROJECT`, `slurm.account`
+    is null and `submit.py` raises its own named error, which is the behavior
+    from before this existed. An empty string would instead render `#SBATCH -A `
+    and let sbatch reject the job; the literal would render a directive
+    containing a dollar sign.
+
+    A value that is partly literal and partly a variable --
+    `${PROJ_DATA}/images/x.sif` -- expands the variable and keeps the rest, and
+    still resolves to None when the variable is unset, because half a path is
+    worse than no path.
+    """
+    if isinstance(value, dict):
+        return {k: _expand_env(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_expand_env(v) for v in value]
+    if not isinstance(value, str) or "${" not in value:
+        return value
+    if any(
+        os.environ.get(m.group(1)) in (None, "")
+        for m in _ENV_PATTERN.finditer(value)
+    ):
+        return None
+    return _ENV_PATTERN.sub(lambda m: os.environ[m.group(1)], value)
+
+
 def _read_yaml(path: Path) -> dict:
     with open(path) as f:
         loaded = yaml.safe_load(f)
@@ -156,7 +198,7 @@ def _read_yaml(path: Path) -> dict:
         return {}
     if not isinstance(loaded, dict):
         raise ValueError(f"{path} must contain a mapping, not {type(loaded).__name__}.")
-    return loaded
+    return _expand_env(loaded)
 
 
 def _merge(base: dict, override: dict) -> dict:

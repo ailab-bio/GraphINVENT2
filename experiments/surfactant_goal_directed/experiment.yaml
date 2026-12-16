@@ -16,8 +16,6 @@ max_n_nodes: 75
 bifunctional: false
 triage_stack: surfactant
 seed: 1
-slurm:
-  account: naiss2024-5-630-gpu
 
 split_type: scaffold
 

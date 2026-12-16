@@ -17,5 +17,4 @@ batch_size: 1000
 #   = 2.1 h x 1.5 -> 4 h
 slurm:
   time: "04:00:00"
-  memory: 19G
   gpus: 0

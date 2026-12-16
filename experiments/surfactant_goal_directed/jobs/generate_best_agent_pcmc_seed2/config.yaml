@@ -13,5 +13,4 @@ seed: 2
 # WALLTIME NOT DERIVED; see the campaign config. Placeholder, not a derivation.
 slurm:
   time: "01:00:00"
-  memory: 19G
   gpus: 1

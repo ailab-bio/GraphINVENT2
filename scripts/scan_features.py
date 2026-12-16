@@ -21,45 +21,15 @@ Usage:
 import argparse
 import math
 import sys
+from pathlib import Path
 
 import numpy as np
 from rdkit import Chem
-from rdkit.Chem.rdmolfiles import SmilesMolSupplier
 
+REPO = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(REPO / "src"), str(REPO / "src" / "graphinvent")]
 
-def load_molecules(path: str):
-    """
-    Molecules from a .smi/.tsv or a .sdf, dispatching on the suffix.
-
-    An SDF is parsed with sanitization off and then sanitized without
-    kekulization, which is what lets a metal survive: the default path applies
-    organic valence rules on read and an Fe with six nitrogen contacts comes
-    back as None. Mirrors `src/graphinvent/parameters/load.py`, which is what
-    preprocessing uses; this script is deliberately standalone so it can be run
-    against a corpus before any job directory exists.
-    """
-    if path.lower().endswith((".sdf", ".mol")):
-        flags = Chem.SanitizeFlags.SANITIZE_ALL ^ Chem.SanitizeFlags.SANITIZE_KEKULIZE
-        molecules = []
-        for mol in Chem.SDMolSupplier(path, sanitize=False, removeHs=False):
-            if mol is None:
-                continue
-            if Chem.SanitizeMol(mol, sanitizeOps=flags, catchErrors=True) == (
-                Chem.SanitizeFlags.SANITIZE_NONE
-            ):
-                molecules.append(mol)
-        return molecules
-
-    with open(path) as f:
-        first_line = f.readline()
-    has_header = "SMILES" in first_line
-    return SmilesMolSupplier(
-        path,
-        sanitize=True,
-        nameColumn=-1,
-        titleLine=has_header,
-        delimiter="\t" if "\t" in first_line else " \t",
-    )
+from parameters import load  # noqa: E402
 
 
 def scan_features(
@@ -91,7 +61,7 @@ def scan_features(
     n_nodes = []
 
     for path in smi_paths:
-        supplier = load_molecules(path)
+        supplier = load.molecules(path)
         for mol in supplier:
             if mol is None:
                 continue

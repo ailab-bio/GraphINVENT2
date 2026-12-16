@@ -17,7 +17,6 @@ device: cuda
 # the ratio is unchanged at one half, and so is the derived figure.
 slurm:
   time: "01:00:00"
-  memory: 16G
   gpus: 1
 
 # ---------------------------------------------------------------------------

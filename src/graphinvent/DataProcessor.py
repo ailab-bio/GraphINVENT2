@@ -615,11 +615,44 @@ def split_sdf_file(
     ):
         path = split_dir / f"{name}.sdf"
         writer = rdkit.Chem.SDWriter(str(path))
-        # Matches the corpus writer; see `scripts/cage-create-dataset.py`.
-        writer.SetKekulize(False)
+        # KEKULE FORM, which is what the split files must carry: the default
+        # edge vocabulary is SINGLE, DOUBLE, TRIPLE, DATIVE and has no aromatic
+        # channel, so `PreprocessingGraph` kekulizes every molecule anyway.
+        #
+        # This wrote MDL bond type 4 until 2026-12-16, and that was lossy. Type
+        # 4 records "aromatic" and discards which bonds were single and which
+        # double, so reading it back needs a Kekule structure to be re-derived
+        # and for a ring carrying an exocyclic =O there may be none. Measured on
+        # 60 dev_zinc molecules: the corpus kekulized with no failures while the
+        # split files written from it failed on three, and preprocessing died
+        # partway through the test split -- after the splits had been written.
+        #
+        # `kekulize=True` is the writer default, so the call that turned it off
+        # is simply gone. `load.sdf_molecules` no longer perceives aromaticity,
+        # so these molecules already carry explicit bond orders and the writer
+        # has nothing to do; the molecules kekulized below are the ones that
+        # came from a type-4 file, and a structure with no Kekule form is named
+        # here rather than aborting the whole file inside `SDWriter`.
         try:
             for position in indices:
-                writer.write(kept[position])
+                molecule = kept[position]
+                if any(
+                    bond.GetBondType() == rdkit.Chem.rdchem.BondType.AROMATIC
+                    for bond in molecule.GetBonds()
+                ):
+                    editable = rdkit.Chem.RWMol(molecule)
+                    try:
+                        rdkit.Chem.Kekulize(editable, clearAromaticFlags=True)
+                    except rdkit.Chem.rdchem.KekulizeException as error:
+                        raise ValueError(
+                            f"Structure {position} of {sdf_file} carries "
+                            f"aromatic bonds RDKit cannot kekulize: {error}\n"
+                            "The split files are written in Kekule form "
+                            "because the edge vocabulary has no aromatic "
+                            "channel. Drop this structure from the corpus."
+                        ) from None
+                    molecule = editable.GetMol()
+                writer.write(molecule)
         finally:
             writer.close()
 

@@ -40,7 +40,6 @@ batch_size: 1000
 # estimation procedure".
 slurm:
   time: "02:00:00"
-  memory: 19G
   gpus: 0
 
 # The transfer pair shares one feature vocabulary with the small prior; see

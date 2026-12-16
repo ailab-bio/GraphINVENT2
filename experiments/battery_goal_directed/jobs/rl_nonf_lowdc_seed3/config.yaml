@@ -42,7 +42,6 @@ device: cuda
 #   = 3.10 h x 1.5 -> 5 h
 slurm:
   time: "05:00:00"
-  memory: 8G
   gpus: 1
 
 # THE BUDGET IS THE STOPPING RULE for this campaign. Reinforcement learning can

@@ -15,5 +15,4 @@ sample_conditions:
 #   = 0.06 h x 1.5 -> 1 h
 slurm:
   time: "01:00:00"
-  memory: 19G
   gpus: 1

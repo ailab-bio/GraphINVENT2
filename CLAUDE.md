@@ -47,13 +47,38 @@ When a task is ambiguous, ask rather than building the general version that cove
 ## Platform guarantees
 
 Two environments, and the code must work in both without edits: a MacBook on Apple silicon for
-development, and a SLURM cluster for the real runs. **The cluster is Berzelius**, NSC's DGX system
-for AI and ML — x86_64, 94 DGX-A100 nodes and 16 DGX-H200 nodes, and the H200 half is the target.
-Arrhenius is the secondary target and is a different shape of machine rather than a faster one: its
-GPU nodes are aarch64 Grace-Hopper. Everything that differs between the two is a value under
-`slurm:` in `config/defaults.yaml`, whose comments carry both sets. Everything small runs locally, which includes the
-tests, the development experiments, every tutorial and any debugging. If a change makes the laptop
-path slower or harder, that is a regression even when the cluster path gets faster.
+development, and a SLURM cluster for the real runs. **The cluster is Berzelius Ampere**, NSC's DGX
+system for AI and ML — x86_64, originally 94 DGX-A100 nodes with about 11 retired as of 2026-09-25,
+8 GPUs to a node, split into **thin** (A100 40 GB) and **fat** (A100 80 GB) and selected with
+`-C thin` / `-C fat`.
+
+**Berzelius Hopper is a different cluster, not the other half of this one.** It has its own login
+host, its own project allocation and its own nodes — 16 DGX-H200 at 141 GB, 14 cores per GPU, no node
+constraint — so running there means a separate `slurm:` block and a separately built image. This
+document said "94 DGX-A100 nodes and 16 DGX-H200 nodes, and the H200 half is the target" until
+2026-12-15, which read as one machine with two kinds of card. `RUN.md` has the variant section.
+**Arrhenius was a secondary target until the same date and is gone**, along with the aarch64 handling
+it required.
+
+**Charging is per GPU-hour and is not uniform**, which makes `constraint` a cost decision rather than
+a placement one: per running hour an A100 40 GB costs 1, an A100 80 GB costs **2**, an H200 costs 1,
+and a MIG slice 0.25; on the CPU partitions a core costs a sixteenth of an A100 40 GB. `thin` is
+therefore the default and exactly one experiment overrides it.
+
+**The documented maximum wall time is 72 hours.** `submit.py` refuses to render a script above
+`slurm.max_time` rather than letting `sbatch` reject it, because a rejection arrives after the
+preprocess job in the chain has already run.
+
+**Berzelius terminates a job that holds a GPU without using it**: below 100 W moving-average power
+per allocated GPU, or holding no GPU on a GPU resource. That second rule is why `slurm.partition_cpu`
+is set to `berzelius-cpu` and must stay set — the seventeen `gpus: 0` jobs here would otherwise land
+on the GPU partition and be killed. The exposed job type under the first rule is `generate`, whose
+decode is a sequential Python loop; see `RUN.md`.
+
+Everything that differs between clusters is a value under `slurm:` in `config/defaults.yaml`.
+Everything small runs locally, which includes the tests, the development experiments, every tutorial
+and any debugging. If a change makes the laptop path slower or harder, that is a regression even when
+the cluster path gets faster.
 
 **On a cluster the environment is a container, and that is the default rather than an option.**
 `container/graphinvent.def` builds an Apptainer image from `uv.lock`, carrying the project's
@@ -80,19 +105,38 @@ correct inside it is decided by the architecture it was built on.
   cluster is a value under `slurm:`, never a branch in Python. If you find yourself writing
   `if cluster == "berzelius"`, stop. A key may legitimately be null on one cluster and set on
   another: `partition`, `reservation` and `constraint` all are, and no `#SBATCH` line is written
-  for a null one, because Berzelius' own batch script names no partition while Arrhenius needs one.
+  for a null one, because a Berzelius GPU job names no partition. Two keys are conditional on more
+  than their own value: `partition_cpu` applies only when a job asks for no GPU, and `constraint`
+  is emitted only when it asks for one, since `thin` and `fat` name A100 memory variants and a CPU
+  node matches neither — a CPU job carrying `-C thin` pends forever rather than failing.
   `container` is the same shape of key: set to an image path on a cluster, null on the laptop, where
   the rendered `run.sbatch` runs the interpreter that rendered it instead. Where the external tools
   of `tools/README.md` live is likewise a value and not a branch -- `GRAPHINVENT_TOOLS`, read once in
   `src/metrics/_core.py`, which the image sets to its own copy.
-- **No architecture assumptions.** Berzelius is x86_64, Arrhenius GPU nodes are aarch64 with CUDA 13,
-  and development is on macOS arm64, so every dependency must resolve on all three. A dependency
-  shipping x86 wheels only is unusable on Arrhenius and on the laptop; one shipping arm64 wheels
-  only is unusable on Berzelius. The architecture also decides which torch wheel is correct — on
-  aarch64 the plain PyPI build is CPU-only through 2.10, on x86_64 it is already a CUDA build — and
-  that is the one install step that differs by machine. See `RUN.md` Step 3.
-- **Paths are configuration.** Cluster home directories have small quotas and data belongs on project
-  filesystems, so the `data/` and `experiments/` roots are configurable and never hard-coded.
+- **Two architectures, not three.** Berzelius is x86_64 on both its clusters and development is on
+  macOS arm64, so every dependency must resolve on both; one shipping x86 wheels only is unusable on
+  the laptop. This bullet required a third, aarch64 with CUDA 13, until 2026-12-15 — that was
+  Arrhenius, and with it went the one install step that differed by machine. On x86_64 the PyPI torch
+  wheel is already a CUDA build, so `uv sync --frozen` installs exactly the lock and nothing is
+  layered over it. The `torch.version.cuda` assertion in the image's `%post` and `%test` is what
+  catches it if that stops being true.
+- **Paths are configuration, and no project identifier is in the repository.** Cluster home
+  directories have small quotas — 20 GB on Berzelius — and data belongs on the project filesystem, so
+  the `data/` and `experiments/` roots are configurable and never hard-coded. The SLURM account and
+  the `/proj` directory name are **different strings**, both identify a funded project, and this
+  repository is public: neither appears in any committed file. They are read from `$BZ_PROJECT` and
+  `$BZ_PROJECT_DIR`, which `scripts/cluster-env.sh` turns into the session's paths and which it
+  refuses to run without. All 17 experiments hard-coded an account until 2026-12-15.
+  **A `${VAR}` in any config value is expanded from the environment**, which is what makes that
+  promise keepable rather than aspirational: `config/defaults.yaml` ships `account: ${BZ_PROJECT}`
+  and `container: ${PROJ_SIF}`, so nobody edits a tracked file to run on a cluster. Until
+  2026-12-16 there was no expansion at all and `RUN.md` Step 6 told the reader to write the account
+  into `config/defaults.yaml`, two paragraphs above a warning not to commit it. **An unset variable
+  resolves the value to null**, not to an empty string and not to the literal, so the laptop behaves
+  exactly as before — `slurm.account` is null there and `submit.py` raises its named error, rather
+  than rendering `#SBATCH -A ` and letting `sbatch` reject the job after the preprocess job has
+  run. A partly-literal value expands the same way and is also null when its variable is unset,
+  because half a path is worse than no path.
 - **Nothing requires a GPU.** Every job type runs on CPU, slowly. A code path that only works on CUDA
   is a bug.
 
@@ -1555,10 +1599,28 @@ holding seven: nothing in `tests/` imported `src/oracles/` or `scripts/train-sur
 it, and the three failures it guards are all silent — a group on both sides of a fold split reports
 a better R² rather than an error, fold models the oracle ignores still produce a plausible
 uncertainty in the same units, and the feature-width mismatch in the uncertainty path fires only
-once modulation is switched on. Any further test needs a one-line justification of the specific
+once modulation is switched on. **Four cases were added to `tests/test_preprocessing_roundtrip.py` on
+2026-12-16**, under the justification recorded above them: nothing in `tests/`
+imported `src/graphinvent/parameters/load.py`, and the SDF reader was carrying
+two silent defects that a round-trip assertion catches at once. `RemoveHs` under
+`sanitize=False` deleted the hydrogen atoms without recomputing implicit
+valence, so `GetTotalNumHs()` returned 0 for every heavy atom and benzene
+preprocessed as six carbons with no hydrogens; and sanitizing with aromaticity
+perception on discarded the connection table's own single/double pattern in
+favour of aromatic flags, which `SDWriter` re-emits as MDL bond type 4, so
+corpus to split file to graph was lossy -- the corpus kekulized 0/60 failures
+while the split files written from it failed 3/60 and preprocessing died partway
+through the test split. Both produced wrong graphs rather than errors. The same
+two defects were live in `scripts/cage-create-dataset.py` and
+`scripts/scan_features.py`, which each carried their own copy of the reader;
+both now import `parameters.load` instead, and `scan_features.py`'s copy never
+called `RemoveHs` at all, so on an SDF it reported `H` as an atom type and 63
+nodes where the corpus has 34.
+
+Any further test needs a one-line justification of the specific
 failure it catches, recorded at the top of the file. Delete tests that do not earn this.
 
-**Seven files and 192 tests as of 2026-12-15.** `CONTRIBUTING.md` carries the same list for
+**Seven files and 200 tests as of 2026-12-16.** `CONTRIBUTING.md` carries the same list for
 contributors; it named nine files that do not exist until the same date, so if the two disagree
 again, this section is the authority and that one is the copy.
 
@@ -2242,12 +2304,12 @@ because several of them fail as something other than themselves.
    things to try and the native install to fall back to. **No image has ever
    been built**: Apptainer does not run on the dev machine, so every line of
    `container/graphinvent.def` is documentation-derived.
-1. **The torch wheel, which is the reason the image is per machine.** On Linux
-   aarch64 the PyPI build `uv.lock` resolves is **CPU-only** through 2.10, and
-   the CUDA wheel goes on top of it; on x86_64 the PyPI build is already CUDA.
-   The definition branches on `uname -m` and asserts `torch.version.cuda` is not
-   `None` in both `%post` and `%test`, so on the container route this cannot
-   reach a job. *The failure looks like,* on the native route: a job that runs,
+1. **The torch wheel.** On x86_64 the PyPI build `uv.lock` resolves is already a
+   CUDA build, so nothing is layered over the lock and the `uname -m` branch the
+   definition carried for aarch64 is gone. What remains is the assertion that
+   `torch.version.cuda` is not `None`, in both `%post` and `%test`, so on the
+   container route a CPU-only wheel cannot reach a job. *The failure looks
+   like,* on the native route, which has no such assertion: a job that runs,
    produces correct metrics, and takes the CPU walltime — not a crash. Inside a
    SLURM allocation an absent accelerator is fatal rather than a fallback, which
    is the second guard on the same failure.
@@ -2255,9 +2317,11 @@ because several of them fail as something other than themselves.
    a shell function, and a non-login shell does not have it. *The failure looks
    like:* a missing shared library three steps later, which reads as a build
    problem rather than a login-shell problem. The template asserts it in its
-   first seconds, so this one fails loudly and early by design. Berzelius needs
-   no module loads at all, so with `modules: []` the assertion is inert there
-   and this check is Arrhenius'.
+   first seconds, so this one fails loudly and early by design. **Berzelius needs
+   no module loads at all** — Apptainer needs none, the GPU driver is present
+   without one, and the Python environment is inside the image — so with
+   `modules: []` the assertion is inert and nothing exercises it. It is kept for
+   the next cluster rather than for this one.
 3. **RetroTAC and PROTAC-Splitter, which have run on no Linux architecture.**
    Both are Python with compiled dependencies, and xgboost cannot initialize its
    OpenMP runtime under the dev machine's sandbox, so both are untested here.

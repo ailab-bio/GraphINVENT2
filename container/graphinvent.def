@@ -31,8 +31,14 @@
 #   the data        data_root is configuration and is usually a project
 #                   filesystem; the rendered run.sbatch binds that too.
 #   splitter-cache  decomposition results are written at run time and must
-#                   survive the job, so tools/splitter-cache/ is bind-mounted
-#                   over the empty directory %post leaves at the same path.
+#                   survive the job. They land in the BIND-MOUNTED REPOSITORY,
+#                   because src/metrics/_components.py resolves SPLITTER_CACHE
+#                   from its own file location rather than from
+#                   GRAPHINVENT_TOOLS. This comment claimed until 2026-12-15
+#                   that the directory is bind-mounted over the empty one %post
+#                   leaves at /opt/tools/splitter-cache; no such -B is emitted
+#                   and none is needed. The empty directory is kept anyway: it
+#                   costs nothing and makes an explicit bind possible later.
 #   a CUDA toolkit  the torch wheel bundles its own CUDA runtime and needs only
 #                   the host driver, which `--nv` injects. Pinning a toolkit
 #                   version here would be a second place for CUDA to disagree.
@@ -82,15 +88,12 @@ From: ubuntu:24.04
     # which is the whole point of building from it.
     uv sync --frozen --no-install-project --extra metrics --extra surrogates
 
-    # The one step that differs by architecture, and the reason an image is
-    # built on the machine it runs on. On Linux aarch64 the plain PyPI torch
-    # wheel is CPU-only up to and including 2.10: it imports, runs, and reports
-    # torch.cuda.is_available() False with no error. On x86_64 the PyPI wheel is
-    # already a CUDA build. Same rule as RUN.md Step 3, applied at build time.
-    if [ "$(uname -m)" = "aarch64" ]; then
-        uv pip install --python /opt/.venv/bin/python \
-            --index-url https://download.pytorch.org/whl/cu130 "torch>=2.11"
-    fi
+    # No architecture branch. Berzelius is x86_64 on both its Ampere and Hopper
+    # clusters, where the PyPI torch wheel is already a CUDA build. A branch
+    # reinstalling a cu130 wheel on aarch64 lived here until 2026-12-15, for
+    # Arrhenius; that cluster is no longer a target. The assertion below is what
+    # makes its absence safe -- if a CPU-only wheel ever arrives, the build
+    # fails rather than the jobs running silently at CPU speed.
 
     # Assert it before going any further. torch.version.cuda is a property of
     # the build, so this is answerable on a machine with no GPU, and it is the
@@ -101,7 +104,8 @@ import torch
 print(platform.machine(), torch.__version__, torch.version.cuda)
 assert torch.version.cuda is not None, (
     "this image holds a CPU-only torch build; it would run every job at CPU "
-    "speed and report plausible metrics. Check the uname branch above."
+    "speed and report plausible metrics. The x86_64 PyPI wheel is normally a "
+    "CUDA build, so this firing means the index served something else."
 )
 CHECK
 

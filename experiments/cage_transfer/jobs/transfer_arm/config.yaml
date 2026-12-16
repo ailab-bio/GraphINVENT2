@@ -34,5 +34,4 @@ device: cuda
 #   = 15.5 h x 1.5 -> 24 h
 slurm:
   time: "24:00:00"
-  memory: 38G
   gpus: 1

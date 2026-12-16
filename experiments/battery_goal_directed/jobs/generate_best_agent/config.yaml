@@ -10,5 +10,4 @@ device: cuda
 #   = 0.06 h x 1.5 -> 1 h
 slurm:
   time: "01:00:00"
-  memory: 8G
   gpus: 1

@@ -43,13 +43,6 @@ triage_stack: bifunctional
 # this key until the multi-seed aggregator exists.
 seed: 1
 
-slurm:
-  account: naiss2024-5-630-gpu
-  # partition left unset on purpose: submit.py uses partition_gpu when
-  # gpus > 0 and partition_cpu otherwise, so a preprocess or screening job
-  # with gpus: 0 does not occupy a GPU node. Hard-coding gpu here sent 13
-  # CPU-only jobs to the GPU partition, one of them for 24 hours.
-
 # property_window_rate for a bifunctional program. The Rule of 5 default is not
 # merely wrong here, it is inverted: measured on 2,000 real TPD-DB degraders
 # only 10.2% fall inside the Ro5 window, while a toy run that generated

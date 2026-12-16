@@ -66,13 +66,6 @@ triage_stack: drug_like
 # this key until the multi-seed aggregator exists.
 seed: 1
 
-slurm:
-  account: naiss2024-5-630-gpu
-  # partition left unset on purpose: submit.py uses partition_gpu when
-  # gpus > 0 and partition_cpu otherwise, so a preprocess or screening job
-  # with gpus: 0 does not occupy a GPU node. Hard-coding gpu here sent 13
-  # CPU-only jobs to the GPU partition, one of them for 24 hours.
-
 # property_window_rate for the ZINC prior, NOT for a degrader. Derived from this
 # experiment's OWN training corpus: the question here is whether the prior still
 # generates drug-like molecules, not whether it generates PROTACs -- it cannot,

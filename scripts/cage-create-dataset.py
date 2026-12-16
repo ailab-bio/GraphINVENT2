@@ -40,6 +40,11 @@ from rdkit.Chem import rdDetermineBonds, rdMolDescriptors
 from rdkit.Chem.rdchem import BondType
 from rdkit.Geometry import Point3D
 
+REPO = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(REPO / "src"), str(REPO / "src" / "graphinvent")]
+
+from parameters.load import sanitize_flags  # noqa: E402
+
 RDLogger.DisableLog("rdApp.*")
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -770,6 +775,11 @@ def strip_hydrogens(mol: Chem.Mol, label: str) -> Chem.Mol:
     survive.
     """
     stripped = Chem.RemoveHs(mol, sanitize=False)
+    # Recompute implicit valence, or every heavy atom reports zero hydrogens --
+    # `RemoveHs` under `sanitize=False` deletes the atoms and leaves the counts
+    # alone. The size report and `imp_H` both read them. See the same call in
+    # `parameters.load.sdf_molecules` for the measurement.
+    stripped.UpdatePropertyCache(strict=False)
     remaining = [a.GetIdx() for a in stripped.GetAtoms() if a.GetSymbol() == "H"]
     if remaining:
         raise ValueError(
@@ -786,17 +796,17 @@ def sanitize_metal_complex(mol: Chem.Mol, label: str) -> Chem.Mol:
     """
     Sanitize a molecule carrying dative bonds, and insist it is one piece.
 
-    Valence checking stays on and kekulization is turned off. Kekulizing a cage
-    fails on the aromatic rings bound to metals and the failure is not
-    chemically meaningful: the ring is aromatic and the metal is not part of it.
+    The flags are `parameters.load.sanitize_flags`, imported rather than copied:
+    this function and the reader that will later read what this script writes
+    have to agree, and when they were two copies they drifted. Both bugs fixed
+    in that reader on 2026-12-16 were live here too.
 
     The connectivity assertion is the one that matters. A cage is one connected
     graph, and GraphINVENT decodes one connected graph by breadth-first search,
     so a structure that comes out as several fragments cannot train anything.
     This is the check whose absence produced Ahmad (2024)'s result.
     """
-    flags = Chem.SanitizeFlags.SANITIZE_ALL ^ Chem.SanitizeFlags.SANITIZE_KEKULIZE
-    problems = Chem.SanitizeMol(mol, sanitizeOps=flags, catchErrors=True)
+    problems = Chem.SanitizeMol(mol, sanitizeOps=sanitize_flags(), catchErrors=True)
     if problems != Chem.SanitizeFlags.SANITIZE_NONE:
         raise ValueError(
             f"{label} failed sanitization at {problems!r} even with dative bonds "
@@ -846,17 +856,33 @@ def write_sdf(rows: list, output: Path, extra_columns: tuple) -> list:
     """
     output.parent.mkdir(parents=True, exist_ok=True)
     writer = Chem.SDWriter(str(output))
-    # Aromatic bonds are written as MDL type 4 rather than kekulized. Insisting
-    # on kekulization loses structures for no chemical reason: a perceived
-    # aromatic N-H whose hydrogen has been removed has no kekule form, and
-    # `SDWriter` aborts the whole file on the first one. Type 4 is read back by
-    # RDKit, which is what reads this corpus; it is not portable to software
-    # that demands a kekulized molfile, and neither is the dative bond below,
-    # so this file is ours rather than an interchange format.
-    writer.SetKekulize(False)
+    # KEKULE FORM. This wrote MDL bond type 4 until 2026-12-16, on the reasoning
+    # that insisting on kekulization loses structures for no chemical reason and
+    # that `SDWriter` aborts the whole file on the first failure. The second
+    # half of that is true and is handled per structure below; the first was
+    # wrong, because type 4 records "aromatic" and discards which bonds were
+    # single and which double, so a reader has to re-derive a Kekule structure
+    # and for a ring with an exocyclic =O there may be none. The corpus then
+    # reads back worse than it was written. The default edge vocabulary has no
+    # aromatic channel, so a cage reaching preprocessing is kekulized regardless
+    # and a structure with no Kekule form cannot be trained on either way --
+    # better to learn that here, by name, than partway through a preprocess job.
+    #
+    # The dative bonds below are still not portable, so this file remains ours
+    # rather than an interchange format.
     written, failed = [], []
     try:
         for mol, name, *extra in rows:
+            if any(
+                bond.GetBondType() == BondType.AROMATIC for bond in mol.GetBonds()
+            ):
+                editable = Chem.RWMol(mol)
+                try:
+                    Chem.Kekulize(editable, clearAromaticFlags=True)
+                except Chem.rdchem.KekulizeException as error:
+                    failed.append((name, f"no kekule form: {error}"))
+                    continue
+                mol = editable.GetMol()
             mol.SetProp("_Name", name)
             for column, value in zip(extra_columns, extra):
                 mol.SetProp(column, str(value))

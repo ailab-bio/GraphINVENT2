@@ -22,7 +22,6 @@ batch_size: 1000
 # declared maximum, so a ZINC molecule costs the same here as at cap 75.
 slurm:
   time: "05:00:00"
-  memory: 19G
   gpus: 0
 
 # The transfer pair shares one feature vocabulary, and for THIS pair that is

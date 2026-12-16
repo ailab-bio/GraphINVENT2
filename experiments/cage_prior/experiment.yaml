@@ -56,8 +56,25 @@ bifunctional: false
 # in cage_transfer, whose corpus it describes.
 triage_stack: drug_like
 seed: 1
+
 slurm:
-  account: naiss2024-5-630-gpu
+  # THE ONE EXPERIMENT THAT ASKS FOR A FAT NODE, and it is a deliberate
+  # exception that costs double. Berzelius charges an 80 GB A100 at 2 GPU-hours
+  # per running hour against 1 for a 40 GB one, so `thin` is the default in
+  # config/defaults.yaml and everything else uses it.
+  #
+  # This prior declares max_n_nodes 440, which is what makes the dense
+  # mini-batch wide: `batch_size x max_n_nodes^2 x n_edge_features` is about
+  # 1.5 GB at batch 500, and the model, its gradients and the optimizer state
+  # sit on top of that. 40 GB is very probably enough. `fat` is asked for
+  # because this is the one job whose failure mode is an out-of-memory kill
+  # partway through a 48-hour run, and a second 48 hours costs more than the
+  # doubled rate does.
+  #
+  # DROP THIS TO `thin` once one cage prior has trained and its peak memory is
+  # known -- `peak_memory_mb` is in every trained model's metrics.json. Keeping
+  # a 2x charge on a guess is not a decision to leave standing.
+  constraint: fat
 
 split_type: scaffold
 

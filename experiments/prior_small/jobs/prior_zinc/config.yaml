@@ -7,11 +7,24 @@ accumulation_steps: 16
 sample_every: 10
 n_samples: 10000
 device: cuda
-# WALLTIME DERIVED, NOT MEASURED. Procedure, the 1.5x margin and the CPU-extrapolation
-# caveat: RUN.md, "The walltime estimation procedure". Derivation:
-#   40 epochs x 4,749,623 subgraphs (corpus x train_frac) x 1.61 ms; +5 evaluation rounds
-#   = 85.27 h x 1.5 -> 128 h
+# WALLTIME CAPPED AT THE CLUSTER MAXIMUM, which is 72 h on Berzelius. The
+# derivation gave 128 h and that could never have been submitted:
+#   40 epochs x 4,749,623 subgraphs (corpus x train_frac) x 1.61 ms per subgraph
+#   = 85.3 h x 1.5 margin -> 128 h
+#
+# THE 1.61 ms IS A LAPTOP CPU FIGURE and this job declares `device: cuda`.
+# CLAUDE.md's arrival checklist says training finishes well inside a CPU
+# extrapolation on a GPU, and this is the job that measurement exists for: the
+# anchor is re-measured at RUN.md Step 7 and written back by
+# `scripts/estimate-walltime.py --write`. Until that has run on an A100, 72 h is
+# a ceiling rather than an estimate.
+#
+# IF IT IS KILLED AT THE WALLTIME, nothing is lost that matters: an
+# `unconditional` job resumes, so set `restart: true` and resubmit. RUN.md,
+# "What survives a walltime kill", has the per-job-type table. That is the
+# fallback rather than the plan, and if a measured anchor puts this genuinely
+# above 72 h the run has to be split and chained from a checkpoint -- see
+# CLAUDE.md on --dependency, which is an open interface decision.
 slurm:
-  time: "128:00:00"
-  memory: 19G
+  time: "72:00:00"
   gpus: 1

@@ -24,7 +24,6 @@ sample_conditions: all_classes
 #   = 0.06 h x 1.5 -> 1 h
 slurm:
   time: "01:00:00"
-  memory: 19G
   gpus: 1
 # THE POST-HOC BASELINE, which CLAUDE.md calls "the one that can falsify the
 # claim": the unconditional sample reranked per class by similarity to that

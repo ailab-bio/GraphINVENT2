@@ -18,7 +18,6 @@ batch_size: 1000
 #   = 3.12 h x 1.5 -> 5 h
 slurm:
   time: "05:00:00"
-  memory: 19G
   gpus: 0
 
 # The transfer pair shares one feature vocabulary. Without this the base and

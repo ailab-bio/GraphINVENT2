@@ -24,5 +24,4 @@ device: cuda
 # preprocessed. The value below is a placeholder that is NOT a derivation.
 slurm:
   time: "24:00:00"
-  memory: 19G
   gpus: 1

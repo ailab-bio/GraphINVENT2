@@ -635,3 +635,130 @@ class TestDativeBonds:
             "tensor, which is the failure that reduced a cage corpus to "
             "disconnected ligands"
         )
+
+
+# ---------------------------------------------------------------------------
+# SDF corpora
+#
+# Justification for these four: `src/graphinvent/parameters/load.py` had NO test
+# coverage of any kind, and on 2026-12-16 it was carrying two silent bugs that a
+# round-trip assertion catches immediately. Both produced wrong graphs rather
+# than errors, which is the failure class this whole file exists for.
+#
+#   1. `RemoveHs(sanitize=False)` deleted the hydrogen atoms without recomputing
+#      implicit valence, so `GetTotalNumHs()` returned 0 for every heavy atom.
+#      `imp_H` is a node feature, so benzene preprocessed as six carbons with no
+#      hydrogens and nothing failed.
+#   2. Sanitizing with aromaticity perception ON discarded the connection
+#      table's own single/double pattern and replaced it with aromatic flags,
+#      which `SDWriter` re-emits as MDL bond type 4. Reading that back needs a
+#      Kekule structure to be re-derived and for a ring with an exocyclic =O
+#      there may be none, so corpus -> split file -> graph was lossy: the corpus
+#      kekulized cleanly while the split files written from it did not.
+#
+# The assertion that catches both is the same one the rest of this file makes:
+# the two readers must agree on the molecule, not merely both return something.
+# ---------------------------------------------------------------------------
+
+
+def _write_sdf(path: Path, smiles_list) -> None:
+    """Write `smiles_list` to an SDF with explicit hydrogens and 3D coordinates,
+    which is what a crystal-structure or MOL2 export actually carries."""
+    from rdkit.Chem import AllChem
+
+    writer = Chem.SDWriter(str(path))
+    try:
+        for smiles in smiles_list:
+            mol = Chem.AddHs(Chem.MolFromSmiles(smiles))
+            AllChem.EmbedMolecule(mol, randomSeed=0xC0FFEE)
+            writer.write(mol)
+    finally:
+        writer.close()
+
+
+class TestSdfMatchesSmiles:
+    SMILES = [
+        "CCO",
+        "c1ccccc1",
+        "CC(=O)Nc1ccc(O)cc1",
+        "c1ccc2[nH]ccc2c1",
+        "CCn1c(=S)[nH]c(=O)c2ccccc21",
+    ]
+
+    @pytest.fixture
+    def corpus(self, tmp_path):
+        from parameters import load
+
+        smi = tmp_path / "c.smi"
+        smi.write_text("\n".join(self.SMILES) + "\n")
+        sdf = tmp_path / "c.sdf"
+        _write_sdf(sdf, self.SMILES)
+        from_smiles = [m for m in load.molecules(smi) if m is not None]
+        from_sdf = load.molecules(sdf)
+        assert len(from_smiles) == len(from_sdf) == len(self.SMILES)
+        return from_smiles, from_sdf
+
+    def test_hydrogen_counts_match_the_smiles_reader(self, corpus):
+        """Bug 1. Without `UpdatePropertyCache` every count here is zero."""
+        from_smiles, from_sdf = corpus
+        for smiles, a, b in zip(self.SMILES, from_smiles, from_sdf):
+            assert [at.GetTotalNumHs() for at in a.GetAtoms()] == [
+                at.GetTotalNumHs() for at in b.GetAtoms()
+            ], f"hydrogen counts differ between the two readers for {smiles}"
+
+    def test_no_explicit_hydrogens_survive(self, corpus):
+        _, from_sdf = corpus
+        for mol in from_sdf:
+            assert not any(a.GetSymbol() == "H" for a in mol.GetAtoms())
+
+    def test_graph_roundtrip_matches_the_smiles_reader(self, constants, corpus):
+        """
+        The headline assertion: the same molecule read either way must come back
+        out of the graph as the same molecule. Representation may differ -- one
+        side may carry a Kekule form and the other aromatic flags -- so this
+        compares canonical SMILES and not the tensors.
+        """
+        from MolecularGraph import PreprocessingGraph
+
+        from_smiles, from_sdf = corpus
+
+        def through_graph(mol):
+            smiles = PreprocessingGraph(
+                constants=constants, molecule=mol
+            ).get_smiles()
+            assert smiles is not None
+            parsed = Chem.MolFromSmiles(smiles)
+            assert parsed is not None, f"graph_to_mol produced unparseable {smiles}"
+            return Chem.MolToSmiles(parsed, canonical=True)
+
+        for smiles, a, b in zip(self.SMILES, from_smiles, from_sdf):
+            assert through_graph(a) == through_graph(b), (
+                f"{smiles} round-trips differently depending on whether it was "
+                "read as SMILES or as a connection table"
+            )
+
+    def test_written_sdf_reads_back_kekulizably(self, tmp_path):
+        """
+        Bug 2. Every writer in this repository re-emits what the reader handed
+        it, so a reader that replaces bond orders with aromatic flags makes the
+        round trip lossy. Preprocessing kekulizes under the default four-feature
+        vocabulary, so a split file that cannot be kekulized kills the job
+        partway through -- after the splits have been written.
+        """
+        from parameters import load
+
+        source = tmp_path / "c.sdf"
+        _write_sdf(source, self.SMILES)
+
+        rewritten = tmp_path / "again.sdf"
+        writer = Chem.SDWriter(str(rewritten))
+        writer.SetKekulize(False)  # as `split_sdf_file` writes it
+        try:
+            for mol in load.molecules(source):
+                writer.write(mol)
+        finally:
+            writer.close()
+
+        for mol in load.molecules(rewritten):
+            editable = Chem.RWMol(mol)
+            Chem.Kekulize(editable, clearAromaticFlags=True)

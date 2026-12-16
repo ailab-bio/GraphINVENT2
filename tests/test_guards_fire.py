@@ -499,3 +499,70 @@ def test_success_threshold_is_not_inherited_from_a_default():
         success_threshold = 0.7
 
     assert _success_threshold(_WithThreshold()) == 0.7
+
+
+# ---------------------------------------------------------------------------
+# Environment expansion in config values
+#
+# Justification: `config/defaults.yaml` ships `account: ${BZ_PROJECT}` and
+# `container: ${PROJ_SIF}` so that running on a cluster edits no tracked file --
+# this repository is public and a SLURM account identifies a funded project.
+# That makes the expansion load-bearing, and its dangerous failure is not the
+# obvious one. An unset variable resolving to "" is caught, because
+# `submit.py`'s `if not slurm["account"]` guard treats an empty string as
+# falsy. An unexpanded LITERAL `${BZ_PROJECT}` is truthy, so it walks straight
+# past that guard and renders `#SBATCH -A ${BZ_PROJECT}`, which sbatch rejects
+# at submission -- on a preprocess-then-train chain, after the preprocess job
+# has already run. Nothing else in the suite reads config/defaults.yaml's own
+# values, so a regression here would be invisible on a laptop, where both
+# variables are unset and null is the correct answer either way.
+# ---------------------------------------------------------------------------
+
+
+class TestEnvironmentExpansion:
+    def _defaults(self):
+        from parameters.config import _read_yaml
+
+        return _read_yaml(_REPO / "config/defaults.yaml")
+
+    def test_unset_resolves_to_none_not_empty_and_not_literal(self, monkeypatch):
+        for var in ("BZ_PROJECT", "PROJ_SIF"):
+            monkeypatch.delenv(var, raising=False)
+        slurm = self._defaults()["slurm"]
+        assert slurm["account"] is None
+        assert slurm["container"] is None
+
+    def test_set_values_are_substituted(self, monkeypatch):
+        monkeypatch.setenv("BZ_PROJECT", "berzelius-test-1")
+        monkeypatch.setenv("PROJ_SIF", "/proj/x/users/me/graphinvent2-x86_64.sif")
+        slurm = self._defaults()["slurm"]
+        assert slurm["account"] == "berzelius-test-1"
+        assert slurm["container"] == "/proj/x/users/me/graphinvent2-x86_64.sif"
+
+    def test_no_unexpanded_literal_ever_reaches_a_rendered_script(self, monkeypatch):
+        """
+        The failure this file exists for: a truthy value that is not a real
+        account walks past `submit.py`'s emptiness guard and reaches sbatch.
+        """
+        monkeypatch.setenv("BZ_PROJECT", "berzelius-test-1")
+        monkeypatch.setenv("PROJ_SIF", "/proj/x/users/me/graphinvent2-x86_64.sif")
+        sys.path.insert(0, str(_REPO))
+        import submit
+        from parameters import config
+
+        script = submit.render_slurm_script(
+            config.resolve(_REPO / "experiments/tutorial_unconditional/jobs/debug")
+        )
+        assert "${" not in script, "an unexpanded variable reached run.sbatch"
+        assert "#SBATCH -A berzelius-test-1" in script
+
+    def test_account_unset_still_raises_rather_than_rendering(self, monkeypatch):
+        monkeypatch.delenv("BZ_PROJECT", raising=False)
+        sys.path.insert(0, str(_REPO))
+        import submit
+        from parameters import config
+
+        with pytest.raises(ValueError, match="slurm.account is unset"):
+            submit.render_slurm_script(
+                config.resolve(_REPO / "experiments/tutorial_unconditional/jobs/debug")
+            )
