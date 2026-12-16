@@ -46,9 +46,10 @@ directly rather than derived from an account.
 
 **A3 builds two images because Arrhenius is two architectures**: `gpu` is aarch64 (GH200 with Arm
 Grace) and `cpu` and `fat` are x86-64 (AMD Turin), so an image built for one will not run on the
-other. Two builds, once; `submit.py` picks between them per job thereafter. Step 3 has the
-commands, and [which work asks for which
-node](#which-work-asks-for-which-node-and-on-which-architecture) has the rules.
+other. Two builds, once; `submit.py` picks between them per job thereafter. **Submit them as batch
+jobs** — `sbatch ... scripts/build-image.sbatch gpu` and `... cpu`, both of which can queue at once
+— rather than holding an interactive session through the queue. Step 3 has the commands, and [which
+work asks for which node](#which-work-asks-for-which-node-and-on-which-architecture) has the rules.
 
 **A3 also replaces four setup steps**, which is why the container is the default: the build runs
 `tools/install.sh`, which downloads the 1.5 GB `ailab-bio/RetroTAC` ensemble while it still has a
@@ -793,9 +794,39 @@ so a stale image is a silently old environment for everyone sharing it.
 the `gpu` partition is aarch64 and `cpu`/`fat` are x86-64. The Arrhenius
 documentation is explicit: "build your container on the right node type ... if
 you are going to use it for the GPU partition build it in a job on the GPU
-partition." Each build therefore runs inside an interactive job on its own
-partition. They are independent; build the GPU one first, since everything
-expensive runs there.
+partition." Each build therefore runs on its own partition — as a batch job
+below, or interactively if you want to watch. They are independent, and both can
+queue at once.
+
+### As a batch job, which is the route to prefer
+
+A build needs a node of the right architecture, not a person watching it, so
+there is no reason to hold an interactive session through the queue:
+
+```bash
+gi2                      # cd "$GI2_ROOT" && source scripts/cluster-env.sh
+mkdir -p logs
+sbatch -A "$ARR_GPU" -p gpu --gpus=1   -t 03:00:00 scripts/build-image.sbatch gpu
+sbatch -A "$ARR_CPU" -p cpu -n 1 -c 16 -t 03:00:00 scripts/build-image.sbatch cpu
+```
+
+Both can queue at once; they write to different files and share nothing.
+`logs/build-<jobid>.out` carries the whole `%post` transcript, and the job ends
+by printing the new image's architecture and torch version — the check A3 asks
+for, run while a node of the right kind is still under it, which matters because
+**the aarch64 image cannot be checked from a login node at all**.
+
+`scripts/build-image.sbatch` takes `gpu` or `cpu` and refuses to build the wrong
+one: it compares `uname -m` against the architecture that target implies and
+stops if they disagree. Submitting the `gpu` build to the `cpu` partition would
+otherwise write an x86-64 image to `$GI2_SIF_GPU` and fail every training job
+with `exec format error`, hours later.
+
+Three hours is generous for a build whose cost is network — torch, a 1.48 GiB
+REINVENT4 clone and the 1.5 GB RetroTAC ensemble — and a job that finishes early
+is charged for what it used.
+
+### Or interactively, if you want to watch it
 
 **Paste each `interactive` line on its own** — it replaces your shell, so
 nothing after it in the same block would run.
