@@ -58,8 +58,8 @@ Step 2, 0.15989959
 Step 4, 0.17071086
 ```
 
-Rising is the thing to check, and ending above the prior's starting score is the minimum bar. Four steps on a
-weak prior moves QED from 0.154 to 0.171, which demonstrates the loop rather than the capability.
+Check that the score rises; ending above the prior's starting score is the minimum bar. Four steps on a weak
+prior moves QED from 0.154 to 0.171, which demonstrates the loop rather than the capability.
 
 The per-step record of validity, uniqueness, novelty and internal diversity goes to TensorBoard, tagged by model:
 
@@ -69,8 +69,8 @@ tensorboard --logdir experiments/tutorial_goal_directed/jobs/qed/logs/tensorboar
 
 Tags look like `RL/agent/internal_diversity`, `RL/eval/novelty`, `RL/BASF/fraction_unique`, where `BASF` is the
 best-agent-so-far. **This needs `use_tensorboard: true`**, and without it an optimization run keeps no per-step
-record at all. Any run you intend to report should set it, because the collapse of diversity over steps is the
-thing the metric suite exists to make visible and it is only observable as a trajectory.
+record at all. Any run you intend to report should set it: the collapse of diversity over steps is observable
+only as a trajectory.
 
 ## Reading the result
 

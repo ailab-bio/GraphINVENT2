@@ -335,7 +335,7 @@ draws the reporting sample from each budget checkpoint is explicitly *unmetered*
 **Best agent / BASF / BAR loss** — the highest-scoring agent copy seen so far, updated on its own
 cadence (`rl_best_agent_every`) and mixed into the loss with weight `alpha`. CLAUDE.md names the
 loss **BAR**; the code names the model **BASF** ("best agent so far") and the loss "augmented
-log-likelihood". Same mechanism, two vocabularies, worth knowing when grepping.
+log-likelihood". Same mechanism, two vocabularies: grep for both.
 → CLAUDE.md § Hyperparameters; `src/graphinvent/Workflow.py:70-74,1567`
 
 **Reward hacking** — an agent exploiting a cheap oracle's blind spots rather than producing the

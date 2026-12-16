@@ -314,7 +314,7 @@ is now one of the 13 GNN members the ensemble weights. Three things follow:
 - **First use downloads about 1.5 GB** into `tools/hf-cache`. Warm it on a
   login node; a compute node with no outbound network cannot.
 
-Two properties of the score worth knowing before reading one:
+Two properties of the score to know before reading one:
 
 - **It is not clipped to [0, 1].** The authors treat an out-of-range value as a
   signal that the molecule is far from the training distribution, so nothing
@@ -824,7 +824,7 @@ onto the same task corpus we transfer onto with `run_type =
 `smiles_file`, `validation_smiles_file`, `output_model_file`, `num_epochs`).
 That training is not charged to the oracle budget, because ours is not either.
 
-**One more difference worth stating rather than discovering later.** Its
+**One more difference, better stated than discovered.** Its
 default learning strategy is DAP with `sigma = 128`; ours is BAR with
 `sigma = 10` or `20`. These are different algorithms with a parameter of the
 same name, and the numbers are not comparable as tuning effort.

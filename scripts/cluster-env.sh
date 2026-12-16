@@ -10,38 +10,37 @@
 # A1, so that every shell has them -- including the one `sbatch` copies into a
 # batch job, and the one that renders `run.sbatch` and expands `${GI2_SIF_GPU}`
 # out of config/defaults.yaml. This script checks they are there, reports what
-# they point at, and REFUSES TO SUCCEED when the working directory is not on
+# they point at, and refuses to succeed when the working directory is not on
 # project storage.
 #
 # Arrhenius has three storage areas and only one of them holds this project's
 # code, images and data. The home quota turns a clone in the wrong place into a
 # failure hours later rather than immediately:
 #
-#   /home/$USER                     30 GiB and 500,000 files, AND THE LIMIT
-#                                   CANNOT BE RAISED. ~/.bashrc and ~/.ssh.
-#                                   Nothing else: no clone, no image, no
-#                                   caches, no results. Apptainer is also
-#                                   configured to REFUSE an image stored here.
+#   /home/$USER                     30 GiB and 500,000 files, a limit that
+#                                   cannot be raised. ~/.bashrc and ~/.ssh,
+#                                   nothing else: no clone, no image, no
+#                                   caches, no results. Apptainer also refuses
+#                                   to run an image stored here.
 #   /nobackup/proj/disk/<project>   at least 250 GiB per project, more on
 #                                   request, shared by everyone on it.
-#                                   Everything goes here. NO SNAPSHOTS AND NO
-#                                   BACKUP: a deleted file is gone.
+#                                   Everything goes here. No snapshots and no
+#                                   backup: a deleted file is gone.
 #                                   /nobackup/proj/flash/<project> is the same
-#                                   thing on faster media.
+#                                   on faster media.
 #   /scratch/local                  node-local, sized in proportion to the
-#                                   cores allocated, and erased between jobs.
-#                                   Staging only. There is no global scratch
-#                                   file system on Arrhenius.
+#                                   cores allocated, erased between jobs.
+#                                   Staging only; Arrhenius has no global
+#                                   scratch file system.
 #
-# THE FILE COUNT IS A QUOTA TOO and it is the one that bites: check
-# `storagequota` for files, not only for bytes. An environment of small files
-# is what exhausts it, which is the reason this project runs from a container
-# image -- one file -- rather than a conda tree.
+# THE FILE COUNT IS A QUOTA TOO, and the one that bites: check `storagequota`
+# for files, not only bytes. An environment of small files is what exhausts it,
+# which is why this project runs from a container image -- one file -- rather
+# than a conda tree.
 #
-# NOTHING PROJECT-SPECIFIC IS WRITTEN HERE. This repository is public, and a
-# project name identifies a funded allocation, so every per-person value is
-# read from the environment. RUN.md step A1 has the block to append to
-# ~/.bashrc.
+# Nothing project-specific is written here. This repository is public and a
+# project name identifies a funded allocation, so every per-person value is read
+# from the environment; RUN.md step A1 has the block to append to ~/.bashrc.
 
 # --- the values that come from your ~/.bashrc -------------------------------
 

@@ -1,19 +1,48 @@
 # Scripts
 
-Standalone utilities for dataset preparation, inspection, and analysis, plus the
-cluster self-test. Everything here is run from the repository root; none of it is
-imported by the package.
+Standalone utilities for dataset preparation, checking and analysis. Everything
+here runs from the repository root and none of it is imported by the package.
+The tables below cover the whole directory.
+
+**Data**
 
 | Script | Purpose |
 |---|---|
-| `scan_features.py` | report a dataset's feature vocabulary and `max_n_nodes` |
-| `tpddb-create-dataset.py` | build a degrader dataset from TPDdb |
-| `train-surrogate.py` | fit an activity surrogate for goal-directed runs |
-| `cluster_selftest.py` | check the whole stack on a new machine or node |
-| `cluster_selftest.sbatch` | the same check, submitted to SLURM as a GPU job |
-| `cluster-env.sh` | check a cluster session: the five `~/.bashrc` variables, and that the working directory is on the project filesystem. Source it, do not run it |
-| `fetch-and-build-data.sbatch` | RUN.md section B as one job on the `cpu` partition: download every source, build every corpus, kekulize them all |
+| `download_data.py` | fetch every raw source into `data/raw/`, checksummed and idempotent; writes the committed `MANIFEST.json` |
+| `zinc-create-dataset.py` | build `data/datasets/zinc250k/`, the corpus all three priors train on |
+| `tpddb-create-dataset.py` | build the degrader and glue corpora from TPDdb and AutoTPD+, plus the conditional variants |
+| `battslm-create-dataset.py`, `battp30k-create-dataset.py` | build the two battery corpora, checking Batt-SLM's published selection criteria |
+| `surfactant-create-dataset.py` | build the surfactant corpus from the in-house file, stripping counterions |
+| `cod-fetch-cages.py`, `cage-create-dataset.py`, `cage-build-from-precursors.py` | fetch cage candidates from COD and convert them; the third assembles precursors instead |
+| `tpddb-activity-labels.py` | build the activity label tables the surrogates are fitted on |
+
+**Checks, run before something expensive**
+
+| Script | Purpose |
+|---|---|
+| `check-experiments.py` | resolve every job config through the three-layer merge; report missing inputs, silently inherited parameters and stale checkpoints |
 | `check-kekulization.py` | kekulize every built corpus and report what cannot be, before a preprocess job finds out 40 hours in |
+| `scan_features.py` | report a corpus's feature vocabulary and `max_n_nodes` |
+| `cluster_selftest.py` | check the whole stack on a new machine or node |
+| `cluster_selftest.sbatch` | the same check as a GPU job |
+| `cluster-env.sh` | check a cluster session: the five `~/.bashrc` variables and that the working directory is on project storage. **Source it, do not run it** |
+
+**Cluster and jobs**
+
+| Script | Purpose |
+|---|---|
+| `fetch-and-build-data.sbatch` | RUN.md section B as one job on the `cpu` partition: download every source, build every corpus, kekulize them all |
+| `render-sbatch.py` | render a job's `run.sbatch` without submitting it |
+| `estimate-walltime.py` | derive a walltime for every job by RUN.md's procedure, and write it into each config |
+
+**Models and results**
+
+| Script | Purpose |
+|---|---|
+| `train-surrogate.py` | fit a scikit-learn surrogate from SMILES and labels, ready for the `sklearn` oracle |
+| `screen-library.py` | the virtual screening baseline: spend an oracle budget on a declared library |
+| `aggregate-seeds.py` | aggregate one experiment's per-seed metrics into `results/aggregate.json` and a report |
+| `measure-mg-panel-separation.py` | measure how separable the glue conditional panel's classes are |
 
 ---
 
@@ -24,10 +53,9 @@ imported by the package.
 Scans one or more SMILES files and reports the molecular feature vocabulary
 (`atom_types`, `formal_charge`, `imp_H`, `max_n_nodes`) needed for preprocessing.
 
-> **Note:** During a normal preprocessing run, GraphINVENT2 detects these values
-> automatically by scanning your SMILES files — you do not need to run this script
-> first.  Use it to inspect or verify vocabulary ahead of time, or to check that
-> two datasets share a compatible feature space before transfer learning.
+> **Note:** a normal preprocessing run detects these values itself, so this
+> script is optional. Use it to inspect a vocabulary ahead of time, or to check
+> that two datasets share a compatible feature space before transfer learning.
 
 ```bash
 python scripts/scan_features.py --corpus path/to/train.smi path/to/valid.smi path/to/test.smi
@@ -95,8 +123,8 @@ well and mean nothing.
 A random forest is the default partly because its per-tree spread is a free
 uncertainty estimate, which is what the uncertainty modulation described in
 `tutorials/goal_directed.md` consumes. The default scaffold split is
-pessimistic relative to a random split; that is the point, since a random split
-of congeneric series measures memorisation.
+deliberately pessimistic relative to a random split, which on congeneric series
+measures memorization.
 
 ---
 

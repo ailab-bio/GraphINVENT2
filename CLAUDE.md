@@ -48,8 +48,8 @@ When a task is ambiguous, ask rather than building the general version that cove
 
 Two environments, and the code must work in both without edits: a MacBook on Apple silicon for
 development, and a SLURM cluster for the real runs. **The cluster is Arrhenius**, the NAISS system,
-as of 2026-12-16. It has **three partitions and two architectures**, which is the fact the whole
-cluster-facing design turns on:
+as of 2026-12-16. It has three partitions and **two architectures**, and the whole cluster-facing
+design turns on that:
 
 | partition | hardware | architecture |
 |---|---|---|
@@ -57,20 +57,20 @@ cluster-facing design turns on:
 | `fat` | the same, 3 TB RAM | x86-64 |
 | `gpu` | 4 × NVIDIA GH200 with Arm Grace 72 CPUs, 512 GB RAM | **aarch64** |
 
-**One container image cannot serve both halves.** Training and generation run on `gpu` and the
-seventeen `gpus: 0` jobs run on `cpu`, so there are two images built from one definition —
-`slurm.container_gpu` and `slurm.container_cpu`, picked by `submit.py` from the job's own `gpus`,
-exactly as the partition is. Arrhenius' own documentation says to build each on the node type it is
-for. Berzelius was the target from 2026-12-15 to 2026-12-16 and is now the documented variant; the
-aarch64 handling that went with Arrhenius then has come back with it.
+**One container image cannot serve both halves.** Training and generation run on `gpu`, the
+seventeen `gpus: 0` jobs run on `cpu`, so there are two images built from one definition:
+`slurm.container_gpu` and `slurm.container_cpu`, chosen by `submit.py` from the job's `gpus` as the
+partition is. The Arrhenius documentation says to build each on the node type it is for. Berzelius
+was the target between 2026-12-15 and 2026-12-16 and is now the documented variant; the aarch64
+handling deleted with Arrhenius then has returned with it.
 
 **The account carries the partition.** Arrhenius requires `<project>-gpu` for the GPU nodes and
 `<project>-cpu` for the CPU and fat ones, and rejects a submission with no `-A` at all. So
 `slurm.account` holds the **base** string, read from `$NAISS_PROJECT`, and `submit.py` appends the
-suffix the job's partition needs; a string that already ends in either is used as it stands, which
-is what lets the Berzelius variant set one account for both partitions. On Arrhenius that base
-string is also the project storage directory name, unlike Berzelius, where the account and the
-directory are different strings.
+suffix the job's partition needs. A string already ending in either is used as it stands, which is
+how the Berzelius variant sets one account for both partitions. That base string is also the project
+storage directory name here, unlike on Berzelius, where account and directory are different
+strings.
 
 **Three allocations, granted and reported separately** by `projinfo`: GPU-hours, CPU core-hours and
 storage, **per month**, so an unspent month does not roll over. A `gpus: 0` job spends the CPU
@@ -83,20 +83,19 @@ dictates the bill.
 rejection arrives after the preprocess job in the chain has already run. Replace the placeholder
 with what `sinfo` says.
 
-**No idle-GPU termination policy is documented on Arrhenius**, which is a real difference from
-Berzelius: there, a job whose moving-average power stays below 90 W (measured idle 52 W, threshold
-documented as rising to at least 100 W), or which holds no GPU on a DGX, is terminated and the owner
-emailed, with `jobgraph <jobid>` as the diagnostic and exemptions for the first hour, `interactive`
-under eight hours, any reservation, the CPU partition and whitelisted projects. The exposed job type
-under that rule is `generate`, whose decode is a sequential Python loop. Nothing in the Arrhenius
-documentation describes such a rule, which removes that risk without making an idle GPU free: it is
-charged for its whole wall time either way.
+**No idle-GPU termination policy is documented on Arrhenius**, a real difference from Berzelius,
+where a job under 90 W of moving-average power (measured idle 52 W, documented as rising to at least
+100 W), or holding no GPU on a DGX, is terminated and the owner emailed — `jobgraph <jobid>` being
+the diagnostic, with exemptions for the first hour, `interactive` under eight hours, any reservation,
+the CPU partition and whitelisted projects. The job type exposed to that rule is `generate`, whose
+decode is a sequential Python loop. Arrhenius describes no such rule, which removes the risk without
+making an idle GPU free: it is charged for its whole wall time either way.
 
 **Storage is three areas and the file count is the binding quota.** `/home/$USER` is 30 GiB and
-500,000 files **and cannot be raised**, and Apptainer there is configured to refuse to run an image
-at all; `/nobackup/proj/disk/<project>` (and `flash/` beside it) is at least 250 GiB, shared by the
-project, with **no snapshots and no backup**; `/scratch/local` is node-local, sized from the cores
-allocated, erased between jobs, and there is **no global scratch file system**. `storagequota`
+500,000 files, cannot be raised, and Apptainer refuses to run an image stored there;
+`/nobackup/proj/disk/<project>` (and `flash/` beside it) is at least 250 GiB, shared by the project,
+with no snapshots and no backup; `/scratch/local` is node-local, sized from the cores allocated and
+erased between jobs, and there is no global scratch file system. `storagequota`
 reports bytes and files, and the file count is what an environment of small files exhausts — which
 is why the environment is an image rather than a conda tree.
 
@@ -941,7 +940,7 @@ is mandatory.** `smiles_file` names a SMILES or TSV corpus, `sdf_file` an SDF on
 be set, and the split files are written in whichever format the corpus was read in — so a split
 directory holds `train.smi` or `train.sdf` and `config.split_file` discovers which.
 
-SDF is not a preference. A dative metal-ligand bond is **directional**, SMILES has no standard
+SDF is a chemical requirement, not a preference. A dative metal-ligand bond is **directional**, SMILES has no standard
 syntax for one, RDKit's `->` extension is read by nothing else, and `MolToSmiles` on a metal complex
 drops or re-interprets the coordination without failing. Serializing a cage through SMILES is
 precisely the step that reduced Ahmad (2024)'s 23 cages to disconnected ligands beside isolated
@@ -988,7 +987,7 @@ error, while in generation it **counts the molecule invalid** rather than repair
 bond, which the validity definition forbids. Every program's model can therefore emit a dative bond
 and on an organic corpus every such bond is invalid, so a small non-zero validity cost is expected for
 the four organic programs — and a *systematic* rate would mean the channel is being learned as a
-generic bond, which is worth knowing before the cage program depends on it meaning coordination. And
+generic bond, which matters before the cage program depends on it meaning coordination. And
 an SDF corpus cannot be conditional: the condition vector is built from the property columns of a
 tab-separated SMILES file and there is no SDF convention for it here, so `condition_dim > 0` with
 `sdf_file` raises.
@@ -997,8 +996,8 @@ tab-separated SMILES file and there is no SDF convention for it here, so `condit
 dialect.** `MolToSmiles` writes a dative bond with its `->` / `<-` extension, and that round-trips
 through `MolFromSmiles` with every bond and the connectivity intact, so `validity` and the rest of
 the funnel measure the right thing — verified 2026-12-12. No other toolkit reads it. A `molecules.smi`
-from a cage run is therefore readable by this repository and by RDKit and by nothing else, which is
-worth knowing before one is handed to a collaborator.
+from a cage run is therefore readable by this repository and by RDKit and by nothing else — check
+that before handing one to a collaborator.
 
 An SDF corpus is held in memory as molecules while a SMILES corpus is streamed as strings. That
 asymmetry is deliberate and not an oversight: a SMILES corpus here reaches 1,326,504 molecules,
@@ -1135,7 +1134,7 @@ molecules that reached it, and `triage_pass_rate` end to end.
 | Dataset | Stages |
 |---|---|
 | drug-like | `structural_alerts` (MCF + PAINS), then `synthesizability` (`sa_score < 4.5`) |
-| battery solvent | `no_fluorine`, then `synthesizability` (`sa_score < 4.5`, whole-molecule), then `dielectric_constant` (`< 10.0`), then `chelation_propensity` (`cpi < 0.5`). **`synthesizability` was added 2026-12-15**: the published funnel has an SA-score stage (SI section 5 lists permittivity, SA score, maximum Tanimoto, CPI) and this stack omitted it, so our funnel was short a gate the comparison depends on. It is not inert at solvent size — measured on a seeded 3,000-molecule Batt-SLM sample, median SA is 3.44 and `< 4.5` passes 91.87%, against 93.93% on drug-like ZINC. It runs **second rather than in the published position after permittivity**, because permittivity is not computable here and a stack stops at its first blocker, so the published ordering would mean the SA gate never ran; the per-stage denominators therefore differ from the published funnel's and that must be said when quoting them. **No structural-alert stage**, and that is deliberate: MCF and PAINS encode assay-interference and mammalian-toxicity liabilities for a compound that will enter an animal and carry no meaning for an electrolyte solvent. Measured, they reject 7 of the 15 reference solvents in this program's own oracle-validation set and 18.9% of a 2,000-molecule Batt-SLM sample, MCF19 taking the acyclic acetals that are the leading non-fluorinated weakly-solvating chemotype and the chemistry this campaign searches for. The published funnel has no such stage either, so adding one would make our funnel non-comparable to it. This row listed `structural_alerts` first until 2026-10-29; `src/metrics/_filters.py` never implemented it and records the measurement |
+| battery solvent | `no_fluorine`, then `synthesizability` (`sa_score < 4.5`, whole-molecule), then `dielectric_constant` (`< 10.0`), then `chelation_propensity` (`cpi < 0.5`). **`synthesizability` was added 2026-12-15**: the published funnel has an SA-score stage (SI section 5 lists permittivity, SA score, maximum Tanimoto, CPI) and this stack omitted it, so our funnel was short a gate the comparison depends on. It is not inert at solvent size — measured on a seeded 3,000-molecule Batt-SLM sample, median SA is 3.44 and `< 4.5` passes 91.87%, against 93.93% on drug-like ZINC. It runs **second rather than in the published position after permittivity**, because permittivity is not computable here and a stack stops at its first blocker, so the published ordering would mean the SA gate never ran; the per-stage denominators therefore differ from the published funnel's and that must be said when quoting them. **No structural-alert stage**, deliberately: MCF and PAINS encode assay-interference and mammalian-toxicity liabilities for a compound that will enter an animal and carry no meaning for an electrolyte solvent. Measured, they reject 7 of the 15 reference solvents in this program's own oracle-validation set and 18.9% of a 2,000-molecule Batt-SLM sample, MCF19 taking the acyclic acetals that are the leading non-fluorinated weakly-solvating chemotype and the chemistry this campaign searches for. The published funnel has no such stage either, so adding one would make our funnel non-comparable to it. This row listed `structural_alerts` first until 2026-10-29; `src/metrics/_filters.py` never implemented it and records the measurement |
 | bifunctional | `structural_alerts`, then `retrotac` (`retrotac >= 0.30` on the whole molecule), then `warhead_synthesizability` (`sa_score < 4.5` on the decomposed warhead) |
 | coordination cage | `assembles` (a single connected component carrying at least two metal centers, each at a coordination number its element supports), then `enclosed_cavity` (a cavity of at least 50 A^3, so there is something to encapsulate), then `ligand_synthesizability` (`sa_score < 4.5` on each ligand after the metals are stripped). **No structural-alert stage**, for the same reason the battery stack has none: MCF and PAINS encode liabilities for a compound entering an animal, and a catalytic host is not one. **No whole-molecule SA stage either**, for the reason the bifunctional stack moves SA to the warhead and more so: SA score reads size as difficulty, and a cage is three to four times a PROTAC. The gate moves to the ligand, where the fragment is drug-sized and SA behaves, exactly as it moves to the warhead for a degrader |
 | surfactant | `synthesizability` (`sa_score < 4.5` on the whole molecule), then `amphiphilicity`. **No structural-alert stage**, for the battery and cage reason: a detergent does not enter an animal. **Whole-molecule SA, unlike the bifunctional and cage stacks**, because a surfactant is a head group on an alkyl chain and SA behaves on one the way it behaves on a drug-like molecule, so none of the reasons to move the gate apply. The cheap gate runs first and `amphiphilicity` raises `MissingStage`: it is the defining property and no criterion for it is declared here, since choosing a minimum apolar chain length and a set of polar head-group SMARTS is a scientific decision rather than an implementation detail |
@@ -1243,7 +1242,7 @@ on the panel **plus a held-out target** and reports that target's conditional me
 against the one-hot model as the baseline arm. Without the held-out target the experiment is an
 architecture change reported as a result, and it should not be run that way.
 
-Two consequences worth stating before anyone implements it. A 1,280-wide condition cannot come
+Two consequences to settle before anyone implements it. A 1,280-wide condition cannot come
 through the property-column reader, which asserts one named column per `condition_dim`, so ESM-2
 needs its own `conditioning.source` rather than a wider TSV. And `condition_dropout`'s all-zeros
 vector is a legitimate "unspecified" input for a one-hot but sits far off the manifold of real ESM-2
@@ -1740,7 +1739,7 @@ than adjust them, with:
 from parameters.config import get_tensor_dimensions, _sparse_row_bytes
 ```
 
-Four consequences worth stating. It helps every program, not only cages, because every dataset paid
+Four consequences. It helps every program, not only cages, because every dataset paid
 `max_n_nodes^2` for its smallest molecule as much as its largest — a battery solvent at
 `max_n_nodes` 16 barely notices, a PROTAC at 108 gains 75x. It removed the second preprocessing
 pass: the datasets are created compressed and resizable, where the job used to write an

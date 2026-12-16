@@ -43,8 +43,7 @@ plus a synthesizability gate: `QUALITY_SA_MAX = 4.5`, or
 (`src/metrics/_budget.py`).
 
 Both are measured *after* optimization, so a model can win `auc_top10` and
-still collapse here. That gap is the point: it is what makes reward hacking
-visible instead of invisible.
+still collapse here. That gap is what makes reward hacking visible.
 
 ### Which program filters on what
 
@@ -162,9 +161,10 @@ Three things follow, and the third is the reason for the change.
    rather than repairing it into a single bond, which the validity definition
    forbids. So a small, non-zero validity cost is expected for the four organic
    programs, and a *systematic* dative rate would mean the channel is being
-   learned as a generic bond — worth knowing before the cage program depends on
+   learned as a generic bond, which matters before the cage program depends on
    it meaning coordination.
-3. **One prior can now serve the cage program at all.** This is the point.
+3. **One prior can now serve the cage program at all**, which is the reason for
+   the whole arrangement.
    `use_dative_bonds` is a `SHAPE_KEY`: it sets `n_edge_features` and therefore
    the width of every stored tensor, so a prior trained without it can never be
    fine-tuned onto a corpus that needs it. Under the old defaults a cage

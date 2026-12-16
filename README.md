@@ -70,15 +70,17 @@ dependency.
 **On a cluster, build the container. That is the supported way to run there.**
 
 ```bash
-apptainer build graphinvent.sif container/graphinvent.def
+apptainer build --fakeroot "$GI2_SIF_GPU" container/graphinvent.def   # in a job on the gpu partition
+apptainer build --fakeroot "$GI2_SIF_CPU" container/graphinvent.def   # and one on the cpu partition
 ```
 
-One command on a login node. It also installs PROTAC-Splitter, RetroTAC, REINVENT4 and GuacaMol in
-their own interpreters and downloads the RetroTAC ensemble and the three benchmark classifiers, so a
-compute node needs no network. Then set `slurm.container` to the `.sif` and every submitted job runs
-inside it. The image is built per machine and is never committed or copied between clusters: which
-torch wheel is correct inside it depends on the architecture it was built on.
-`container/graphinvent.def` says what is in it and why; `RUN.md` Step 3 is the procedure.
+One definition, **two images on Arrhenius**, because its `gpu` partition is aarch64 and its `cpu` and
+`fat` partitions are x86-64; `submit.py` picks between them per job. Each build also installs
+PROTAC-Splitter, RetroTAC, REINVENT4 and GuacaMol in their own interpreters and downloads the
+RetroTAC ensemble and the three benchmark classifiers, so a compute node needs no network. Images are
+built per machine and never committed or copied, since the architecture decides which torch wheel is
+correct inside. `container/graphinvent.def` says what is in them and why; `RUN.md` Step 3 is the
+procedure, including why each build runs in a job rather than on a login node.
 
 **On a laptop, a native environment**, because Apptainer does not run on macOS and a container cannot
 reach MPS:
@@ -96,9 +98,9 @@ bash tools/install.sh              # PROTAC-Splitter, RetroTAC, REINVENT4, Guaca
 
 This is also the fallback if a cluster refuses an unprivileged image build. It installs exactly the
 lock. On x86-64 — a laptop, or Arrhenius' `cpu` partition — the PyPI torch wheel is already a CUDA
-build, so nothing is layered over it; on the aarch64 GPU partition that is the open question the
-image's own assertion answers. `RUN.md` Step 4 has the check that it worked — and note that this route carries no CUDA
-assertion of its own, unlike the image, so a wrong wheel here runs at CPU speed rather than failing.
+build and nothing is layered over it; whether the aarch64 wheel is one too is unverified, and the
+image's `%post` assertion is what settles it there. This route carries no such assertion, so a wrong
+wheel here runs at CPU speed instead of failing. `RUN.md` Step 3 has the check.
 
 Every external tool that is not a plain install is inventoried in
 [tools/README.md](tools/README.md), including this image.

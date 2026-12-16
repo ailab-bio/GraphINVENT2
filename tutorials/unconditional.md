@@ -48,13 +48,13 @@ Epoch 3, 0.00028170, 1.65543735, 1.89079511, NA
 Epoch 4, 0.00000001, 1.05871475, 1.82128751, 0.725597
 ```
 
-Validation loss falling from 3.32 to 1.82 over four epochs is the thing to check first. `model_score` appears
+Check the validation loss first: 3.32 to 1.82 over four epochs here. `model_score` appears
 only on evaluation epochs, which is why two rows carry `NA`. The learning rate follows a one-cycle schedule, so
 the last epoch runs at almost zero by design.
 
 `logs/validation.log` carries the per-molecule likelihoods and the uniformity-completeness JSD at each evaluation
 epoch. Neither file is a results file: four epochs on a thousand molecules produces a model that cannot generate
-much, which is the point of a tutorial rather than a problem with it.
+much, which is what a tutorial is for.
 
 ## What it writes
 

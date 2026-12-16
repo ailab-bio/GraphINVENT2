@@ -82,7 +82,7 @@ def _prepare_ligand_pdbqt(smiles: str, out_path: Path, seed: int = 42) -> bool:
     try:
         AllChem.MMFFOptimizeMolecule(mol, maxIters=200)
     except (ValueError, RuntimeError):
-        # An unoptimised conformer still docks; a failed force field is not
+        # An unoptimized conformer still docks; a failed force field is not
         # a reason to discard the molecule.
         pass
 

@@ -24,8 +24,9 @@ python -m mypy src/graphinvent --ignore-missing-imports
 
 `pyproject.toml` and `uv.lock` move together: run `uv lock` after any edit to the first, or
 `uv sync --frozen` installs a set the second no longer describes and nothing warns you.
-Then **rebuild the Apptainer image** on every cluster you use, since it carries its own copy of
-`pyproject.toml`, `uv.lock` and `tools/install.sh`. A stale image is a silently old environment.
+Then **rebuild the Apptainer images** on every cluster you use — both of them on Arrhenius, one per
+partition architecture — since each carries its own copy of `pyproject.toml`, `uv.lock` and
+`tools/install.sh`. A stale image is a silently old environment.
 
 ## Type hints
 
@@ -110,6 +111,22 @@ pip install -e ".[dev]"     # mypy, pytest, pytest-timeout
 
 Nothing runs on `git commit`: there are no pre-commit hooks, no formatter and no linter.
 Run `pytest` and the checks under *Check what you changed* in `README.md` yourself.
+
+**This repository is public, so check that no allocation identifier has crept in** — a SLURM
+account, a project directory name or an absolute home path. Every per-person value belongs in
+`~/.bashrc` and reaches the code as `${VAR}`:
+
+```bash
+grep -rnEi 'naiss[0-9]{4}-[0-9]+-[0-9]+|berzelius-20[0-9]{2}-[0-9]+|/Users/|/home/[a-z]' \
+    --include='*.py' --include='*.md' --include='*.yaml' --include='*.sh' --include='*.sbatch' \
+    --include='*.def' --include='*.json' --include='*.toml' --exclude-dir=.venv .
+```
+
+It runs in well under a second. Five hits are expected and none is a value: three from this
+paragraph and the command above it, the `/proj/<dir>/users/$USER` *pattern* in `RUN.md`'s Berzelius
+table, and `RUN.md`'s own instruction that no rendered `run.sbatch` should contain `/Users/`.
+Anything else is a real identifier to remove. An ignore rule does not settle it either way: the
+question is what a reader of the published repository can see.
 
 Do not rely on the editable install putting `src/` on the import path. On a cluster the job
 runs inside the Apptainer image, which is built with `--no-install-project` because the

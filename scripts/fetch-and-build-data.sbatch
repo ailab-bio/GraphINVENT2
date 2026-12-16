@@ -10,23 +10,21 @@
 # `mkdir -p logs` FIRST: sbatch resolves the -o and -e paths before the script
 # runs, so a missing directory means the job's output goes nowhere.
 #
-# THE `-cpu` SUFFIX IS NOT OPTIONAL: Arrhenius charges the CPU and fat nodes to
+# THE `-cpu` SUFFIX IS MANDATORY: Arrhenius charges the CPU and fat nodes to
 # <project>-cpu and the GPU nodes to <project>-gpu, and the account has to agree
-# with the partition. The account comes from the command line rather than from
-# this file, because it identifies a funded allocation and this repository is
-# public.
+# with the partition. It comes from the command line rather than from this file,
+# because it identifies a funded allocation and this repository is public.
 #
-# ON THE `cpu` PARTITION, WHICH IS ALSO WHERE THE RIGHT ARCHITECTURE IS. Nothing
-# in this job touches a GPU, and on Arrhenius that is not merely a placement
-# question: `cpu` and `fat` are x86-64 AMD Turin while `gpu` is aarch64 Grace,
-# so this job runs the x86-64 image and a training job runs the aarch64 one.
-# `cpu` is the default partition, so `-p` here is belt and braces rather than a
-# requirement -- unlike on a GPU job, where omitting it silently gets CPU nodes.
-# No `-C`: Arrhenius documents no node features.
+# ON THE `cpu` PARTITION, which is also where the right architecture is: `cpu`
+# and `fat` are x86-64 AMD Turin while `gpu` is aarch64 Grace, so this job runs
+# the x86-64 image and a training job runs the aarch64 one. `cpu` is the default
+# partition, so `-p` here is explicit rather than required -- unlike on a GPU
+# job, where omitting it silently gets CPU nodes. No `-C`: Arrhenius documents
+# no node features.
 #
 # Charging: cores are billed individually on a shared CPU node and RAM arrives
 # in proportion, with whichever is larger dictating the bill. 16 cores is what
-# the builders can use -- they are single-threaded RDKit loops, so the rest of a
+# the builders can use, being single-threaded RDKit loops; the rest of a
 # 128-core node would be billed and idle.
 #SBATCH -J gi2-data
 #SBATCH -p cpu
@@ -36,7 +34,7 @@
 #SBATCH -o logs/data-%j.out
 #SBATCH -e logs/data-%j.err
 
-# WHERE 4 HOURS COMES FROM. Measured 2026-12-16 on a laptop, per RUN.md's
+# Where 4 hours comes from, measured 2026-12-16 on a laptop, per RUN.md's
 # walltime procedure: the builders' curation path (parse, canonicalize, count
 # heavy atoms, check elements) costs 0.24 ms per degrader-sized molecule, so the
 # 1.33M-molecule combined corpus is about 6 minutes of CPU and every other
@@ -47,7 +45,7 @@
 # are the one part of this job with no measured cost at all. Call the compute an
 # hour and a half with the x1.5 margin the procedure asks for, and expect the
 # cage line to be where it sits.
-# THE DOWNLOADS ARE THE UNPREDICTABLE PART: 223.6 MB from Zenodo, 177 MB of
+# The downloads are the unpredictable part: 223.6 MB from Zenodo, 177 MB of
 # Batt-SLM through git-lfs, and the ZINC and TPDdb tables, over links whose
 # bandwidth nobody here has measured. The rest of the 4 hours is that, and a
 # job that finishes early is charged for what it used rather than what it asked

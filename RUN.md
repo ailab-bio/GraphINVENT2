@@ -3,10 +3,10 @@
 **This is the file to follow. The checklist below is the whole sequence; everything after it is reference you
 read only when a step needs explaining or something goes wrong.**
 
-Three other documents exist and none of them is a runbook: `CLAUDE.md` is the specification, which says what a
-metric means; `manuscript/experiment-plan.md` is the science, which says why an experiment exists; and each
-`experiments/<name>/instructions.md` says what that one experiment claims and how to read its output. You do not
-need any of them to run jobs.
+Three other documents answer other questions, and none is a runbook: `CLAUDE.md`, the specification, says what a
+metric means; `manuscript/experiment-plan.md`, the science, says why an experiment exists; and each
+`experiments/<name>/instructions.md` says what that experiment claims and how to read its output. You need none
+of them to run a job.
 
 ---
 
@@ -18,43 +18,39 @@ depend on each other. The **detail** column points at the section further down t
 ## A. Get the cluster working (once, about an hour of your attention)
 
 **Read [Storage](#storage-three-areas-and-what-belongs-in-each) before A1.** Arrhenius has three
-storage areas, one of them a 30 GiB home that **cannot be raised**, and putting the clone or an
-image in the wrong one fails hours later on a quota rather than immediately — or, for an image under
-`$HOME`, is refused outright.
+storage areas, one of them a 30 GiB home that cannot be raised. A clone in the wrong one fails hours
+later on a quota rather than immediately, and an image under `$HOME` is refused outright.
 
 | | Do this | Done when | Detail |
 |---|---|---|---|
 | A1 | Log in; find your project; put the five paths in `~/.bashrc` | `echo "$NAISS_PROJECT $GI2_ROOT"` prints your project and a path under `/nobackup` | [Step 1](#step-1-log-in-and-set-up-your-shell) |
 | A2 | Clone into `$GI2_DATA`, then `source scripts/cluster-env.sh` | it prints `cluster-env: ready` and paths under `/nobackup` | [Step 2](#step-2-clone-into-the-project-filesystem) |
 | A3 | **Build TWO Apptainer images, each in a job on its own partition** | `apptainer run --nv "$GI2_SIF_GPU" -c "import torch; print(torch.version.cuda)"` prints a version, not `None`, and `$GI2_SIF_CPU` exists | [Step 3](#step-3-build-the-environment) |
-| A4 | Confirm the account and the image reached the rendered script | `run.sbatch` carries `#SBATCH -A <your account>` and an `apptainer exec` line | [Step 4](#step-4-check-the-account-and-image-reached-the-config) |
+| A4 | Confirm the account and the images reached the rendered scripts | a GPU job renders `-A <project>-gpu -p gpu` with the aarch64 image, a CPU job `-A <project>-cpu -p cpu` with the x86-64 one | [Step 4](#step-4-check-the-account-and-images-reached-the-config) |
 | A5 | Submit the self-test | it reports CUDA true and project storage writable from inside the image | [Step 5](#step-5-submit-the-self-test) |
 | A6 | Run one tutorial job through SLURM | a `metrics.json` appears | [Step 6](#step-6-run-one-development-job-through-slurm) |
 | A7 | **Measure one epoch on the GPU** and update the anchors | `scripts/estimate-walltime.py` numbers come from your hardware | [Step 7](#step-7-measure-one-epoch-on-the-gpu-before-trusting-any-walltime) |
 
-**A1 is where every path in this document comes from.** The five variables it puts in `~/.bashrc`
-(`NAISS_PROJECT`, `GI2_DATA`, `GI2_ROOT`, `GI2_SIF_GPU`, `GI2_SIF_CPU`) are what the rest of the
-checklist, the self-test, the data job and `config/defaults.yaml` all read. Nothing below names a
-literal path, and no file in the repository holds your project.
+**A1 is where every path in this document comes from.** The five variables it writes into
+`~/.bashrc` — `NAISS_PROJECT`, `GI2_DATA`, `GI2_ROOT`, `GI2_SIF_GPU`, `GI2_SIF_CPU` — are what the
+rest of the checklist, the self-test, the data job and `config/defaults.yaml` read. Nothing below
+names a literal path, and no file in the repository holds your project.
 
-**A3 builds two images because Arrhenius is two architectures.** The `gpu` partition is **aarch64**
-(4 × GH200 with Arm Grace, 72 cores) and `cpu` and `fat` are **x86-64** (2 × AMD Turin, 128 cores),
-so an image built for one does not run on the other. Everything trained runs on `gpu`; the 17
-`gpus: 0` jobs and the data-build job run on `cpu`. `submit.py` picks the right image from the
-job's own `gpus`, so this is two builds once and nothing to remember afterwards. Each build happens
-**in a job on the partition it is for**, which is what the Arrhenius documentation says.
+**A3 builds two images because Arrhenius is two architectures**: `gpu` is aarch64 (GH200 with Arm
+Grace) and `cpu` and `fat` are x86-64 (AMD Turin), so an image built for one will not run on the
+other. Two builds, once; `submit.py` picks between them per job thereafter. Step 3 has the
+commands, and [which work asks for which
+node](#which-work-asks-for-which-node-and-on-which-architecture) has the rules.
+
+**A3 also replaces four setup steps**, which is why the container is the default: the build runs
+`tools/install.sh`, which downloads the 1.5 GB `ailab-bio/RetroTAC` ensemble while it still has a
+network. A compute node may have none, and before the image this meant warming a cache by hand.
 
 **Do not skip A7.** Every walltime in the repository is a laptop-CPU extrapolation until you do.
-`submit.py` refuses to render a job above `slurm.max_time` so an over-cap job fails locally with an
-explanation rather than being rejected by `sbatch` after its preprocess job has already run — but
-**the Arrhenius documentation states no maximum wall time**, pointing at `sinfo` instead, so the
-72 hours carried over from Berzelius is a placeholder. **Read the real limit off `sinfo` and set
-`slurm.max_time` to it.**
-
-**A3 replaces four steps that used to be separate**, which is why the container is the
-default: the image build runs `tools/install.sh`, and it downloads the **1.5 GB** `ailab-bio/RetroTAC`
-ensemble while it still has a network. A compute node with no outbound network cannot fetch that
-mid-job, and before the image that meant warming a cache on the login node and remembering to.
+`submit.py` refuses to render a job above `slurm.max_time`, so an over-cap job fails locally instead
+of being rejected by `sbatch` after its preprocess job has run — but **the Arrhenius documentation
+states no maximum wall time**, pointing at `sinfo` instead, so the 72 hours inherited from Berzelius
+is a placeholder. Read the real limit off `sinfo` and set `slurm.max_time` to it.
 
 One thing the build cannot do for you. **`QUALITY_RETROTAC_MIN` is not calibrated.** Its 0.30 was set
 so that `retrotac >= 0.30` passed 94.0% of `manuscript/evidence/splitter_sample_500.smi` -- a file
@@ -68,18 +64,17 @@ splitter and the ensemble are both untested there.
 
 ## B. Get the data and check it will preprocess (about two hours, mostly waiting)
 
-**Every step in section B is CPU work and none of it wants a GPU.** There are two ways to run it,
-and the first is one command:
+**Section B is all CPU work; none of it wants a GPU.** Either run it as one job:
 
 ```bash
 mkdir -p logs && sbatch -A "${NAISS_PROJECT}-cpu" scripts/fetch-and-build-data.sbatch
 ```
 
-That job is B1, B2, B4 and B5 in order, on the `cpu` partition, asking for 4 hours — see
-[the data job](#the-data-job-section-b-as-one-cpu-job) for where that number comes from and what the
-job does when a compute node turns out to have no outbound network. B3 is left out because it needs
-nothing from the data and runs in seconds on the login node. Or run the steps by hand, which is
-worth doing the first time, since the counts each build prints are what you are checking:
+which is B1, B2, B4 and B5 in order on the `cpu` partition, asking for 4 hours — see [the data
+job](#the-data-job-section-b-as-one-cpu-job) for where that number comes from, and for what happens
+if the compute node has no outbound network. (B3 is left out: it needs nothing from the data and
+runs in seconds on a login node.) Or run the steps by hand, which is worth doing the first time,
+since the counts each build prints are what you are checking:
 
 | | Do this | Where | Done when | Detail |
 |---|---|---|---|---|
@@ -110,7 +105,7 @@ apptainer exec -B "$GI2_ROOT" "$GI2_SIF_CPU" python scripts/check-kekulization.p
 window is the documented alternative if you want the allocation to outlive the terminal.
 
 **Re-pull AutoTPD+ immediately before B2 and do not reuse a cached copy.** It is a
-*living* database that Yaochen updates monthly; two pulls hours apart on
+*living* database, updated monthly by its authors: two pulls hours apart on
 2026-12-15 returned different files, different sha256 and different row counts
 (MG 856 → 869, PROTAC 6,766 → 6,929). The `MANIFEST.json` is the only record of
 which release a corpus was built from, and it **is** committed while the raw
@@ -145,14 +140,13 @@ Batt-SLM through git-lfs, and the ZINC and TPDdb tables — over links whose
 bandwidth nobody here has measured. A job that finishes early is charged for
 what it used.
 
-**One thing about that job is genuinely unknown: whether an Arrhenius compute node can
-reach the internet at all.** This repository's container design assumes it
-cannot, which is why the image build downloads everything while it still has a
-network. The NSC documentation does not settle it either way. So the job probes
-first: if the network is reachable it downloads, and if it is not it checks that
-a previous login-node download left every `MANIFEST.json` in place and either
-carries on or stops naming the sources to fetch. Run B1 on the login node and
-the question never arises.
+**Whether an Arrhenius compute node can reach the internet is undocumented**,
+and this repository's container design assumes it cannot — which is why the
+image build downloads everything while it still has a network. The job
+therefore probes: reachable, it downloads; unreachable, it checks that a
+previous login-node download left every `MANIFEST.json` in place, and either
+carries on or stops naming what is missing. Running B1 on the login node avoids
+the question.
 
 ### B1: the downloads
 
@@ -262,15 +256,14 @@ Measured 2026-12-16: 0.07 ms per drug-like molecule and 0.17 ms per
 degrader-sized one, so ZINC250k is about 20 seconds and the 1.33M-molecule
 combined corpus about 4 minutes.
 
-**The cage corpus is in a different régime and the cost is RDKit's parse rather
-than the kekulization.** 6,018 stereochemistry-bearing structures of around 180
-heavy atoms each had not finished after 35 minutes on this laptop, against four
-minutes for 1.33M degraders — four orders of magnitude per molecule. That is
-measured, unfinished and worth knowing **before** the cage preprocess job is
-submitted, since preprocessing parses the same corpus. The script prints a
-running count every 5,000 molecules so a slow corpus is distinguishable from a
-hung one, and `--corpus <path>...` lets you check the organic corpora in a
-minute and leave the cages to their own run.
+**The cage corpus is slower by four orders of magnitude per molecule, and the
+cost is RDKit's parse rather than the kekulization.** Its 6,018
+stereochemistry-bearing 180-heavy-atom structures had not finished after 35
+minutes on this laptop, against four minutes for 1.33M degraders. Preprocessing
+parses the same corpus, so this is the warning to read before submitting the
+cage preprocess job. The script prints a running count every 5,000 molecules, so
+a slow corpus looks different from a hung one, and `--corpus <path>...` checks
+the organic corpora in a minute and leaves the cages to their own run.
 
 **Expected: 0 failures everywhere, and two corpora now say so.** Measured
 2026-12-16 with this script: ZINC250k **249,455 of 249,455** and `tpddb_glue`
@@ -290,22 +283,22 @@ every other dataset's, which breaks the shared-prior structure entirely.
 | C1 | `bash experiments/surrogate_protac_optimization/fit.sh` | held-out R² printed for pDC50 and Dmax, three targets | [Step 2.3](#step-23-fit-the-protac-surrogates-which-is-a-kill-point) |
 | C2 | `bash experiments/surrogate_protac_evaluation/fit.sh` | same, on all data | same |
 | C3 | Read the R² against the mean-prediction baseline | **you have decided whether to continue** | `experiments/surrogate_protac_optimization/instructions.md` |
-| C4 | `bash experiments/surrogate_mg_optimization/fit.sh` | `gspt1_selectivity.pickle` exists | [Model artifacts](#model-artifacts-no-pickle-is-in-the-clone-and-here-is-how-to-get-each-one) |
+| C4 | `bash experiments/surrogate_mg_optimization/fit.sh` | `gspt1_selectivity.pickle` exists | [Model artifacts](#model-artifacts-no-pickle-is-in-the-clone-and-how-to-get-each-one) |
 
 **C4 decides nothing, and F4 cannot run without it.** **No pickle is in the clone** — `*.pickle`
 is gitignored with no exceptions — so every oracle in this project is either downloaded by
 `tools/install.sh` or written by one of these three scripts. C1 and C2 write what
 `protac_goal_directed` and `protac_selectivity` load; C4 writes `mg_goal_directed`'s reward, and
 **F4 cannot run without it**. [Model
-artifacts](#model-artifacts-no-pickle-is-in-the-clone-and-here-is-how-to-get-each-one) lists every
+artifacts](#model-artifacts-no-pickle-is-in-the-clone-and-how-to-get-each-one) lists every
 artifact, the command that produces it and what loads it.
 
 **C is CPU work too, and the fits are not `submit.py` jobs**: a surrogate experiment is a fit script
 with no `config.yaml`, so run all four `fit.sh` on the login node or in the same
 `-p cpu` interactive session as B2. A random forest over a few thousand rows is minutes.
 
-**If C3 fails, `protac_goal_directed` and `protac_selectivity` do not run.** That is a result, and it gets
-reported rather than retried.
+**If C3 fails, `protac_goal_directed` and `protac_selectivity` do not run.** Report that result;
+do not retry it.
 
 C is independent of D and E. It gates the optimization campaigns only, so start
 it whenever and do not let it hold up the priors.
@@ -505,25 +498,21 @@ quota, with the job half done.
 | `/nobackup/proj/flash/<project>` | the same, on faster media | no | Anything I/O-bound enough to measure the difference |
 | `/scratch/local` | node-local, sized in proportion to the cores allocated | no | Staging inside a job only. **Erased between jobs.** Copy anything you want to keep to `/nobackup` before the job ends |
 
-Four consequences, and the first is the one to act on:
+Four consequences, the first being the one to act on:
 
-- **The file count is a quota and it is the one that bites.** Check
-  `storagequota` for **files**, not only for bytes. This is the reason the
-  environment is a container rather than a conda tree: a conda environment is on
-  the order of a hundred thousand small files, and an Apptainer image is **one
-  file**. `storagereport /nobackup/proj/disk/<project>` finds cold data when the
-  count gets tight.
+- **The file count is the quota that bites.** Check `storagequota` for files,
+  not only bytes, and `storagereport /nobackup/proj/disk/<project>` for cold
+  data when the count gets tight. It is also why the environment is a container:
+  a conda tree is a hundred thousand small files, an Apptainer image is one.
 - **There is no global scratch file system.** `/scratch/local` exists only
-  inside a job and is erased between jobs, so a staging step has to copy back
-  before the job ends.
+  inside a job and is erased between jobs, so anything staged there must be
+  copied back before the job ends.
 - **Project storage has no backup and no snapshots.** Raw downloads are
-  re-fetchable and derived files are rebuildable, which is why neither is
-  committed; the thing that is neither is a trained checkpoint. The
-  documentation's own advice is to keep copies of anything important off the
-  cluster.
-- **Apptainer refuses to run an image stored under `$HOME`**, by configuration,
-  so the images have to be on project storage whether or not the quota would
-  have allowed it.
+  re-fetchable and derived files rebuildable, which is why neither is committed.
+  A trained checkpoint is neither, and the documentation's own advice is to keep
+  copies of anything important off the cluster.
+- **Apptainer refuses to run an image stored under `$HOME`**, so the images
+  belong on project storage regardless of quota.
 
 ### One string, and one suffix to get right
 
@@ -631,23 +620,21 @@ exec bash -l
   CPU allocation and a storage allocation are three separate things and this
   project needs all three.
 
-**Why these five and no more.** `NAISS_PROJECT` is cluster-wide rather than
-specific to this repository, so if you run anything else on Arrhenius you may
-already have it. The four `GI2_*` are this project's, named so they cannot
-collide with another project's roots in the same `~/.bashrc`. They are in
-`~/.bashrc` rather than derived per session because three things outside your
-terminal read them: `sbatch` copies your environment into the batch job,
-`config/defaults.yaml` expands `${GI2_SIF_GPU}` and `${GI2_SIF_CPU}` when a
-config layer is read, and `scripts/fetch-and-build-data.sbatch` picks its
-interpreter from `$GI2_SIF_CPU`. A variable that existed only in sourced
-sessions would make each of those depend on remembering to source.
+**Why these five, and why in `~/.bashrc`.** `NAISS_PROJECT` is cluster-wide, so
+if you run anything else on Arrhenius you may already have it; the four `GI2_*`
+are this project's, named so they cannot collide with another project's roots in
+the same file. They live in `~/.bashrc` rather than being derived per session
+because three things outside your terminal read them: `sbatch` copies your
+environment into the batch job, `config/defaults.yaml` expands the `${...}`
+values when a config layer is read, and `scripts/fetch-and-build-data.sbatch`
+picks its interpreter from `$GI2_SIF_CPU`. Variables that existed only in sourced
+sessions would make all three depend on remembering to source.
 
-**Nothing per-person is ever edited into a tracked file.** This repository is
-public and a project name identifies a funded allocation, so
-`config/defaults.yaml` ships `account: ${NAISS_PROJECT}` and the two
-`container_*` keys as `${GI2_SIF_GPU}` / `${GI2_SIF_CPU}`, and reads all three
-from your shell. On a laptop, where none is set, each resolves to null and
-behavior is what it always was.
+**Nothing per-person is edited into a tracked file.** This repository is public
+and a project name identifies a funded allocation, so `config/defaults.yaml`
+ships `account: ${NAISS_PROJECT}` and the two `container_*` keys as
+`${GI2_SIF_GPU}` / `${GI2_SIF_CPU}` and reads all three from your shell. On a
+laptop, where none is set, each resolves to null.
 
 ---
 
@@ -685,13 +672,13 @@ both.
 
 ## Step 3: build the environment
 
-**The container is how a cluster job runs, and there are TWO of them**, because
+**The container is how a cluster job runs, and there are two of them**, because
 the `gpu` partition is aarch64 and `cpu`/`fat` are x86-64. The Arrhenius
 documentation is explicit: "build your container on the right node type ... if
 you are going to use it for the GPU partition build it in a job on the GPU
-partition." So each build happens inside an interactive job on its own
-partition, and the two are independent — build the GPU one first, since
-everything expensive runs there.
+partition." Each build therefore runs inside an interactive job on its own
+partition. They are independent; build the GPU one first, since everything
+expensive runs there.
 
 **Paste each `interactive` line on its own** — it replaces your shell, so
 nothing after it in the same block would run.
@@ -740,15 +727,14 @@ What each line is for:
   30 GiB home quota that cannot be raised fails partway through — and eats into
   a 500,000-file limit on the way.
 - **`$GI2_SIF_GPU` / `$GI2_SIF_CPU`**, which put the images on project storage.
-  Arrhenius **refuses to run an image stored under `$HOME`** at all, so this is
-  a hard requirement rather than a quota courtesy.
+  Arrhenius refuses to run an image stored under `$HOME` at all.
 - **`exit`**, which releases the allocation. An interactive session is charged
   for its whole wall time whether or not you are using it.
 
-Both images are gitignored and neither is ever copied between machines — least
-of all between these two, which is the point.
+Both images are gitignored, and copying one between the two partitions defeats
+the reason there are two.
 
-The image holds the project's dependencies resolved from `uv.lock`, plus
+Each image holds the project's dependencies resolved from `uv.lock`, plus
 PROTAC-Splitter, RetroTAC and REINVENT4 in their own interpreters and the
 RetroTAC ensemble weights, so a compute node needs no network at all. What it
 does not hold is the repository or the data: both are bind-mounted, so editing
@@ -843,21 +829,19 @@ m = RetroTAC.from_pretrained('ailab-bio/RetroTAC', device='cpu')
 print(m.predict(['CCO', 'c1ccccc1']))"
 ```
 
-Two things to avoid:
+Four notes on this route:
 
 - **Do not load an `hdf5` module.** The h5py wheel bundles its own libhdf5, and
   two copies in one process abort with a version mismatch.
-- **Do not create a conda environment on project storage.** The file count is a
-  quota, shared by everyone on the project, and a conda tree is on the order of
-  a hundred thousand small files. This uv venv is a few thousand and an image is
-  one; a conda tree belongs in neither.
-- **The native route needs doing twice, once per architecture**, if you want it
-  on both partitions — a venv built on a Grace node does not run on a Turin one.
-  That is the strongest argument for the container route here.
+- **Do not create a conda environment on project storage.** A conda tree is on
+  the order of a hundred thousand small files against a shared file quota; this
+  uv venv is a few thousand, and an image is one.
+- **It needs doing twice, once per architecture**, if you want it on both
+  partitions: a venv built on a Grace node does not run on a Turin one. That is
+  the strongest argument for the container route.
 - **Arrhenius' own build environments are the alternative to uv**:
-  `GPU/buildenv-nvhpc/25.9-cu13.0` on the GPU side, `buildenv-intel/2025b-eb` on
-  the CPU side, loaded with `ml`. GPU modules are prefixed `GPU/` and are usable
-  only on the GPU partition. Nothing here has been tried against them.
+  `GPU/buildenv-nvhpc/25.9-cu13.0` and `buildenv-intel/2025b-eb`, loaded with
+  `ml`. GPU-prefixed modules load only on the GPU partition. Untried here.
 
 **This route is the fallback, not the plan.** It carries no CUDA assertion, so a
 wrong torch wheel here shows up as a job that runs at CPU speed and reports
@@ -870,7 +854,7 @@ documentation-derived. No image has been built anywhere; see TODO 102.*
 
 ---
 
-## Step 4: check the account and image reached the config
+## Step 4: check the account and images reached the config
 
 **There is nothing to edit here.** This step used to say "put your account in
 `config/defaults.yaml`", which was a trap: that file is tracked, this repository
@@ -909,7 +893,7 @@ grep -E '^#SBATCH -A|^#SBATCH -p|apptainer exec' \
 
 The training job should carry `-A <project>-gpu`, `-p gpu` and the **aarch64**
 image; the preprocess job `-A <project>-cpu`, `-p cpu` and the **x86-64** one.
-Three things derived from one `gpus` value, so they cannot disagree.
+All three come from the job's `gpus` value, so they cannot disagree.
 
 If one project should pay for some jobs and another for the rest, override per
 experiment — and name a *variable* there too, not a literal:
@@ -923,13 +907,12 @@ slurm:
 An account that already ends in `-gpu` or `-cpu` is used as it stands, so an
 override can name a whole string when it has to.
 
-An absolute path for the image, not a relative one: `run.sbatch` is submitted
-from wherever you happen to be standing. The rendered `srun` line then reads
-`apptainer exec --nv -B <repo> -B <data_root> <your.sif> python submit.py <job>`,
-with `data_root` bound only when it is absolute — a relative one is inside the
-repository and already covered — and `--nv` emitted only for a job that asked
-for a GPU, since the `cpu` partition's nodes have no NVIDIA driver to bind and
-Apptainer would warn about files it cannot find.
+Give the image as an absolute path: `run.sbatch` is submitted from wherever you
+are standing. The rendered `srun` line reads
+`apptainer exec --nv -B <repo> -B <data_root> <your.sif> python submit.py <job>`.
+`data_root` is bound only when absolute, since a relative one sits inside the
+repository; `--nv` appears only on a GPU job, because the `cpu` nodes have no
+NVIDIA driver to bind.
 
 - **MY TIME:** 2 minutes
 - **DEPENDS ON:** 1, 3
@@ -1234,24 +1217,24 @@ location.
 
 ---
 
-## Model artifacts: no pickle is in the clone, and here is how to get each one
+## Model artifacts: no pickle is in the clone, and how to get each one
 
-**No `.pickle` or `.pkl` is committed, anywhere.** Settled 2026-12-16; `*.pickle`
-and `*.pkl` are gitignored at the root and that rule has no exceptions. There
-were 625 MB of them on the development laptop, two over GitHub's 100 MB blob
-limit — a push carrying one is rejected outright — and a refit stores the whole
-file again in history. So a fresh clone has **none** of the model artifacts and
-this section is the one place that says how to produce each.
+**No `.pickle` or `.pkl` is committed, anywhere**, settled 2026-12-16: both are
+gitignored at the root with no exceptions. There were 625 MB of them on the
+development laptop, two of those over GitHub's 100 MB blob limit, and a refit
+stores the whole file again in history. A fresh clone therefore has none of the
+model artifacts, and this section is the one place that says how to produce
+each.
 
-**Every artifact arrives one of two ways**, and the distinction is worth keeping
-straight because only one of them is reproducible bit-for-bit:
+**Artifacts arrive one of two ways, and only one is reproducible
+bit-for-bit:**
 
 | | How it arrives | How it is pinned |
 |---|---|---|
 | **Downloaded** | `bash tools/install.sh`, which the image build runs, into `tools/hf-cache/` or `tools/pmo-oracles/` | by **revision or sha256**. Re-running it anywhere gives the same bytes |
 | **Fitted here** | one of three `experiments/surrogate_*/fit.sh`, which rebuild their label tables from the committed corpora first | by **procedure**: the script, its seed and the `.log` beside the pickle. A refit after a new AutoTPD+ pull is a *different* fit, which is why the log and `PERFORMANCE.md` are committed and the pickle is not |
 
-### Downloaded, and already handled by the container build
+### Downloaded, and handled by the container build
 
 | Artifact | Fetched by | Loaded by |
 |---|---|---|
@@ -1259,13 +1242,12 @@ straight because only one of them is reproducible bit-for-bit:
 | PROTAC-Splitter's XGBoost edge classifier → `tools/hf-cache/` | `tools/install.sh` | every `warhead_*` metric, and `split_type: warhead_scaffold` |
 | `tools/pmo-oracles/{drd2,jnk3,gsk3b}.pkl` | `tools/install.sh`, which also asserts each separates its own reference actives from inactives | `benchmark_sample_efficiency`'s three classifier tasks |
 
-The Hugging Face route needs no change under the no-pickles rule: those weights
-were never committed either, `tools/.gitignore` already excludes the cache, and
-`HF_HOME` points inside `tools/` so nothing lands in a 20 GB cluster home. The
-image build does the downloading while it still has a network, which is the
-whole reason a compute node needs none.
+The no-pickles rule changes nothing here: these weights were never committed,
+`tools/.gitignore` already excludes the cache, and `HF_HOME` points inside
+`tools/` so nothing lands in a 30 GiB home. The image build downloads them while
+it still has a network, which is why a compute node needs none.
 
-### Fitted here — three commands, and one of them gates a campaign
+### Fitted here — three commands
 
 ```bash
 bash experiments/surrogate_protac_optimization/fit.sh   # the PROTAC reward
@@ -1288,13 +1270,13 @@ GPU. What they write, and what loads it:
 | `surrogate_mg_optimization/gspt1_selectivity_{scaffold_grouped,descriptors_only}.pickle` | the third script | nothing: the ablation and the grouped check, read from their logs |
 | `surrogate_mg_optimization/{pooled/,}<target>_{pdc50,dmax}.pickle` | the third script | nothing: every arm of the glue potency fit fails, deliberately kept as a diagnostic |
 
-**The MG one is a prerequisite rather than a nicety.** `mg_goal_directed` is the
-campaign section F4 calls the one that runs today, and its reward pickle is not
-in the clone, so **`surrogate_mg_optimization/fit.sh` has to run before F4** even
-though that program needs no PROTAC surrogate. Its label table is rebuilt by the
-script from the committed corpora, so a clone can do it.
+**The third command gates F4.** `mg_goal_directed` is the campaign F4 calls the
+one that runs today, and its reward pickle is not in the clone, so
+`surrogate_mg_optimization/fit.sh` has to run first — even though that program
+needs no PROTAC surrogate. The script rebuilds its label table from the
+committed corpora, so a clone can do it.
 
-### Two artifacts that no script writes, and one that nobody supplies
+### Artifacts no script writes
 
 - **`data/surrogates/surfactant_pcmc.pickle`** is supplied by the collaborator
   rather than fitted here, which makes it the only program oracle this
@@ -1328,9 +1310,8 @@ you decides how much of a guess the walltime can afford to be. Set
 | `goal_directed` | **resumes** | The last RL checkpoint. A budget-capped run also keeps the oracle call log, so the budget already spent is not spent again |
 | `generate` | **starts over** | Nothing, by design: a generate job is minutes, and `molecules.smi`, `molecules.likelihood` and `molecules.valid` have to line up by line number, so a half-written sample is worse than no sample |
 
-Because `generate` is the one that starts over, it is also the one whose
-walltime should be generous rather than tight: there is nothing to lose by
-over-requesting and a whole sample to lose by under-requesting.
+Give `generate` a generous walltime for that reason: over-requesting costs
+nothing, under-requesting costs the whole sample.
 
 Previous outputs are not overwritten in place. A rerun moves the old
 `results/` aside into a timestamped `_previous_run_*` directory first, so a
@@ -1458,10 +1439,9 @@ Then bring the number to a decision about whether to change the hyperparameter.
 
 ## Which work asks for which node, and on which architecture
 
-Every allocation in this document is one of four shapes, and `submit.py` picks
-between the first two from the job's own `gpus` value rather than from anything
-you type — **the partition, the account suffix and the image all come from that
-one value**, so they cannot disagree:
+Every allocation here is one of four shapes. **For the first two, `submit.py`
+derives the partition, the account suffix and the image from the job's `gpus`
+value**, so they cannot disagree and there is nothing to type:
 
 | What | Request | Image | Who emits it |
 |---|---|---|---|
@@ -1470,55 +1450,50 @@ one value**, so they cannot disagree:
 | the downloads, the corpus builds, the kekulization pre-flight, the surrogate fits | `-A <project>-cpu -p cpu -c 16` | x86-64 | `scripts/fetch-and-build-data.sbatch`, or your `interactive` line |
 | the two image builds, the epoch measurement, the batch-size sweep | one of each, per partition | the one being built | your `interactive` line |
 
-Three rules behind that table, and all three bite silently rather than loudly:
+Three rules behind that table, each of which fails quietly:
 
 - **The account must agree with the partition.** `<project>-gpu` reaches the GPU
-  nodes and `<project>-cpu` the CPU and fat ones; mismatched, the submission is
-  rejected. `submit.py` appends the suffix, so the only way to get this wrong is
-  to put a suffix in `$NAISS_PROJECT` — which `scripts/cluster-env.sh` refuses.
-- **The partition decides the architecture.** `gpu` is aarch64 and `cpu`/`fat`
-  are x86-64, so the wrong image is an `exec format error` inside a job that has
-  already queued and waited. This is the failure the two `GI2_SIF_*` variables
-  exist to prevent.
-- **`cpu` is the DEFAULT partition**, so a GPU job that names no partition does
-  not fail — it lands on CPU nodes with no GPU, where `device: cuda` raises
-  inside a SLURM allocation rather than falling back. `-p gpu` is therefore not
-  optional, and `submit.py` always emits it.
+  nodes, `<project>-cpu` the CPU and fat ones, and a mismatch is rejected at
+  submission. `submit.py` appends the suffix, so the only way to get it wrong is
+  to put a suffix in `$NAISS_PROJECT`, which `scripts/cluster-env.sh` refuses.
+- **The partition decides the architecture.** `gpu` is aarch64, `cpu` and `fat`
+  are x86-64, and the wrong image is an `exec format error` inside a job that has
+  already queued and waited.
+- **`cpu` is the default partition.** A GPU job naming no partition does not
+  fail; it lands on CPU nodes with no GPU, where `device: cuda` raises inside an
+  allocation. `submit.py` always emits `-p`.
 
-`constraint` is null on Arrhenius: the documentation names no node features, and
-`sinfo -o %f` is how you would find any. Where one is set it describes GPU nodes
-only, so `submit.py` emits `-C` for a GPU job and never for a CPU one — a CPU
-job carrying one asks for a node that cannot exist and SLURM leaves it pending
-indefinitely rather than rejecting it.
+`constraint` is null here, since Arrhenius documents no node features
+(`sinfo -o %f` lists any). Where a cluster has them they describe GPU nodes, so
+`submit.py` emits `-C` only on a GPU job: a CPU job carrying one asks for a node
+that cannot exist, and SLURM leaves it pending indefinitely instead of rejecting
+it.
 
 ## What the allocation is spent on
 
-**Three allocations, and this project needs all three**: GPU-hours, CPU
-core-hours and storage, granted separately and reported separately by
-`projinfo`. Two consequences worth planning around:
+GPU-hours, CPU core-hours and storage are three separate allocations, granted
+and reported separately by `projinfo`, and this project needs all three. Two
+consequences:
 
-- **The allocations are per month.** An unspent month does not roll over, so the
-  question of what to run is partly a question of when — and the long training
-  jobs in section D are the ones that can absorb a month's GPU-hours.
-- **A `gpus: 0` job spends the CPU allocation, not the GPU one**, and on a
-  shared CPU node Arrhenius bills whichever of cores and memory is larger. The
-  17 preprocess jobs are the bulk of it, and `cpus_per_task` is **16 rather than
-  the 72 the Arrhenius GPU example shows** for exactly this reason: measured over
-  the 16 committed CPU jobs, 68 wall hours in total, 72 cores would bill 4,896
-  core-hours against 1,088 at 16 — and nothing here can use 72, since
-  preprocessing is a single-process RDKit loop except for `warhead_scaffold`,
-  which pools at most 8 interpreters. On the GPU side the same number is just
-  under one GPU's share of a 4-GPU, 72-core Grace node, so `--gpus=1` does not
-  book a whole node's CPU and block the other three.
+- **They are per month and do not roll over.** What to run is therefore partly a
+  question of when; the long training jobs in section D are what absorbs a
+  month's GPU-hours.
+- **A `gpus: 0` job spends the CPU allocation**, where cores are billed
+  individually and whichever of cores and memory is larger dictates the bill.
+  The 17 preprocess jobs are the bulk of it, which is why `cpus_per_task` is 16
+  and not the 72 the Arrhenius GPU example shows: over the 16 committed CPU jobs
+  — 68 wall hours — 72 cores would bill 4,896 core-hours against 1,088, and
+  nothing here can use 72, since preprocessing is single-process RDKit except
+  for `warhead_scaffold`, which pools at most 8 interpreters. On the GPU side 16
+  is just under one GPU's share of a 4-GPU, 72-core Grace node, so `--gpus=1`
+  does not book the whole node's CPU and block the other three.
 
-**No idle-GPU policy is documented on Arrhenius**, which is a real difference
-from Berzelius: there, a job whose moving-average power stays under 90 W, or
-which holds no GPU on a GPU node, is terminated and the owner emailed. Nothing
-in the Arrhenius documentation describes such a rule. That removes the standing
-risk to the `generate` jobs — a sequential decode leaves the GPU mostly idle by
-construction — but it does not make an idle GPU free: it is charged for its
-whole wall time whether or not it is used, which is the reason every
-`interactive` block in this document ends in `exit`.
+**Arrhenius documents no idle-GPU policy**, unlike Berzelius, where a job under
+90 W of moving-average power, or holding no GPU on a GPU node, is terminated and
+the owner emailed. That removes the standing risk to the `generate` jobs, whose
+sequential decode leaves the GPU mostly idle. An idle GPU is still charged for
+its whole wall time, which is why every `interactive` block here ends in
+`exit`.
 
 ---
 
@@ -1550,14 +1525,13 @@ to the image and leave `container_gpu` and `container_cpu` null, since
 and `submit.py` appends nothing, because it only appends to a string that does
 not already end in `-gpu` or `-cpu`.
 
-Three things that are easy to get wrong. **The image must be built on
-Berzelius**, in a Berzelius interactive job — it is x86_64 there, so the
-Arrhenius *CPU* image is the closer of the two, but nothing checks that and the
-build is an hour. **The allocations are separate**: GPU-hours on one say
-nothing about the other, and `projinfo` on each cluster shows its own. And
-**`berzelius-cpu` is not optional there** the way `-p cpu` is optional here: a
-`gpus: 0` job left on Berzelius' default partition is terminated by the policy
-in the last row.
+Three things to get right there. **Build the image on Berzelius**, in a
+Berzelius interactive job: it is x86_64, so the Arrhenius CPU image is the
+closer of the two, but nothing checks that and a build is an hour. **The
+allocations are separate** — GPU-hours on one say nothing about the other, and
+`projinfo` on each cluster reports its own. And **`berzelius-cpu` is mandatory
+there**, where `-p cpu` here is merely explicit: a `gpus: 0` job left on
+Berzelius' default partition is terminated by the policy in the last row.
 
 **Berzelius Hopper is a third cluster**, not a partition of Berzelius Ampere:
 its own login host (`berzelius-hopper.nsc.liu.se`), its own allocation, 8 × H200

@@ -59,12 +59,10 @@ scikit-learn artifacts from about 2019, and nothing has yet checked whether they
 
 ### The cluster
 
-**Arrhenius is the primary cluster** as of 2026-12-16, and the thing to know before anything else
-is that **it is two architectures**: the `gpu` partition is aarch64 (4 × GH200 with Arm Grace, 72
-cores) and `cpu` and `fat` are x86-64 (AMD Turin, 128 cores). Everything trained runs on `gpu`,
-every `preprocess` job runs on `cpu`, and **one container image cannot serve both**. Berzelius is
-the documented variant and has its own section in `RUN.md`; you need no step of it unless you are
-running there.
+**Arrhenius is the primary cluster** as of 2026-12-16, and it is **two architectures**: the `gpu`
+partition is aarch64 (4 × GH200 with Arm Grace, 72 cores) and `cpu` and `fat` are x86-64 (AMD Turin,
+128 cores). Everything trained runs on `gpu`, every `preprocess` job on `cpu`, and one container
+image cannot serve both. Berzelius has its own section in `RUN.md`; skip it unless you run there.
 
 Two Arrhenius conventions reach past the `slurm:` block and into what you type:
 
@@ -80,22 +78,24 @@ Two Arrhenius conventions reach past the `slurm:` block and into what you type:
 Step 3 is the only step that branches on the machine; everything else is values in
 `config/defaults.yaml`, whose comments carry both clusters' sets.
 
-**You run in a container there, and you build TWO of them yourself**, each in an interactive job on
-the partition it is for: `apptainer build --fakeroot "$GI2_SIF_GPU" container/graphinvent.def` on
-`gpu`, and the same with `$GI2_SIF_CPU` on `cpu`. One definition, two images; `submit.py` picks
-between them from each job's own `gpus`. It is one command each and it installs PROTAC-Splitter,
-RetroTAC and REINVENT4 for you, which is four of the old setup steps gone. Three things to know.
-**Rebuild when `uv.lock`, `pyproject.toml` or `tools/install.sh` changes** — nothing warns you, and
-a stale image is a silently old environment. **Nobody will give you a `.sif`**: images are not
-committed or shared, because the architecture decides which torch wheel is correct inside one, and
-here that is not a formality. And **the images must live on project storage**, not under `$HOME`,
-which Arrhenius refuses to run an image from at all. On your laptop there is no container;
-`RUN.md` Step 3 has the native install, which is also the fallback if the cluster refuses an
-unprivileged build.
+**You run in a container there, and you build two of them**, each in an interactive job on the
+partition it is for: `apptainer build --fakeroot "$GI2_SIF_GPU" container/graphinvent.def` on `gpu`,
+the same with `$GI2_SIF_CPU` on `cpu`. One command each, and each installs PROTAC-Splitter, RetroTAC
+and REINVENT4 for you — four of the old setup steps gone. Three things to know:
+
+- **Rebuild when `uv.lock`, `pyproject.toml` or `tools/install.sh` changes.** Nothing warns you, and
+  a stale image is a silently old environment.
+- **Nobody will give you a `.sif`.** Images are not committed or shared, because the architecture
+  decides which torch wheel is correct inside one.
+- **Both images live on project storage**, never under `$HOME`, which Arrhenius refuses to run an
+  image from.
+
+On your laptop there is no container; `RUN.md` Step 3 has the native install, which is also the
+fallback if the cluster refuses an unprivileged build.
 
 **Arrhenius documents no idle-GPU termination policy**, unlike Berzelius, so a `generate` job's low
-duty cycle is not a standing risk here — but an idle GPU is still charged for its whole wall time,
-and the allocations are **per month** and do not roll over.
+duty cycle is not a standing risk. An idle GPU is still charged for its whole wall time, and the
+allocations are per month and do not roll over.
 
 ## 2. The experiments, per program
 

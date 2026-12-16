@@ -415,59 +415,56 @@ property_window:
 # Everything that differs between clusters lives here. Another cluster is a
 # different block, not a code change.
 #
-# THE VALUES BELOW ARE ARRHENIUS, the NAISS system this project targets as of
-# 2026-12-16. Three partitions, and they are NOT the same architecture:
+# The values below are ARRHENIUS, the NAISS system this project targets as of
+# 2026-12-16. Three partitions, and they are not the same architecture:
 #
-#   cpu    2 x AMD Turin x86-64 128-core, 768 GB RAM. THE DEFAULT PARTITION.
+#   cpu    2 x AMD Turin x86-64 128-core, 768 GB RAM. The DEFAULT partition.
 #   fat    the same, 3 TB RAM.
 #   gpu    4 x NVIDIA GH200 with Arm Grace 72 CPUs, 512 GB RAM. aarch64.
 #
-# THE ARCHITECTURE SPLIT IS THE THING TO GET RIGHT. Training and generation run
-# on `gpu`, which is aarch64; every `gpus: 0` job -- the 17 preprocess and
-# funnel jobs -- runs on `cpu`, which is x86-64. One container image cannot
-# serve both, which is why `container_gpu` and `container_cpu` are separate
-# keys below and why RUN.md has you build two.
+# THE ARCHITECTURE SPLIT is what to get right. Training and generation run on
+# `gpu`, which is aarch64; every `gpus: 0` job -- the 17 preprocess and funnel
+# jobs -- runs on `cpu`, which is x86-64. One image cannot serve both, hence the
+# separate `container_gpu` and `container_cpu` keys below, and the two builds
+# RUN.md step A3 walks through.
 #
-# THE ACCOUNT CARRIES THE PARTITION. Arrhenius requires the account string to
-# end in `-gpu` for the GPU nodes and `-cpu` for the CPU and fat nodes, so
-# `submit.py` appends the right suffix to `account` from the job's own `gpus`.
-# Get the base from `projinfo`.
+# THE ACCOUNT CARRIES THE PARTITION: Arrhenius wants it to end in `-gpu` for the
+# GPU nodes and `-cpu` for the CPU and fat ones, so `submit.py` appends the
+# right suffix from the job's own `gpus`. Get the base from `projinfo`.
 #
-# Berzelius is the other live option and is a different cluster in every
-# respect -- x86_64 DGX-A100, one account for both partitions, `-C thin`, and
-# an idle-GPU termination policy Arrhenius does not document. RUN.md has the
-# variant section; running there means the values in it, not these.
+# Berzelius is the other live option and differs in every respect -- x86_64
+# DGX-A100, one account for both partitions, `-C thin`, and an idle-GPU
+# termination policy Arrhenius does not document. Running there means the values
+# in RUN.md's variant section, not these.
 
 slurm:
-  # MANDATORY, and deliberately null here: submission fails without it, by a
+  # Mandatory, and deliberately null here: submission fails without it, by a
   # named error in submit.py rather than a SLURM rejection. Arrhenius rejects a
-  # submission with no `-A` outright.
+  # submission carrying no `-A` at all.
   #
-  # NOT IN THIS FILE AND NOT IN ANY experiment.yaml. This repository is public
-  # and an account identifies a funded project, so the value belongs in your
-  # shell: `export NAISS_PROJECT=<the project projinfo prints>` in ~/.bashrc
-  # (RUN.md step A1). All 17 experiments hard-coded one until 2026-12-15.
+  # NOT IN THIS FILE AND NOT IN ANY experiment.yaml: this repository is public
+  # and a project name identifies a funded allocation, so the value belongs in
+  # your shell -- `export NAISS_PROJECT=<what projinfo prints>` in ~/.bashrc,
+  # RUN.md step A1. All 17 experiments hard-coded one until 2026-12-15.
   #
-  # THE BASE STRING, WITHOUT THE `-gpu` OR `-cpu` SUFFIX. submit.py appends the
+  # Give THE BASE STRING, with no `-gpu` or `-cpu` suffix: submit.py appends the
   # one the partition requires, since a job cannot charge the GPU account and
-  # run on a CPU node. A value that already carries a suffix is used as it
-  # stands, so an explicit override still works.
+  # run on a CPU node. A value that already carries a suffix is left as it
+  # stands, so an explicit override still works. The same string is also the
+  # project storage directory name here, unlike on Berzelius, where account and
+  # directory differ.
   #
-  # On Arrhenius this same string is also the project storage directory name,
-  # `/nobackup/proj/disk/<project>` -- unlike Berzelius, where the account and
-  # the directory are different strings.
-  #
-  # An unset variable resolves to null, so a laptop behaves exactly as before
-  # and `submit.py` raises its named error instead of rendering `#SBATCH -A `.
+  # An unset variable resolves to null, so a laptop behaves as before and
+  # submit.py raises its named error instead of rendering `#SBATCH -A `.
   account: ${NAISS_PROJECT}
 
   # OPTIONAL override, normally null: submit.py picks from the pair below.
   partition: null
 
-  # THE PARTITION IS NOT OPTIONAL ON ARRHENIUS and it is not a tuning choice.
-  # `cpu` is the default partition, so a GPU job that names none gets CPU nodes
-  # and no GPU; and the account suffix has to agree with the partition, so
-  # these two keys and the account derivation move together. submit.py picks
+  # THE PARTITION IS MANDATORY ON ARRHENIUS, and not a tuning choice: `cpu` is
+  # the default, so a GPU job naming none gets CPU nodes and no GPU, and the
+  # account suffix has to agree with the partition. These two keys and the
+  # account derivation move together. submit.py picks
   # between them from whether `gpus` is truthy.
   partition_cpu: cpu
   partition_gpu: gpu
@@ -485,37 +482,34 @@ slurm:
   # a CPU node matches no GPU feature and such a job pends forever.
   constraint: null
 
-  # Always set explicitly. Arrhenius defaults a job to TWO HOURS, which kills a
+  # Always set explicitly. Arrhenius defaults a job to two hours, which kills a
   # real run part-way through. See RUN.md's walltime procedure.
   time: "24:00:00"
 
   # The ceiling submit.py checks before rendering, so an over-cap job fails
   # locally with an explanation rather than being rejected by sbatch after its
-  # preprocess job has run. **The Arrhenius documentation states no maximum**
-  # -- it says to read the limit off `sinfo` -- so 72 hours is carried over as
-  # a conservative placeholder rather than a measured fact. CHECK `sinfo` ON
-  # THE CLUSTER and set this to what it says. Raising it does not raise the
-  # cluster's limit.
+  # preprocess job has run. The Arrhenius documentation states no maximum and
+  # says to read the limit off `sinfo`, so 72 hours is a placeholder carried
+  # over from Berzelius. CHECK `sinfo` on the cluster and set this to what it
+  # says; raising it does not raise the cluster's limit.
   max_time: "72:00:00"
 
-  # 16, WHICH IS DELIBERATELY NOT THE 72 THE ARRHENIUS GPU EXAMPLE SHOWS. A GPU
-  # node is 4 x GH200 against 72 Grace cores, so one GPU's share is 18: asking
-  # for 72 alongside `--gpus=1` books a whole node's CPU for a quarter of its
-  # GPUs, which blocks the other three and is billed accordingly. The
-  # documentation's `-c 72` sits beside `-n 8 --gpus 8`, which is a whole-machine
-  # job rather than this shape.
+  # 16, deliberately not the 72 the Arrhenius GPU example shows. A GPU node is
+  # 4 x GH200 against 72 Grace cores, so one GPU's share is 18; asking for 72
+  # alongside `--gpus=1` books a whole node's CPU for a quarter of its GPUs,
+  # blocking the other three and billing for them. The documentation's `-c 72`
+  # sits beside `-n 8 --gpus 8`, a whole-machine job rather than this shape.
   #
-  # It is also what a `gpus: 0` job asks for on the x86-64 `cpu` partition, where
-  # cores are billed individually: measured over the 16 committed CPU jobs, 68
-  # wall hours in total, 72 cores would bill 4,896 core-hours against 1,088 at
-  # 16 -- and preprocessing is a single-process RDKit loop except for
-  # `warhead_scaffold`, which pools at most 8 interpreters. Nothing here can use
-  # 72 cores.
+  # The same number serves a `gpus: 0` job on the x86-64 `cpu` partition, where
+  # cores are billed individually: over the 16 committed CPU jobs, 68 wall hours
+  # in all, 72 cores would bill 4,896 core-hours against 1,088 at 16 -- and
+  # nothing here can use 72, since preprocessing is single-process RDKit except
+  # for `warhead_scaffold`, which pools at most 8 interpreters.
   #
-  # The template exports OMP_NUM_THREADS from this value: left unset, the
+  # The template exports OMP_NUM_THREADS from this value. Left unset, the
   # OpenMP runtimes behind torch, numpy and RDKit size their pools from the
-  # node's full core count rather than from this job's cpuset, which on a
-  # 128-core Turin node is 128 threads fighting over 16 cores.
+  # node's full core count instead of this job's cpuset: on a 128-core Turin
+  # node, 128 threads fighting over 16 cores.
   gpus: 1
   ntasks: 1
   cpus_per_task: 16
@@ -528,7 +522,7 @@ slurm:
   memory: null
 
   # TWO IMAGES, because the two partitions are two architectures. submit.py
-  # picks from the job's `gpus`, exactly as it picks the partition:
+  # picks from the job's `gpus`, as it picks the partition:
   #   container_gpu  aarch64, built in a job on the `gpu` partition
   #   container_cpu  x86-64,  built in a job on the `cpu` partition
   # Both are read from the environment (RUN.md step A1) and both are null on a
