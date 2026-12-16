@@ -119,8 +119,15 @@ else
     git -C "$TOOLS/RetroTAC" checkout --quiet "$RETROTAC_SHA"
 
     # Python 3.12 exactly. Prefer a real python3.12; otherwise conda, which is
-    # what the dev machine has. uv's `uv venv --python 3.12` is equivalent on a
-    # cluster that has uv.
+    # what the dev machine has, or uv on a cluster that has it.
+    #
+    # `--seed` ON EVERY `uv venv` HERE, because the lines below drive the new
+    # environment with `python -m pip` and `uv venv` does NOT install pip --
+    # `python3 -m venv` does, through ensurepip, which is what made the two
+    # branches look interchangeable. They were not: inside the image, where uv
+    # exists, the REINVENT4 build died on `No module named pip` after cloning
+    # 1.48 GiB. Fixed 2026-12-16 in all three places that create a venv this
+    # way.
     if command -v python3.12 >/dev/null 2>&1; then
         python3.12 -m venv "$TOOLS/RetroTAC/.venv"
     elif command -v uv >/dev/null 2>&1; then
@@ -128,7 +135,7 @@ else
         # is unlikely to carry a 3.12 interpreter alongside the 3.13 this
         # project uses.
         uv python install 3.12
-        uv venv --python 3.12 "$TOOLS/RetroTAC/.venv"
+        uv venv --seed --python 3.12 "$TOOLS/RetroTAC/.venv"
     elif command -v conda >/dev/null 2>&1; then
         conda create -y -q -p "$TOOLS/RetroTAC/.venv" python=3.12
     else
@@ -260,8 +267,18 @@ else
     fi
     git -C "$TOOLS/REINVENT4" fetch --quiet --tags origin
     git -C "$TOOLS/REINVENT4" checkout --quiet "$REINVENT_SHA"
+    # Python 3.11, and uv is the only route to it here: unlike RetroTAC above
+    # there is no `python3.11 -m venv` branch, so inside the image this ALWAYS
+    # takes the uv path -- which is why REINVENT4 was where the missing `--seed`
+    # surfaced while RetroTAC, which found the image's real python3.12, did not.
+    #
+    # uv warns that 3.11 "is incompatible with the project's Python requirement:
+    # >=3.13" because it reads the pyproject.toml of whatever directory it runs
+    # in, which in the image is this project's. The warning is about the wrong
+    # project and is harmless: this environment is REINVENT4's, and REINVENT4 is
+    # what asks for 3.11.
     if command -v uv >/dev/null 2>&1; then
-        uv venv --python 3.11 "$TOOLS/REINVENT4/.venv"
+        uv venv --seed --python 3.11 "$TOOLS/REINVENT4/.venv"
     else
         python3 -m venv "$TOOLS/REINVENT4/.venv"
     fi
@@ -456,7 +473,7 @@ else
     echo "-- installing GuacaMol $GUACAMOL_VERSION into its own interpreter"
     mkdir -p "$TOOLS/guacamol"
     if command -v uv >/dev/null 2>&1; then
-        uv venv --python 3.11 "$TOOLS/guacamol/.venv"
+        uv venv --seed --python 3.11 "$TOOLS/guacamol/.venv"
     else
         python3 -m venv "$TOOLS/guacamol/.venv"
     fi
