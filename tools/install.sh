@@ -347,7 +347,36 @@ else
     curl -sSL -o "$TOOLS/pmo-oracles/gsk3b.pkl" "$GSK3B_PKL_URL"
     PMO_STATE="downloaded"
 fi
+# Overwritten below by whichever of the two verification paths runs.
 
+# THE VERIFICATION NEEDS THE REPOSITORY AND THE ZINC CORPUS, and inside a
+# container build it has neither: `%files` copies this script, the lock and
+# tools/data and nothing else, so there is no $REPO/src to import `oracles`
+# from, and the corpora are not built until RUN.md section B anyway. Running it
+# regardless is what failed the build on 2026-12-16 with
+# `ModuleNotFoundError: No module named 'oracles'`.
+#
+# So it is skipped when its inputs are absent, LOUDLY rather than silently: an
+# unverified classifier from 2019 returns plausible probabilities under a modern
+# scikit-learn, and a benchmark number from one is not a number. Everything it
+# needs coexists at RUN TIME inside the image, where the repository is
+# bind-mounted and the pickles are baked in, which is where the deferred run
+# belongs.
+_pmo_featurize="$REPO/src/oracles/_surrogate.py"
+_pmo_corpus="$REPO/data/datasets/zinc250k/zinc250k.smi"
+if [ ! -f "$_pmo_featurize" ] || [ ! -f "$_pmo_corpus" ] \
+        || [ ! -x "$REPO/.venv/bin/python" ]; then
+    echo "!! NOT VERIFYING the benchmark classifiers: this is not a checkout"
+    echo "   with built corpora. Missing:"
+    [ -f "$_pmo_featurize" ] || echo "     $_pmo_featurize  (the repository's src/)"
+    [ -f "$_pmo_corpus" ]    || echo "     $_pmo_corpus  (RUN.md section B builds it)"
+    [ -x "$REPO/.venv/bin/python" ] || echo "     $REPO/.venv/bin/python  (the native environment)"
+    echo "   The three .pkl files are downloaded and their sha256 recorded, but"
+    echo "   whether they UNPICKLE and still separate actives from inactives is"
+    echo "   unknown until this runs. Nothing in benchmark_sample_efficiency may"
+    echo "   be reported until it has; see tools/README.md."
+    PMO_STATE="downloaded, NOT verified"
+else
 echo "-- verifying the benchmark classifiers (fatal on failure)"
 "$REPO/.venv/bin/python" - "$TOOLS/pmo-oracles" "$REPO" <<'PMOCHECK'
 import pathlib, pickle, random, sys
@@ -454,6 +483,9 @@ if failures:
           file=sys.stderr)
     sys.exit(1)
 PMOCHECK
+    PMO_STATE="$PMO_STATE, verified"
+fi
+unset _pmo_featurize _pmo_corpus
 
 echo
 # ---------------------------------------------------------------------------
@@ -496,7 +528,7 @@ fi
 echo
 echo "installed:"
 echo "  REINVENT4: $REINVENT_STATE"
-echo "  benchmark classifiers: $PMO_STATE (verified)"
+echo "  benchmark classifiers: $PMO_STATE"
 echo "  GuacaMol: $GUACAMOL_STATE"; for x in "${installed[@]:-}"; do [ -n "$x" ] && echo "  + $x"; done
 echo "already present:"; for x in "${present[@]:-}"; do [ -n "$x" ] && echo "  = $x"; done
 echo
