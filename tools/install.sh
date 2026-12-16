@@ -11,6 +11,23 @@ set -euo pipefail
 TOOLS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(dirname "$TOOLS")"
 
+# Three of the tools below build their own venv with bare `python3`, 60 and 250
+# and 440 lines from here. Check it once, up front: inside a container image
+# that installed `python3.12-venv` without `python3` the first of them failed
+# with `python3: command not found` after a 384 MB clone, and Apptainer
+# attributed the exit status to fakeroot.
+if ! command -v python3 >/dev/null 2>&1; then
+    echo "FATAL: no \`python3\` on PATH, and three of the tools here need one" >&2
+    echo "to build their own virtual environment." >&2
+    echo >&2
+    echo "In a container build: install BOTH \`python3\` and" >&2
+    echo "\`python3.12-venv\` -- the first owns /usr/bin/python3, the second" >&2
+    echo "the venv module. See container/graphinvent.def." >&2
+    echo "On a laptop: any python3 will do; \`uv python install 3.13\` or the" >&2
+    echo "system one." >&2
+    exit 1
+fi
+
 # Pins. Change one here and in README.md together.
 PROTAC_SPLITTER_URL="https://github.com/ribesstefano/PROTAC-Splitter.git"
 PROTAC_SPLITTER_SHA="f1920122e1aa4f1d5f3643b8e92e72e99826e43a"

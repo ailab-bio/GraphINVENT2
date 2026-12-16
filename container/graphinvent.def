@@ -74,16 +74,25 @@ From: ubuntu:24.04
     set -eux
     export DEBIAN_FRONTEND=noninteractive
 
-    # python3.12-venv, not for this project: PROTAC-Splitter and RetroTAC each
-    # pin an interpreter older than our 3.13 and tools/install.sh builds them
-    # their own. Ubuntu 24.04's python3 IS 3.12, which is the version RetroTAC
-    # asks for exactly.
+    # python3 AND python3.12-venv, not for this project: PROTAC-Splitter and
+    # RetroTAC each pin an interpreter older than our 3.13 and
+    # tools/install.sh builds them their own. Ubuntu 24.04's python3 IS 3.12,
+    # which is the version RetroTAC asks for exactly.
+    #
+    # BOTH PACKAGES, because they supply different things. `python3.12-venv`
+    # brings the venv module and its bundled wheels; the `/usr/bin/python3`
+    # COMMAND belongs to `python3`, and install.sh calls bare `python3` for
+    # PROTAC-Splitter, REINVENT4 and GuacaMol. Until 2026-12-16 only the venv
+    # package was listed, so every build died at `install.sh: line 61: python3:
+    # command not found` -- exit 127, after cloning 384 MB, and with Apptainer
+    # suggesting a fakeroot problem it had nothing to do with.
+    #
     # libgomp1 because every xgboost wheel dlopens an OpenMP runtime, and
     # without one the splitter's whole import fails rather than degrading.
     apt-get update
     apt-get install -y --no-install-recommends \
         ca-certificates curl git git-lfs \
-        python3.12-venv libgomp1 libxrender1 libxext6
+        python3 python3.12-venv libgomp1 libxrender1 libxext6
     rm -rf /var/lib/apt/lists/*
 
     curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh

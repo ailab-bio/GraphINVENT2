@@ -21,15 +21,21 @@ depend on each other. The **detail** column points at the section further down t
 storage areas, one of them a 30 GiB home NSC will not grow. A clone in the wrong one fails hours
 later on a quota rather than immediately, and an image under `$HOME` is refused outright.
 
-| | Do this | Done when | Detail |
-|---|---|---|---|
-| A1 | Log in; find your project; put the five paths in `~/.bashrc` | `echo "$NAISS_PROJECT $GI2_ROOT"` prints your project and a path under `/nobackup` | [Step 1](#step-1-log-in-and-set-up-your-shell) |
-| A2 | Clone into `$GI2_DATA`, then `source scripts/cluster-env.sh` | it prints `cluster-env: ready` and paths under `/nobackup` | [Step 2](#step-2-clone-into-the-project-filesystem) |
-| A3 | **Build TWO Apptainer images, each in a job on its own partition** | `apptainer run --nv "$GI2_SIF_GPU" -c "import torch; print(torch.version.cuda)"` prints a version, not `None`, and `$GI2_SIF_CPU` exists | [Step 3](#step-3-build-the-environment) |
-| A4 | Confirm the account and the images reached the rendered scripts | a GPU job renders `-A <project>-gpu -p gpu` with the aarch64 image, a CPU job `-A <project>-cpu -p cpu` with the x86-64 one | [Step 4](#step-4-check-the-account-and-images-reached-the-config) |
-| A5 | Submit the self-test | it reports CUDA true and project storage writable from inside the image | [Step 5](#step-5-submit-the-self-test) |
-| A6 | Run one tutorial job through SLURM | a `metrics.json` appears | [Step 6](#step-6-run-one-development-job-through-slurm) |
-| A7 | **Measure one epoch on the GPU** and update the anchors | `scripts/estimate-walltime.py` numbers come from your hardware | [Step 7](#step-7-measure-one-epoch-on-the-gpu-before-trusting-any-walltime) |
+**A1 to A3 are once per PROJECT, not once per person.** If a colleague has already set this up,
+your whole setup is A1 — the same `~/.bashrc` block they used, with their shared paths copied
+verbatim — and then A4. **Do not rebuild the images**: both are architecture-specific and
+user-agnostic, so everyone on the project runs the same two files. Step 3 opens with the check that
+tells you whether they exist.
+
+| | Do this | Once per | Done when | Detail |
+|---|---|---|---|---|
+| A1 | Log in; put the accounts and shared paths in `~/.bashrc` | **person** | `echo "$ARR_GPU $GI2_ROOT"` prints your account and a path under `/nobackup` | [Step 1](#step-1-log-in-and-set-up-your-shell) |
+| A2 | Clone, or point at the clone that is already there | **project** | `gi2` prints `cluster-env: ready` and paths under `/nobackup` | [Step 2](#step-2-clone-into-the-project-filesystem) |
+| A3 | **Build TWO Apptainer images, each in a job on its own partition** | **project** | `apptainer run --nv "$GI2_SIF_GPU" -c "import torch; print(torch.version.cuda)"` prints a version, not `None`, and `$GI2_SIF_CPU` exists | [Step 3](#step-3-build-the-environment) |
+| A4 | Confirm the account and the images reached the rendered scripts | **person** | a GPU job renders `-A <project>-gpu -p gpu` with the aarch64 image, a CPU job `-A <project>-cpu -p cpu` with the x86-64 one | [Step 4](#step-4-check-the-account-and-images-reached-the-config) |
+| A5 | Submit the self-test | **person** | it reports CUDA true and project storage writable from inside the image | [Step 5](#step-5-submit-the-self-test) |
+| A6 | Run one tutorial job through SLURM | **person** | a `metrics.json` appears | [Step 6](#step-6-run-one-development-job-through-slurm) |
+| A7 | **Measure one epoch on the GPU** and update the anchors | **project** | `scripts/estimate-walltime.py` numbers come from your hardware | [Step 7](#step-7-measure-one-epoch-on-the-gpu-before-trusting-any-walltime) |
 
 **A1 is where every path and account in this document comes from.** The variables it writes into
 `~/.bashrc` — `ARR_GPU` and `ARR_CPU` (or `NAISS_PROJECT`), plus `GI2_DATA`, `GI2_ROOT`,
@@ -65,6 +71,12 @@ the cluster: xgboost cannot initialize its OpenMP runtime under the dev machine'
 splitter and the ensemble are both untested there.
 
 ## B. Get the data and check it will preprocess (about two hours, mostly waiting)
+
+**Section B is once per project too**, like A2 and A3: the corpora are built
+into the shared clone and everyone trains from the same ones, which is what
+makes two people's numbers comparable. Joining an existing setup? Run **B5**
+(`python scripts/check-experiments.py`), read the counts in B2's table against
+what is on disk, and go to your program.
 
 **Section B is all CPU work; none of it wants a GPU.** Either run it as one job:
 
@@ -563,17 +575,34 @@ password plus two-factor. A EuroHPC allocation logs in through the EFP SSH CA
 instead. `tl.hpc.arrhenius.naiss.se` is the ThinLinc server if you want a
 desktop.
 
+### First person on the project, or joining one?
+
+**Joining is the short path.** Everything expensive — the two images and the
+corpora — is built once per project and shared, so a second person sets up a
+shell and goes straight to Step 4:
+
+| | First person | Joining |
+|---|---|---|
+| A1, this step | writes the `~/.bashrc` block and **chooses** the shared paths | writes the same block, **copying the shared paths verbatim** |
+| A2, the clone | clones the repository | it is already there; nothing to do |
+| A3, the images | builds both, about an hour each | **skip entirely** |
+| A4 onward | as written | as written |
+| section B, the data | builds the corpora | already built; check the counts and move on |
+
+Ask whoever set the project up for three strings — `$GI2_DATA`, `$GI2_SIF_GPU`
+and `$GI2_SIF_CPU` — and paste them as they are. Everything else below is yours.
+
 ### What only you know
 
 ```bash
 projinfo          # the projects you can charge, and their directory names
-storagequota      # how much room you have -- in BYTES AND IN FILES
-ls /nobackup/proj/disk    # which storage project this work should live under
+storagequota      # how much room the project has -- in BYTES AND IN FILES
 ```
 
-Two things come out of that, and **they need not be the same project**: the
-compute allocation your jobs charge, and the storage allocation your data lives
-in. Jobs charge `<project>-gpu` or `<project>-cpu` depending on the partition.
+Your accounts come from `projinfo`: jobs charge `<project>-gpu` or
+`<project>-cpu` depending on the partition. **The storage project need not be
+the project your jobs charge**, which is why the paths below are set directly
+rather than derived from an account.
 
 ### The accounts and paths, into .bashrc
 
@@ -595,25 +624,33 @@ EOF
 
 grep -q 'GI2_ROOT' ~/.bashrc || cat >> ~/.bashrc <<'EOF'
 
-# --- GraphINVENT2 -----------------------------------------------------------
-# Where everything lives. SET THIS DIRECTLY: it is a STORAGE project, which need
-# not be the project the jobs charge, and a shared subdirectory is as valid as a
-# per-user one. Shape: /nobackup/proj/disk/<storage project>/<whatever you use>
+# --- GraphINVENT2: SHARED. Identical for everyone on the project ------------
+# Set once by whoever goes first; everyone after copies these three verbatim.
+# GI2_DATA is a STORAGE project, which need not be the project the jobs charge,
+# and a shared group directory is as valid as a per-user one. Shape:
+#   /nobackup/proj/disk/<storage project>/<whatever the group uses>
 export GI2_DATA=CHANGEME_absolute_path_under_nobackup
-export GI2_ROOT=$GI2_DATA/GraphINVENT2                    # the clone
 
-# TWO IMAGES, because the two partitions are two architectures: gpu is aarch64
-# (GH200 with Arm Grace), cpu and fat are x86-64 (AMD Turin). submit.py picks
-# between them from each job's own `gpus`.
+# The two images: built once per project, read by everyone. Architecture, not
+# identity, is what makes them two -- gpu is aarch64 (GH200 with Arm Grace),
+# cpu and fat are x86-64 (AMD Turin) -- so there is nothing per-person in them
+# and nobody should build their own. submit.py picks per job from `gpus`.
 export GI2_SIF_GPU=$GI2_DATA/graphinvent2-aarch64.sif
 export GI2_SIF_CPU=$GI2_DATA/graphinvent2-x86_64.sif
+
+# --- GraphINVENT2: the clone ------------------------------------------------
+# One clone per project is the simple arrangement and the one these
+# instructions assume: the corpora and the split sets then exist once, which is
+# what makes two people's numbers comparable. Point this at the clone that is
+# already there, or at where you are about to make it.
+export GI2_ROOT=$GI2_DATA/GraphINVENT2
 
 # Jump to the clone and check the session, in one word.
 alias gi2='cd "$GI2_ROOT" && source scripts/cluster-env.sh'
 EOF
 ```
 
-Replace the three `CHANGEME_*` placeholders with your real values —
+Replace the `CHANGEME_*` placeholders with your real values —
 `scripts/cluster-env.sh` refuses to proceed while any survives, so a forgotten
 one fails at the next step rather than at submission — then **paste this on its
 own**, since it replaces the shell and nothing after it in the same block would
@@ -667,6 +704,11 @@ none is set, each resolves to null.
 
 ## Step 2: clone into the project filesystem
 
+**Joining an existing setup? There is nothing to do here.** Type `gi2`; if it
+prints `cluster-env: ready` you are in the clone and can go to Step 4.
+
+The first person makes it:
+
 ```bash
 mkdir -p "$GI2_DATA"
 cd "$GI2_DATA"
@@ -675,14 +717,31 @@ cd GraphINVENT2
 source scripts/cluster-env.sh
 ```
 
-`scripts/cluster-env.sh` is the per-session check. It confirms the five
-variables are set and that the project carries no partition suffix, points
-Apptainer's cache away from your 30 GiB home, prints what the session has, and
-**refuses to succeed if the working directory is not under `/nobackup`**. Source
-it at the start of every session, or type `gi2`, which is the alias for doing
-both.
+`scripts/cluster-env.sh` is the per-session check. It confirms the accounts and
+paths are set, points Apptainer's cache away from your 30 GiB home, prints what
+the session has, and **refuses to succeed if the working directory is not under
+`/nobackup`**. Source it at the start of every session, or type `gi2`, which is
+the alias for doing both.
 
-- **MY TIME:** 2 minutes
+**One clone, shared, is what these instructions assume**, because the corpora and
+the split sets then exist once and two people's numbers are comparable. Two
+conventions make that safe, and they are worth agreeing before anyone submits:
+
+- **One person per program.** Each program's jobs write into their own
+  `experiments/<program>/jobs/*/results/`, so distinct programs never collide.
+  Two people running the *same* job would: the second run moves the first's
+  results into `_previous_run_*` rather than refusing.
+- **One person pulls.** The repository is bind-mounted into the running
+  container, so a `git pull` changes the code under every job that starts after
+  it. Pull when nothing is queued, and tell the others.
+
+A per-person clone is the alternative, and it costs you the shared datasets:
+`data_root` defaults to `data/datasets` inside the clone, so a second clone
+either rebuilds every corpus — hours, and its splits are not guaranteed to match
+— or overrides `data_root`, which is a tracked key and therefore a decision for
+the whole project rather than one person.
+
+- **MY TIME:** 2 minutes, or none if the clone exists
 - **WALL CLOCK:** under a minute
 - **DEPENDS ON:** 1
 - **CHECK BEFORE CONTINUING:** `cluster-env: ready` and the paths it prints, all
@@ -698,6 +757,37 @@ both.
 ---
 
 ## Step 3: build the environment
+
+**Check whether this is already done — it is once per project, not per person.**
+
+```bash
+ls -l "$GI2_SIF_GPU" "$GI2_SIF_CPU"
+apptainer exec "$GI2_SIF_CPU" python -c "import torch; print(torch.__version__)"
+```
+
+Two readable files and a version number mean **you are finished with Step 3**;
+go to Step 4. The second command deliberately names the **x86-64** image, since
+that is the one a login node can run; **the aarch64 image gives
+`exec format error` anywhere but a `gpu` node**, which is the architecture split
+doing its job rather than a broken image. To check that one, run it inside a
+`gpu` allocation — the same one that built it will do. The images carry nothing per-person — the only thing that makes
+them two is the architecture of the partition each runs on — so a second copy
+would be 8–10 GB of identical bytes on storage with no backup, and one more
+thing to keep in step when `uv.lock` moves.
+
+**`Permission denied` means the permissions, not the build.** Whoever built them
+should make them group-readable, and every directory on the path traversable:
+
+```bash
+chmod 0644 "$GI2_SIF_GPU" "$GI2_SIF_CPU"
+chmod 0755 "$GI2_DATA"
+```
+
+**When `uv.lock`, `pyproject.toml` or `tools/install.sh` changes, ONE person
+rebuilds both and tells the others.** Nothing checks the images against the lock,
+so a stale image is a silently old environment for everyone sharing it.
+
+---
 
 **The container is how a cluster job runs, and there are two of them**, because
 the `gpu` partition is aarch64 and `cpu`/`fat` are x86-64. The Arrhenius
@@ -1359,13 +1449,11 @@ Previous outputs are not overwritten in place. A rerun moves the old
 kill followed by a restart cannot leave one run's molecules beside another
 run's metrics.
 
-**If `$GI2_DATA` is a shared group directory**, which is a reasonable thing for
-it to be, that same mechanism is the thing to agree a convention about: two
-people submitting the same job from the same clone write into the same
-`results/`, and the second one displaces the first's into `_previous_run_*`
-rather than refusing. Nothing detects it. Either one person submits a given
-experiment, or each person clones into their own `$GI2_ROOT` and shares only the
-images and `data/`.
+**That mechanism is what the one-person-per-program convention protects**, in a
+shared clone: two people submitting the same job write into the same `results/`,
+and the second displaces the first's into `_previous_run_*` rather than
+refusing. Nothing detects it. [Step 2](#step-2-clone-into-the-project-filesystem)
+has the two conventions and the per-person-clone alternative.
 
 ## The walltime estimation procedure
 
