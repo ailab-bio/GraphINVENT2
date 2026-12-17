@@ -289,12 +289,16 @@ def download(name: str) -> None:
         if recorded and recorded != digest:
             if existed:
                 raise SystemExit(
-                    f"\n{filename} on disk does not match the recorded checksum.\n"
+                    f"\n{filename} does not match the checksum recorded beside it.\n"
                     f"  recorded {recorded}\n  on disk  {digest}\n"
-                    "It was edited or truncated after the manifest was written. "
-                    "Delete it and re-run to fetch it again."
+                    "The copy on disk was either altered locally or fetched by a "
+                    "run that died before recording it, and nothing here can tell "
+                    "those apart.\n"
+                    "Delete it and re-run. The download is then attributable to "
+                    "this run, and a moved upstream snapshot is reported as one."
                 )
             moved.append((filename, recorded, digest))
+            manifest["retrieved_utc"] = now
 
         manifest["files"][filename] = {
             "url": url,
@@ -312,16 +316,19 @@ def download(name: str) -> None:
             f"   {'cached ' if existed else 'fetched'} {filename:28s} "
             f"{len(payload):>10,} B  {digest[:16]}"
         )
+        # Per file, not once at the end. A run that dies part way through a
+        # source then records exactly what landed, so resuming it sees matching
+        # hashes rather than a file it cannot account for -- which is the state
+        # the raise above has to refuse.
+        manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
 
     if moved:
-        manifest["retrieved_utc"] = now
         print(f"   !! {name} HAS MOVED since the recorded snapshot:")
         for filename, was, is_now in moved:
             print(f"      {filename:28s} {was[:16]} -> {is_now[:16]}")
         print("      Every corpus built from this source describes the older")
         print("      release until it is rebuilt. Commit the updated manifest.")
 
-    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     print(f"   manifest: {manifest_path.relative_to(REPO_ROOT)}")
 
 

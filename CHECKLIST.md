@@ -1,0 +1,248 @@
+# CHECKLIST.md
+
+What to run on Arrhenius, in dependency order, with the command and the check that says it worked.
+`RUN.md` explains why each step exists and what to do when one fails; this file is only the sequence.
+Where the two disagree, `RUN.md` is right.
+
+Status is as of **2026-12-17**: `[x]` done, `[~]` submitted and waiting, `[ ]` not started.
+
+Two cluster facts settled on that date, both of which this sequence depends on. `sinfo -o "%P %l"` reports
+`3-00:00:00` on `cpu`, `fat` and `gpu`, so **72 hours is the real wall-time ceiling** and `slurm.max_time`
+already carries it. And `apptainer exec "$GI2_SIF_CPU" which sbatch` prints nothing, so **no SLURM client is
+bound into the images**: every job below is a render inside the image followed by an `sbatch` outside it, and
+`submit.py --slurm` is not available here.
+
+---
+
+## Resume here (2026-12-17 evening)
+
+Steps 1–3, 5, 7 and 8 are done; the corpora built; the self-test is still queued. In the morning, in order:
+
+```bash
+cd "$GI2_ROOT" && gi2
+
+# 1. Confirm last night's corpora job actually finished, not just stopped.
+sacct -j <corpora jobid> --format=JobID%22,State,ExitCode,Elapsed
+grep -E "kekuliz|FATAL|^finished|Check the counts" logs/corpora-<jobid>.out
+
+# 2. Submit the long pole. Days of PROTAC-Splitter decomposition; everything
+#    in the PROTAC program waits on it, so it goes in before anything in D.
+sbatch experiments/protac_transfer/jobs/preprocess_combined/run.sbatch
+
+# 3. Fit the surrogates while that runs. Minutes each, login node.
+for e in surrogate_protac_optimization surrogate_protac_evaluation surrogate_mg_optimization; do
+    apptainer exec -B "$GI2_ROOT" "$GI2_SIF_CPU" bash "experiments/$e/fit.sh"
+done
+
+# 4. Whenever the GPU job lands:
+tail -3 logs/selftest-<jobid>.out
+```
+
+Then step 14's open decision — the surfactant entry in `prior_small`'s `extra_dataset` — which is a choice,
+not a command.
+
+---
+
+**Before any command below**, in every new shell:
+
+```bash
+cd "$GI2_ROOT" && gi2          # gi2 = source scripts/cluster-env.sh
+```
+
+It must print `cluster-env: ready`. Two rules follow from it and apply throughout: `python` means inside
+the image, and a job is submitted in two steps — render inside the image, `sbatch` outside it.
+
+---
+
+## Setup
+
+### `[x]` 1. Accounts and paths in `~/.bashrc`
+
+```bash
+echo "$ARR_GPU $ARR_CPU $GI2_ROOT"
+```
+
+**Check:** two accounts ending `-gpu` and `-cpu`, and a path under `/nobackup`. — `RUN.md` Step 1
+
+### `[x]` 2. Clone on project storage
+
+**Check:** `gi2` prints `cluster-env: ready`. — `RUN.md` Step 2
+
+### `[x]` 3. Both Apptainer images
+
+Built 2026-12-16 (x86-64) and 2026-12-17 (aarch64), ~19 GiB each. **Do not rebuild them** — they carry
+nothing per-person and everyone on the project uses the same two files.
+
+```bash
+ls -lh "$GI2_SIF_GPU" "$GI2_SIF_CPU"
+apptainer exec "$GI2_SIF_CPU" python -c "
+import platform, torch; print(platform.machine(), torch.__version__, torch.version.cuda)"
+```
+
+**Check:** both files exist; the second prints `x86_64` and a `+cu130` torch, not `None`.
+The aarch64 image cannot be checked this way — a login node is x86-64 — which is what step 4 is for.
+— `RUN.md` Step 3
+
+### `[~]` 4. The self-test — tests the GPU half
+
+```bash
+mkdir -p logs
+GRAPHINVENT_SIF="$GI2_SIF_GPU" sbatch -A "$ARR_GPU" scripts/cluster_selftest.sbatch
+squeue -u "$USER"
+```
+
+**Check:** `logs/selftest-<jobid>.out` ends with `PASS: all 7 checks passed.` Under 10 minutes once it
+starts. Nothing on the CPU side waits on this. — `RUN.md` Step 5
+
+---
+
+## Data
+
+### `[x]` 5. Download the raw sources
+
+```bash
+sbatch -A "$ARR_CPU" scripts/download-data.sbatch          # or, on a login node:
+TMPDIR="$GI2_DATA/tmp" python3 scripts/download_data.py
+```
+
+**Check:** a `MANIFEST.json` in each of the five `data/raw/*` directories. `!! <source> HAS MOVED` is not
+a failure — TPDdb and AutoTPD+ are updated in place; commit the changed manifest and rebuild any corpus
+built from that source. — `RUN.md` B1
+
+### `[x]` 6. Build the corpora — *builders done; kekulization result unread*
+
+```bash
+mkdir -p logs
+sbatch -A "$ARR_CPU" scripts/build-corpora.sbatch
+```
+
+Eight corpora, then the kekulization pre-flight and `check-experiments.py`. About half an hour of work in
+a three-hour request. **Does not preprocess anything.**
+
+**Check:** in `logs/corpora-<jobid>.out` — the interpreter line names `$GI2_SIF_CPU`; `zinc250k` reports
+`249455 usable, 0 unparseable`; kekulization reports 0 failures; and `check-experiments.py` ends with
+**`0 inputs a job names that do not exist`**. A few hundred `RESOLVE FAILED` lines are expected and are not
+a failure — they are preprocess jobs naming split directories that do not exist until they run.
+— `RUN.md` B2, B4, B5
+
+Built 2026-12-17: ZINC250k at 249,455 exactly, and the four TPDdb corpora all moved against the 12-15 pull,
+which is the December snapshot showing through. Counts are in `RUN.md` B2. **Two parts of this job have not
+been read yet** — the kekulization pre-flight and `check-experiments.py` — so confirm those before trusting
+any preprocess job built on them.
+
+---
+
+## Wire up job submission
+
+### `[x]` 7. Render every `run.sbatch`
+
+```bash
+apptainer exec -B "$GI2_ROOT" "$GI2_SIF_CPU" python scripts/render-sbatch.py --all
+```
+
+Seconds, needs no data. `run.sbatch` is gitignored and bakes in absolute paths, so a clone carries none
+and every job needs this once.
+
+**Check:** `231 rendered, 0 failed`. Re-run it after editing any `config.yaml` or `experiment.yaml`, and
+after `estimate-walltime.py --write` — a config you edited is not in `run.sbatch` until you do.
+— `RUN.md` B3
+
+### `[x]` 8. Check what was rendered
+
+```bash
+grep -h "^#SBATCH -A\|^#SBATCH -p\|apptainer exec" \
+    experiments/prior_small/jobs/prior_zinc/run.sbatch \
+    experiments/prior_small/jobs/preprocess_zinc/run.sbatch
+```
+
+**Check:** the GPU job carries `-A <project>-gpu -p gpu` with the aarch64 image and `--nv`; the CPU job
+carries `-A <project>-cpu -p cpu` with the x86-64 one and no `--nv`. A swapped account gives a rejection
+after the queue wait; a swapped image gives `exec format error` inside an allocation you already waited
+for. One `-B` is correct while `data_root` is relative — it lives under the repo, which is bound anyway;
+a second appears only for an absolute `data_root`. — `RUN.md` Step 4
+
+### `[ ]` 9. One tutorial job through SLURM
+
+```bash
+sbatch experiments/tutorial_unconditional/jobs/debug/run.sbatch
+```
+
+**Check:** the job leaves `squeue`; `.../logs/slurm-<jobid>.out` ends without a traceback;
+`.../checkpoints/` holds a `model_restart_*.pth` and `.../results/config.resolved.yaml` exists.
+— `RUN.md` Step 6
+
+### `[ ]` 10. The smoke chain
+
+Four small jobs end to end, each writing a `metrics.json`. Do this before committing a node to anything
+multi-day. — `RUN.md` Step 9
+
+### `[ ]` 11. Measure one epoch on the GPU, then re-derive the walltimes
+
+```bash
+apptainer exec -B "$GI2_ROOT" -B "$GI2_DATA" "$GI2_SIF_CPU" \
+    python scripts/estimate-walltime.py
+```
+
+Every `-t` in the tree is a CPU extrapolation from a laptop. Replace them with your hardware's numbers
+before submitting a 40-epoch prior. **Needs step 6.** — `RUN.md` Step 7
+
+---
+
+## The science
+
+### `[ ]` 12. E1 — preprocess the combined PROTAC corpus. **Start this first.**
+
+`split_type: warhead_scaffold` decomposes ~1.32M molecules with PROTAC-Splitter against a cold cache.
+**Days, not hours** — it is the long pole of the whole run, so it goes in before anything in D.
+
+```bash
+sbatch experiments/protac_transfer/jobs/preprocess_combined/run.sbatch
+```
+
+**Check:** `data/datasets/tpddb_protac_combined/split_warhead_scaffold/` holds three split files, a
+`.h5` and `preprocessing.yaml`. — `RUN.md` E1
+
+### `[ ]` 13. C — fit the surrogates. Independent of everything else; start whenever.
+
+```bash
+for e in surrogate_protac_optimization surrogate_protac_evaluation surrogate_mg_optimization; do
+    apptainer exec -B "$GI2_ROOT" -B "$GI2_DATA" "$GI2_SIF_CPU" bash "experiments/$e/fit.sh"
+done
+```
+
+Minutes each; not `submit.py` jobs. **C3 is a kill point:** read the held-out R² against the
+mean-prediction baseline in `experiments/surrogate_protac_optimization/PERFORMANCE.md`. If it does not
+beat the baseline, `protac_goal_directed` and `protac_selectivity` do not run — report that and do not
+retry it. Read the **within-target** column, not the pooled one. — `RUN.md` C
+
+### `[ ]` 14. D — preprocess and train the three priors
+
+One preprocess job then one training job per row, three rows independent and runnable at once:
+
+| row | jobs | cap | serves |
+|---|---|---|---|
+| D1 | `prior_small/jobs/{preprocess_zinc,prior_zinc}` | 75 | glue, battery, surfactant, benchmark |
+| D2 | `protac_prior/jobs/{preprocess_zinc,prior_zinc}` | 150 | PROTAC |
+| D3 | `cage_prior/jobs/{preprocess_zinc,prior_zinc}` | 440 | cage |
+
+**Decide before submitting D1.** `prior_small/jobs/preprocess_zinc` names the surfactant corpus in
+`extra_dataset`, and that corpus does not exist. Either wait for it, or drop the entry and accept that the
+prior must be retrained when it arrives — the feature vocabulary is baked into the checkpoint and there is
+no third option. — `RUN.md` D
+
+**Check, per row:** the preprocess job writes `<dataset_dir>/split_scaffold/`; the training job writes
+`model_restart_*.pth` each epoch, so a walltime kill costs at most one epoch (`restart: true`, resubmit).
+
+### `[ ]` 15. E2–E6 — hand over to the programs
+
+The remaining preprocess jobs, then each program's `transfer_arm` and `scratch_control`, the conditional
+models, the optimization campaigns with `screen-library.py` beside each, and finally every `generate_*`
+and `aggregate-seeds.py`. Each program has its own owner, order and gate under `RUN.md` § Programs.
+
+---
+
+## Not in this checklist
+
+The surfactant corpus and its pCMC model, both cage corpora, the two `conditional_esm2` experiments, and
+the REINVENT4 and Saturn baselines. Each is blocked on an input or is unimplemented; `RUN.md` § "Not in
+this checklist" says which and why.

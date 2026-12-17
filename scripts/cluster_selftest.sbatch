@@ -4,6 +4,7 @@
 #
 # Submit it from $GI2_ROOT, after `source scripts/cluster-env.sh`:
 #
+#   mkdir -p logs   # sbatch resolves -o before the script runs
 #   GRAPHINVENT_SIF=$GI2_SIF_GPU sbatch -A "$ARR_GPU" scripts/cluster_selftest.sbatch
 #
 # or, against a native venv instead of the image:
@@ -36,8 +37,8 @@
 #SBATCH -c 16
 #SBATCH --gpus=1
 #SBATCH -p gpu
-#SBATCH -o selftest-%j.out
-#SBATCH -e selftest-%j.err
+#SBATCH -o logs/selftest-%j.out
+#SBATCH -e logs/selftest-%j.err
 
 set -euo pipefail
 

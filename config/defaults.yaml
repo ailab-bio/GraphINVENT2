@@ -503,9 +503,10 @@ slurm:
   # The ceiling submit.py checks before rendering, so an over-cap job fails
   # locally with an explanation rather than being rejected by sbatch after its
   # preprocess job has run. The Arrhenius documentation states no maximum and
-  # says to read the limit off `sinfo`, so 72 hours is a placeholder carried
-  # over from Berzelius. CHECK `sinfo` on the cluster and set this to what it
-  # says; raising it does not raise the cluster's limit.
+  # says to read the limit off `sinfo`, which was done on 2026-12-17: all three
+  # partitions report `3-00:00:00`, so this is the cluster's real ceiling and
+  # not the Berzelius placeholder it started as. A job asking for exactly this
+  # is accepted and has no headroom; raising the value does not raise the limit.
   max_time: "72:00:00"
 
   # 16, deliberately not the 72 the Arrhenius GPU example shows. A GPU node is

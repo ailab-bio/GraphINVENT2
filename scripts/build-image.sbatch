@@ -67,7 +67,7 @@ if [ "${HAVE_ARCH}" != "${WANT_ARCH}" ]; then
     exit 1
 fi
 
-# Apptainer's cache defaults to ~/.apptainer, and an 8-10 GB image against a
+# Apptainer's cache defaults to ~/.apptainer, and a 19 GiB image against a
 # 30 GiB home quota fails partway through. Set here rather than sourced from
 # scripts/cluster-env.sh, which is written to `return` on a bad session and
 # would abort this script under `set -e` for reasons that have nothing to do
@@ -83,10 +83,10 @@ echo "cache:    ${APPTAINER_CACHEDIR}"
 echo "started:  $(date -Is)"
 echo
 
-# --fakeroot is the unprivileged build. Unverified on Arrhenius: the
-# documentation says Apptainer can build and does not say whether --fakeroot is
-# permitted, so if this fails with a permission error, try the same line without
-# it before concluding anything.
+# --fakeroot is the unprivileged build, and Arrhenius permits it: the aarch64
+# image was built this way on a gpu node on 2026-12-17. The x86-64 build has not
+# been tried. If it ever stops with a permission error, try the same line without
+# --fakeroot before concluding anything.
 apptainer build --fakeroot "${SIF}" container/graphinvent.def
 
 echo

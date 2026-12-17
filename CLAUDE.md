@@ -1,8 +1,9 @@
 # CLAUDE.md
 
 The specification for GraphINVENT2: what the system is, what it guarantees, and what every job type
-and every metric means. Operations live in `RUN.md`, the science in `manuscript/experiment-plan.md`,
-and open defects in `TODO.md`. Nothing is duplicated between them; where one needs another, it points.
+and every metric means. Operations live in `RUN.md`, with `CHECKLIST.md` as its bare command sequence,
+the science in `manuscript/experiment-plan.md`, and open defects in `TODO.md`. Nothing is duplicated
+between them; where one needs another, it points.
 
 GraphINVENT2 is a graph-based molecular generative model for 2D molecular generation. It extends the
 original GraphINVENT with conditional generation, and keeps transfer learning and RL-guided
@@ -76,11 +77,12 @@ storage, **per month**, so an unspent month does not roll over. A `gpus: 0` job 
 allocation rather than the GPU one, and on a shared CPU node whichever of cores and memory is larger
 dictates the bill.
 
-**The maximum wall time is not documented.** The Arrhenius pages say to read the limit off `sinfo`.
-`slurm.max_time` therefore carries 72 hours as a placeholder inherited from Berzelius, and
+**The maximum wall time is 72 hours, measured rather than documented.** The Arrhenius pages say to read
+the limit off `sinfo`; on 2026-12-17 it reports `3-00:00:00` for `cpu`, `fat` and `gpu` alike. So
+`slurm.max_time`'s 72 hours is the real ceiling and no longer the Berzelius placeholder it began as, and
 `submit.py` refuses to render a script above it rather than letting `sbatch` reject one, because a
-rejection arrives after the preprocess job in the chain has already run. Replace the placeholder
-with what `sinfo` says.
+rejection arrives after the preprocess job in the chain has already run. A job asking for exactly
+72 hours is accepted and has no headroom, which is `prior_small/jobs/prior_zinc`'s position.
 
 **No idle-GPU termination policy is documented on Arrhenius**, a real difference from Berzelius,
 where a job under 90 W of moving-average power (measured idle 52 W, documented as rising to at least
@@ -1430,12 +1432,12 @@ conclusion flips between models it does not go in the paper.
 
 It is also **not only a metric change**: `split_type: warhead_scaffold` decomposes the whole corpus
 to group it by warhead scaffold, so the splits themselves move, and the on-disk cache is keyed by
-model and therefore starts cold. **All five** PROTAC experiments use that split type and are
-affected; MG and battery are not, being non-bifunctional. This paragraph said four of five until
-2026-11-15, with `protac_conditional` on `scaffold` — inverted twice over, since it was
-`protac_prior` that declared `scaffold`, on a corpus built by recombining 492 decomposed degraders,
-which is the worst case for a whole-molecule scaffold split. `protac_prior` is now
-`warhead_scaffold`.
+model and therefore starts cold. **Four of the five** PROTAC experiments use that split type and are
+affected — `protac_transfer`, `protac_conditional`, `protac_goal_directed` and `protac_selectivity`;
+MG and battery are not, being non-bifunctional. The fifth is `protac_prior`, which declares `scaffold`
+and is **correct** to: since 2026-12-15 it trains on ZINC250k, which is not bifunctional, so there is no
+warhead to group by. This paragraph said all five until 2026-12-17, carried over from when that prior
+trained on the recombined library.
 
 The cost argument that made `adaptive` primary still stands, and is now the reason to budget for the
 switch rather than against it: adaptive costs 2.045 s per molecule serially against 0.143.
@@ -1931,7 +1933,7 @@ twenty above is cage's three experiments, which have no directories at all, and
 the two `conditional_esm2`. The list under *Not yet built* below is the gap, and
 it is the work queue.
 
-**The aarch64 container is built and runs; the x86-64 one is not.**
+**Both containers are built and both run**, about 19 GiB each.
 `container/graphinvent.def` builds the image from `uv.lock` and bakes in the
 external tools; `slurm.container` renders the `apptainer exec` line in
 `run.sbatch`; `GRAPHINVENT_TOOLS` points `src/metrics/_core.py`'s `TOOLS` at the
@@ -1941,9 +1943,12 @@ shapes and the tools override both ways. **Built on a GPU node on 2026-12-17**,
 where `scripts/cluster_selftest.sbatch` reported Python 3.13.18 on aarch64, torch
 2.14.1+cu130 on a GH200, rdkit, h5py against project storage, xgboost in its
 subprocess and a GGNN forward and backward on the device — six of seven checks,
-the seventh being the dataset defect below. What remains documentation-derived is
-the **x86-64** build and whether PROTAC-Splitter and RetroTAC import inside either
-image. See TODO 102.
+the seventh being the dataset defect below. **The x86-64 image was built on
+2026-12-16 and verified from a login node on 2026-12-17** -- possible for that half
+and not for the other, because the login nodes are x86-64 -- reporting `x86_64`, a
+CUDA-enabled torch, rdkit, h5py and numpy, and **RetroTAC and PROTAC-Splitter both
+import inside it**, which no machine had checked before. What remains unverified is
+whether they import under aarch64, which needs a GPU node to answer. See TODO 102.
 
 **`cluster_selftest.py`'s check 7 failed on every clone until 2026-12-17**, and
 the failure was the check's rather than the cluster's: it ran
@@ -2405,7 +2410,8 @@ because several of them fail as something other than themselves.
    the native install to fall back to. **The aarch64 image was built on a GPU node
    on 2026-12-17 and runs**, which answers this for that half: the build is
    permitted and the definition is no longer documentation-derived where that
-   image exercised it. The x86-64 one is still unbuilt.
+   image exercised it. **Both images are built**: x86-64 on 2026-12-16 and aarch64
+   on 2026-12-17, each with `--fakeroot` and each about 19 GiB.
 1. **The torch wheel, and this is the aarch64 question. Answered 2026-12-17: it
    is a CUDA build.** The self-test on a GH200 node reports `torch 2.14.1+cu130`,
    CUDA 13.0, driver 580.196.11 and the device at capability 9.0, so the
@@ -2433,11 +2439,12 @@ because several of them fail as something other than themselves.
    `modules: []` the assertion is inert and nothing exercises it. The native
    route is where `GPU/buildenv-nvhpc/25.9-cu13.0` or `buildenv-intel/2025b-eb`
    would go, and GPU-prefixed modules load only on the GPU partition.
-3. **RetroTAC and PROTAC-Splitter, which have run on no Linux architecture.**
-   Both are Python with compiled dependencies, and xgboost cannot initialize its
-   OpenMP runtime under the dev machine's sandbox, so both are untested here.
-   The image's `%test` checks that their interpreters exist, not that they
-   import. *The failure looks like:* an import error in a subprocess whose
+3. **RetroTAC and PROTAC-Splitter import under x86-64**, checked inside
+   `$GI2_SIF_CPU` from a login node on 2026-12-17; **aarch64 is still open**,
+   since a login node cannot run that image. Both are Python with compiled
+   dependencies, and xgboost cannot initialize its OpenMP runtime under the dev
+   machine's sandbox, so neither could be tested here at all; the image's
+   `%test` checks that their interpreters exist, not that they import. *The failure looks like:* an import error in a subprocess whose
    stderr the metric layer reports as `MissingInput`, so `retrotac_*` and every
    `warhead_*` key record an explicit null with the reason and the job still
    completes. A sparse component table is the symptom to look for.

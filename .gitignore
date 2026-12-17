@@ -21,7 +21,8 @@
 *.pickle
 *.pkl
 
-# The Apptainer image. Never committed and never distributed: it is 8-10 GB,
+# The Apptainer image. Never committed and never distributed: each is about
+# 19 GiB, measured 2026-12-17 on the pair built for Arrhenius,
 # and which torch wheel is correct inside it depends on the architecture it was
 # built on, so an image built elsewhere hides that choice. Everyone builds their
 # own with `apptainer build graphinvent.sif container/graphinvent.def`, and
@@ -125,7 +126,8 @@ data/pre-training/*.csv
 experiments/*/jobs/*/results/
 experiments/*/jobs/*/checkpoints/
 experiments/*/jobs/*/logs/
-# scripts/fetch-and-build-data.sbatch writes its SLURM output here.
+# Where scripts/download-data.sbatch and scripts/build-corpora.sbatch write
+# their SLURM output. Anchored, so an experiment's own logs/ is not this rule.
 /logs/
 # Rendered per submission by `submit.py --slurm`, and it bakes in the absolute
 # repo root and interpreter of whichever machine rendered it. Committing one

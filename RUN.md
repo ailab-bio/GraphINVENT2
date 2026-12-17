@@ -38,6 +38,9 @@ says what that experiment claims and how to read its output.
 Each line is one thing to do, in order. The **detail** column points at the section that explains it, and
 **once per** says whether it is yours to do or the project's.
 
+`CHECKLIST.md` is the same sequence stripped to the command and the check, with each step marked done or
+not. Work from that and come here for the why.
+
 ## A. Cluster setup
 
 Read [Storage](#storage) before A1. Arrhenius has three storage areas, one of them a 30 GiB home NSC will not
@@ -84,9 +87,9 @@ not have.
 
 **Do not skip A8.** Every walltime in the repository is a laptop-CPU extrapolation until you run it.
 `submit.py` refuses to render a job above `slurm.max_time`, so an over-cap job fails locally instead of being
-rejected by `sbatch` after its preprocess job has run. But the Arrhenius documentation states no maximum wall
-time and points at `sinfo`, so the 72 hours inherited from Berzelius is a placeholder. Read the real limit off
-`sinfo` and set `slurm.max_time`.
+rejected by `sbatch` after its preprocess job has run. That ceiling is **72 hours**, measured on 2026-12-17:
+`sinfo -o "%P %l"` reports `3-00:00:00` on `cpu`, `fat` and `gpu` alike, so `slurm.max_time` is already right
+and needs no edit.
 
 **`QUALITY_RETROTAC_MIN` is not calibrated.** Its 0.30 was set so that
 `retrotac >= 0.30` passed 94.0% of `manuscript/evidence/splitter_sample_500.smi` under the single-GNN model the
@@ -242,17 +245,32 @@ $SIF python scripts/battp30k-create-dataset.py
 
 `--max-heavy-atoms` is set to the program's `max_n_nodes` so that the corpus and the model's cap agree: an
 oversized molecule is then excluded by the builder, with the count in `PROVENANCE.json`, instead of silently
-inside a preprocess run. Measured on the 2026-12-15 pull:
+inside a preprocess run.
 
-| corpus | molecules | heavy atoms | excluded by the cap |
-|---|---|---|---|
-| `zinc250k` | **249,455** | 6–38 | none; no cap is applied |
-| `tpddb_protac` (real only) | **23,276** | 3–141 | **4**, at 151–193 |
-| `tpddb_glue` | **5,523** | 13–71 | none |
-| `tpddb_protac_combined` | ~1.32M | 3–141 | the same 4 |
+**Built on Arrhenius 2026-12-17, against the TPDdb snapshot pulled that day.** The 2026-12-15 column is the
+maintainer's earlier pull, kept so a difference is visible rather than mysterious: TPDdb is updated in place,
+so a rebuild moves these numbers and the `MANIFEST.json` is what says which release a corpus came from.
 
-The four excluded PROTACs are real published degraders, not extraction artifacts. Excluding them is a stated
-cost of the cap.
+| corpus | molecules, 12-17 | was, 12-15 | unparseable | over the cap | outside the element vocabulary |
+|---|---|---|---|---|---|
+| `zinc250k` | **249,455** | 249,455 | 0 | 0 | — |
+| `tpddb_protac_combined` | **1,326,499** | 1,326,504 | 2 | 8 | 10 |
+| `tpddb_protac` (real only) | **23,280** | 23,276 | 1 | **4** | 10 |
+| `tpddb_glue` | **5,495** | 5,523 | 0 | 0 | 6 |
+| `tpddb_protac_cond` | **23,280** | — | 1 | 4 | 10 |
+| `tpddb_glue_cond` | **5,495** | — | 0 | 0 | 6 |
+
+ZINC250k reproduces exactly, which is the control: its source is a fixed file and a different number there
+would mean the builder, not the data, had changed. The four corpora built from TPDdb all moved.
+
+The **4** PROTACs over the cap are real published degraders at 151–193 heavy atoms, and the same four across
+both protac corpora. Excluding them is a stated cost of the cap, not an extraction artifact.
+
+**The element-vocabulary exclusions are the new number here** — 10 degraders and 6 glues — and nothing had
+measured them before, because the earlier table did not have the column. They are molecules carrying an
+element the node vocabulary does not encode, dropped by the builder with the count in `PROVENANCE.json` rather
+than failing a preprocess run hours later. Read `PROVENANCE.json` before quoting the figure: whether those are
+boron- or silicon-bearing degraders worth encoding, or extraction noise, is not decidable from the count.
 
 ### B4: the kekulization pre-flight
 
@@ -332,8 +350,9 @@ only one in the project whose `formal_charge` vocabulary carries −1 and +1. So
 entry and accept a rebuild — the glue and battery programs then work immediately and the prior run has to be
 repeated once the corpus lands. There is no third option; the vocabulary is baked into the checkpoint.
 
-**D1 also has no walltime headroom.** `prior_small/jobs/prior_zinc` asks for 72:00:00, which was Berzelius'
-documented maximum and is a placeholder here until `sinfo` says otherwise; the other two ask for 48 hours. All
+**D1 also has no walltime headroom.** `prior_small/jobs/prior_zinc` asks for 72:00:00, which is exactly the
+cluster's ceiling — `sinfo` reports `3-00:00:00` — so there is nothing above it to ask for. The other two ask
+for 48 hours. All
 three come from the laptop anchors until A8 replaces them: the CPU estimate for this job is about 128 hours, and
 a GPU is expected to come in far under the 72 asked for. Expected is not measured.
 
@@ -739,17 +758,17 @@ Four things in those lines are not obvious:
   no GPU at all: `%test` only asserts `torch.version.cuda`, a property of the wheel, so the `gpu` partition is
   here for its architecture alone.
 - **`$APPTAINER_CACHEDIR` on `/scratch/local`**, set by `cluster-env.sh`. The default is `~/.apptainer`, and
-  8–10 GB does not fit a 30 GiB home.
+  about 19 GiB does not fit a 30 GiB home.
 - **The images go on project storage.** Apptainer here refuses to run one from `$HOME`.
-- **`--fakeroot` is unverified on Arrhenius.** The docs say Apptainer can build and not whether this is
-  permitted; if it is refused, try without it, then the native install below.
+- **`--fakeroot` works on Arrhenius**, which both builds settled. The documentation still does not say whether
+  it is permitted, so if a future build is refused, try without it and then the native install below.
 
 Each image holds the project's dependencies resolved from `uv.lock`, plus PROTAC-Splitter, RetroTAC and
 REINVENT4 in their own interpreters and the RetroTAC ensemble weights, so a compute node needs no network. It
 does not hold the repository or the data: both are bind-mounted, so editing a config or a source file takes
 effect without a rebuild. The header of `container/graphinvent.def` says what is inside and why. Both are
-gitignored and neither is committed, each being 8–10 GB and built against the machine it runs on; copying one
-between partitions defeats the reason there are two.
+gitignored and neither is committed, each being about 19 GiB and built against the machine it runs on; copying
+one between partitions defeats the reason there are two.
 
 `%post` and `%test` both assert that `torch.version.cuda` is not `None`, because a CPU-only wheel imports fine,
 runs fine, and produces correct metrics at CPU speed instead of failing. If an aarch64 build ever stops there,
@@ -770,12 +789,12 @@ partition it runs on, so do not leave an interactive session open afterwards.
 
 **If it fails:**
 
-- A permission error from `build` means `--fakeroot` was refused. The Arrhenius documentation does not say
-  whether it is permitted; try without the flag, and if that fails too, fall back to the native install and
-  record it in `TODO.md`.
+- A permission error from `build` means `--fakeroot` was refused, which has not happened here — both images
+  built with it. Try without the flag, and if that fails too, fall back to the native install and record it in
+  `TODO.md`.
 - Out of space, or a quota error: check that `$APPTAINER_CACHEDIR` is under `/scratch/local` and not
-  `~/.apptainer`. `source scripts/cluster-env.sh` sets it, and a build started before sourcing it writes 8–10 GB
-  into a 30 GiB home.
+  `~/.apptainer`. `source scripts/cluster-env.sh` sets it, and a build started before sourcing it writes about
+  19 GiB into a 30 GiB home.
 - `exec format error` from a job rather than from the build means the images are swapped. Check `$GI2_SIF_GPU`
   and `$GI2_SIF_CPU` against the architecture each build printed.
 - `Building wheel for <package>` means a dependency fell through to a source build. The image carries no
@@ -928,14 +947,15 @@ line is there for the case that matters: **a config you edited is not in `run.sb
 after editing any `config.yaml` or `experiment.yaml`, and after `estimate-walltime.py --write`, which edits
 every walltime in the tree. B3 takes seconds; re-render rather than reading the file to decide.
 
-One command would settle whether the one-step form is available: `apptainer exec "$GI2_SIF_GPU" which sbatch`.
-If it prints a path, NSC binds a SLURM client into containers, `submit.py --slurm` works from inside the image,
-and you may prefer it. If it prints nothing, the two steps above are the only route.
+**The two steps are the only route**, settled 2026-12-17: `apptainer exec "$GI2_SIF_CPU" which sbatch` prints
+nothing, so NSC binds no SLURM client into containers and `submit.py --slurm` cannot submit from inside one.
+That is why this document never uses the one-step form.
 ---
 
 ## Step 5: submit the self-test
 
 ```bash
+mkdir -p logs            # sbatch resolves -o before the script runs
 GRAPHINVENT_SIF="$GI2_SIF_GPU" sbatch -A "$ARR_GPU" \
     scripts/cluster_selftest.sbatch
 squeue -u "$USER"
@@ -952,7 +972,7 @@ This tests the GPU half. The CPU half — the x86-64 image on the `cpu` partitio
 Under 10 minutes of wall clock once it starts. While it queues, start the downloads and the x86-64 image build;
 [section A](#a-cluster-setup) has the three commands.
 
-**Check:** `selftest-<jobid>.out` ends with `PASS: all 7 checks passed.`
+**Check:** `logs/selftest-<jobid>.out` ends with `PASS: all 7 checks passed.`
 
 **If it fails:** the script stops at the first failure and names it. The seven checks are, in order: the
 interpreter and its architecture; torch and CUDA; an RDKit SMILES round trip; an h5py write and read on the data
@@ -1318,8 +1338,8 @@ first's, and nothing detects it.
 `-t` must be set explicitly on every job: Arrhenius defaults a job to 2 hours, which kills a real run part-way
 through. There is no way to extend a running job, so guess high. There is also a ceiling: `submit.py` refuses to
 render a script above `slurm.max_time`, so an over-cap job fails locally instead of being rejected by `sbatch`
-after the preprocess job has run. The Arrhenius documentation does not state what that ceiling is and says to
-read it off `sinfo`. Do that and put the answer in `slurm.max_time`; the 72 hours there now came from Berzelius.
+after the preprocess job has run. That ceiling is **72 hours** on every partition — `sinfo -o "%P %l"` reports
+`3-00:00:00` for `cpu`, `fat` and `gpu`, measured 2026-12-17 — which is what `slurm.max_time` already carries.
 
 1. **Run a short job of the same type.** Set `epochs` to a number that finishes in a few minutes, keep every
    other setting identical to the real run, and submit it.
@@ -1470,7 +1490,7 @@ too. Everything in Part 1 applies with the changes in this table, and nothing el
 | storage | `/nobackup/proj/disk/<project>`, home 30 GiB | `/proj/<dir>/users/$USER`, home 20 GB, and the account and the directory are different strings |
 | GPU partition named? | **yes, `-p gpu`** — `cpu` is the default | no: the default partition is the GPU one |
 | node constraint | none documented | `-C thin` or `-C fat`, and `fat` costs double |
-| wall-time cap | not documented; read `sinfo` | 72 hours |
+| wall-time cap | 72 hours, from `sinfo`, on all three partitions | 72 hours |
 | idle-GPU policy | none documented | **jobs under 90 W moving-average power, or holding no GPU on a DGX, are terminated** and the owner emailed. Exempt: the first hour, `interactive` under eight hours, any reservation, the CPU partition, whitelisted projects. `jobgraph <jobid>` shows a job's duty cycle |
 
 A Berzelius `slurm:` block is this document's with `partition_gpu: null`, `partition_cpu: berzelius-cpu`,
