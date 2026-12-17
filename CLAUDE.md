@@ -155,8 +155,9 @@ correct inside it is decided by the architecture it was built on.
   it; **on aarch64 that has historically not held**, and the `torch.version.cuda` assertion in the
   image's `%post` and `%test` is what decides rather than an assumption. If it fires on an aarch64
   build, the fix is to layer the cu130 wheel over the lock inside the image — never to declare that
-  index in `uv.lock`, which would force it on the laptop too. Unverified: no aarch64 image has been
-  built.
+  index in `uv.lock`, which would force it on the laptop too. **It did not fire**: the aarch64 image
+  built on 2026-12-17 carries `torch 2.14.1+cu130` and reports CUDA 13.0 on a GH200, so the lock
+  resolves to a CUDA build on this architecture and nothing is layered over it on either.
 - **Paths are configuration, and no project identifier is in the repository.** Cluster home
   directories have small quotas — 30 GiB on Arrhenius, which NSC does not grow — and data belongs on
   project storage, so the `data/` and `experiments/` roots are configurable and never hard-coded. A
@@ -1685,7 +1686,7 @@ rows -- a wrong molecule count in the one place corpus sizes are reported from.
 Any further test needs a one-line justification of the specific
 failure it catches, recorded at the top of the file. Delete tests that do not earn this.
 
-**Seven files and 207 tests as of 2026-12-16.** `CONTRIBUTING.md` carries the same list for
+**Seven files and 210 tests as of 2026-12-17.** `CONTRIBUTING.md` carries the same list for
 contributors; it named nine files that do not exist until the same date, so if the two disagree
 again, this section is the authority and that one is the copy.
 
@@ -1863,7 +1864,7 @@ on by default, and every prior moved onto ZINC250k, and again on **2026-12-16**
 after the two SDF reader defects, the `${VAR}` config expansion, the no-pickles
 rule and the move from Berzelius to **Arrhenius** -- two partitions, two
 architectures, two container images and a per-partition account suffix:
-**207 tests pass**, `check-manuscript.py` passes 33 of 33, and
+**210 tests pass**, `check-manuscript.py` passes 33 of 33, and
 `check-experiments.py` reports
 **189**, with no missing input, no silently inherited parameter and no checkpoint named that its
 producer never writes. All 231 `run.sbatch` render under a fake Arrhenius
@@ -1930,15 +1931,29 @@ twenty above is cage's three experiments, which have no directories at all, and
 the two `conditional_esm2`. The list under *Not yet built* below is the gap, and
 it is the work queue.
 
-**The container is written and has never been built.**
+**The aarch64 container is built and runs; the x86-64 one is not.**
 `container/graphinvent.def` builds the image from `uv.lock` and bakes in the
 external tools; `slurm.container` renders the `apptainer exec` line in
 `run.sbatch`; `GRAPHINVENT_TOOLS` points `src/metrics/_core.py`'s `TOOLS` at the
 image's copy while the decomposition cache stays in the repository, because it is
 output rather than an installed tool. Rendering was verified for both cluster
-shapes and the tools override both ways. **Nothing was built or run**: Apptainer
-does not exist on macOS, so the definition is documentation-derived in full, down
-to whether an unprivileged build is permitted on Arrhenius. See TODO 102.
+shapes and the tools override both ways. **Built on a GPU node on 2026-12-17**,
+where `scripts/cluster_selftest.sbatch` reported Python 3.13.18 on aarch64, torch
+2.14.1+cu130 on a GH200, rdkit, h5py against project storage, xgboost in its
+subprocess and a GGNN forward and backward on the device — six of seven checks,
+the seventh being the dataset defect below. What remains documentation-derived is
+the **x86-64** build and whether PROTAC-Splitter and RetroTAC import inside either
+image. See TODO 102.
+
+**`cluster_selftest.py`'s check 7 failed on every clone until 2026-12-17**, and
+the failure was the check's rather than the cluster's: it ran
+`tutorial_unconditional/jobs/debug` alone, which reads
+`dev_zinc/split_scaffold/train.h5`, while `*.h5` is gitignored — so the check
+passed only on a machine that had already preprocessed `dev_zinc` and reported
+`FileNotFoundError` on every fresh clone, which on a cluster reads as a broken
+image or an unwritable filesystem. It runs `tutorial_preprocess/jobs/debug` first
+now, which makes the check self-contained and exercises the HDF5 write it used to
+assume.
 
 **Sparse graph storage is built**, with the derived `block_size` and the `int16` node counters,
 verified 2026-12-12 by the full suite on this machine. What is deliberately NOT done is the
@@ -2388,10 +2403,16 @@ because several of them fail as something other than themselves.
    for the `gpu` partition, x86-64 for `cpu`. *The failure looks like:* a
    permission error from the build, if `--fakeroot` is not permitted, which the
    documentation does not say either way. `RUN.md` Step 3 names what to try and
-   the native install to fall back to. **No image has ever been built**:
-   Apptainer does not run on the dev machine, so every line of
-   `container/graphinvent.def` is documentation-derived.
-1. **The torch wheel, and this is the aarch64 question.** On x86-64 the PyPI
+   the native install to fall back to. **The aarch64 image was built on a GPU node
+   on 2026-12-17 and runs**, which answers this for that half: the build is
+   permitted and the definition is no longer documentation-derived where that
+   image exercised it. The x86-64 one is still unbuilt.
+1. **The torch wheel, and this is the aarch64 question. Answered 2026-12-17: it
+   is a CUDA build.** The self-test on a GH200 node reports `torch 2.14.1+cu130`,
+   CUDA 13.0, driver 580.196.11 and the device at capability 9.0, so the
+   assertion in `%post` and `%test` never fired and nothing had to be layered over
+   the lock. The paragraph below is kept because it is what the assertion guards
+   against and what to read if a rebuild ever stops there. On x86-64 the PyPI
    build `uv.lock` resolves is already a CUDA build and nothing is layered over
    the lock. On the GPU partition's aarch64 nodes that has historically not held
    — the wheel was CPU-only — so the assertion that `torch.version.cuda` is not

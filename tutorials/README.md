@@ -23,8 +23,14 @@ One positional argument, one optional flag:
 
 ```bash
 python submit.py experiments/<experiment>/jobs/<job>            # here, now
-python submit.py experiments/<experiment>/jobs/<job> --slurm    # submit to SLURM
+python submit.py experiments/<experiment>/jobs/<job> --slurm    # render and sbatch, in one
 ```
+
+**The tutorials are the laptop route and every command here is the first form.**
+`--slurm` needs an interpreter that has the dependencies *and* a `sbatch` on the
+same PATH, which a containerized cluster does not give you in one place: on
+Arrhenius a job is rendered inside the image and submitted outside it, two
+commands, and `RUN.md` § "Submitting on Arrhenius" is the one to follow there.
 
 Run it from the repository root. The editable install writes a `.pth` file that does not survive a repository path
 containing spaces, so console entry points and bare `from metrics import ...` fail; `submit.py` puts the source

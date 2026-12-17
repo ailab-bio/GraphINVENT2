@@ -22,6 +22,13 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(REPO_ROOT / "src"), str(REPO_ROOT / "src" / "graphinvent")]
 
+# The training job reads an HDF5 that the preprocess job writes, and `*.h5` is
+# gitignored, so a fresh clone has the corpus and no dataset. Check 7 therefore
+# runs the pair rather than the training job alone: on a machine where someone
+# has already preprocessed dev_zinc the first job re-runs in seconds against the
+# recorded split parameters, and on a clone it is the step that makes the second
+# possible at all.
+DEV_PREPROCESS_JOB = REPO_ROOT / "experiments" / "tutorial_preprocess" / "jobs" / "debug"
 DEV_JOB = REPO_ROOT / "experiments" / "tutorial_unconditional" / "jobs" / "debug"
 
 
@@ -174,15 +181,18 @@ def check_model_step(require_cuda: bool) -> str:
 
 
 def check_development_job() -> str:
-    result = subprocess.run(
-        [sys.executable, "submit.py", str(DEV_JOB)],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-    )
-    if result.returncode != 0:
-        tail = (result.stdout + result.stderr).strip().splitlines()[-15:]
-        raise Failed("the development job failed:\n    " + "\n    ".join(tail))
+    for job in (DEV_PREPROCESS_JOB, DEV_JOB):
+        result = subprocess.run(
+            [sys.executable, "submit.py", str(job)],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            tail = (result.stdout + result.stderr).strip().splitlines()[-15:]
+            raise Failed(
+                f"{job.relative_to(REPO_ROOT)} failed:\n    " + "\n    ".join(tail)
+            )
 
     # These three stand in for `results/metrics.json`, which is what a check of
     # "the job produced its outputs" should really assert on. No job writes one
@@ -199,7 +209,8 @@ def check_development_job() -> str:
     if not checkpoints:
         raise Failed(f"no checkpoint under {DEV_JOB / 'checkpoints'}")
     return (
-        f"{DEV_JOB.relative_to(REPO_ROOT)} completed, {len(checkpoints)} checkpoint(s)"
+        f"preprocess then train on dev_zinc, {len(checkpoints)} checkpoint(s) under "
+        f"{DEV_JOB.relative_to(REPO_ROOT)}"
     )
 
 

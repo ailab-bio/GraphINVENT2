@@ -211,6 +211,10 @@ documented to work.
 ### B2: the build commands
 
 ```bash
+# Every one of these needs the environment, which on Arrhenius means the
+# x86-64 image: `gi2` first, then prefix each command with it.
+SIF="apptainer exec -B $GI2_ROOT -B $GI2_DATA $GI2_SIF_CPU"
+
 # ZINC250k, THE CORPUS ALL THREE PRIORS TRAIN ON. Do this one first: without it
 # every job in section D fails on a missing `smiles_file`, and that is three
 # preprocess jobs and three multi-day training runs.
@@ -223,38 +227,38 @@ documented to work.
 # newline inside the quotes, so each record spans two physical lines; pointing a
 # preprocess job at the CSV makes it read a leading `"` as part of the first
 # molecule and fail on line 1. This script is the one place that is parsed.
-python scripts/zinc-create-dataset.py --output data/datasets/zinc250k
+$SIF python scripts/zinc-create-dataset.py --output data/datasets/zinc250k
 # Expect: 249455 usable, 0 unparseable, 0 multi-fragment, 0 over the size cap.
 
 # The PROTAC task corpus: real degraders AND the enumerated recombinant library,
 # merged into ONE corpus and deduplicated on canonical SMILES. This is what the
 # single transfer stage trains on.
-python scripts/tpddb-create-dataset.py --modality protac \
+$SIF python scripts/tpddb-create-dataset.py --modality protac \
     --max-heavy-atoms 150 \
     --enumerated-zip data/raw/protac_splitter/Datasets.zip \
     --output data/datasets/tpddb_protac_combined/
 
 # The real degraders alone. Still needed: the conditional, goal-directed and
 # selectivity experiments all read it.
-python scripts/tpddb-create-dataset.py --modality protac \
+$SIF python scripts/tpddb-create-dataset.py --modality protac \
     --max-heavy-atoms 150 --output data/datasets/tpddb_protac/
 
 # The glue task corpus.
-python scripts/tpddb-create-dataset.py --modality glue \
+$SIF python scripts/tpddb-create-dataset.py --modality glue \
     --max-heavy-atoms 75 --output data/datasets/tpddb_glue/
 
 # The two CONDITIONAL corpora, which are different datasets and not a flag on
 # the ones above: the class columns change the HDF5.
-python scripts/tpddb-create-dataset.py --modality protac --max-heavy-atoms 150 \
+$SIF python scripts/tpddb-create-dataset.py --modality protac --max-heavy-atoms 150 \
     --conditioning-classes SMARCA2,AR,KRAS \
     --output data/datasets/tpddb_protac_cond/
-python scripts/tpddb-create-dataset.py --modality glue --max-heavy-atoms 75 \
+$SIF python scripts/tpddb-create-dataset.py --modality glue --max-heavy-atoms 75 \
     --conditioning-classes GSPT1,VAV1,CSNK1A1 \
     --output data/datasets/tpddb_glue_cond/
 
 # Battery and cages.
-python scripts/battslm-create-dataset.py
-python scripts/battp30k-create-dataset.py
+$SIF python scripts/battslm-create-dataset.py
+$SIF python scripts/battp30k-create-dataset.py
 ```
 
 **`--max-heavy-atoms` is set to the program's `max_n_nodes` on purpose.** It
@@ -281,7 +285,8 @@ kekulize raises and stops the whole run. Finding that out 40 hours into a 1.3M
 molecule job is what this step prevents.
 
 ```bash
-python scripts/check-kekulization.py
+apptainer exec -B "$GI2_ROOT" -B "$GI2_DATA" "$GI2_SIF_CPU" \
+    python scripts/check-kekulization.py
 ```
 
 It reads every built corpus — SMILES or SDF, whichever each dataset directory
@@ -970,10 +975,15 @@ Four notes on this route:
 wrong torch wheel here shows up as a job that runs at CPU speed and reports
 plausible metrics; and it warms no RetroTAC cache, which is the step above.
 
-*Unverified: that `apptainer build --fakeroot` is permitted on Arrhenius, that
-uv's managed CPython 3.13 resolves there on either architecture, whether the
-aarch64 torch wheel is a CUDA build, and every other wheel resolution. All
-documentation-derived. No image has been built anywhere; see TODO 102.*
+**The aarch64 image was built on Arrhenius and runs, 2026-12-17.** The self-test
+in Step 5 reports Python 3.13.18 on aarch64 from `/opt/.venv/bin/python`,
+`torch 2.14.1+cu130` with CUDA 13.0 on a GH200, rdkit 2026.09.1, h5py 3.16.0 and
+xgboost 3.4.1 — so the build is permitted, uv's CPython resolves, **the aarch64
+wheel is a CUDA build**, and the `%post` assertion that would have caught the
+alternative never fired.
+
+*Still unverified: the x86-64 image, and whether PROTAC-Splitter and RetroTAC
+import inside either. See TODO 102.*
 
 ---
 
@@ -1058,6 +1068,38 @@ NVIDIA driver to bind.
 Nested config blocks merge key by key, so setting `account` alone keeps the
 rest of the `slurm:` block.
 
+### Submitting on Arrhenius: render inside the image, `sbatch` outside it
+
+**`python submit.py <job> --slurm` is the laptop command and does not work on a
+login node here**, which is why every submission below is two steps rather than
+one. It does two things in one process: it renders `run.sbatch`, which needs the
+dependencies, and then shells out to `sbatch`, which needs a SLURM client.
+Arrhenius gives each of those to a different place. The dependencies are only in
+the image; the image sets its own `PATH` and nothing binds a `sbatch` into it. So
+the two halves are run separately:
+
+```bash
+apptainer exec -B "$GI2_ROOT" "$GI2_SIF_CPU" python scripts/render-sbatch.py \
+    experiments/<exp>/jobs/<job>            # inside the image: writes run.sbatch
+sbatch experiments/<exp>/jobs/<job>/run.sbatch   # outside it: the host's sbatch
+```
+
+**In practice only the second line is the submission**, because B3 renders every
+job in the tree at once. The first line is there for the one case that matters:
+**a config you edited is not in `run.sbatch` until you re-render it.** `--slurm`
+could not be stale because it rendered and submitted in one breath; this can be,
+so re-run B3 after editing any `config.yaml` or `experiment.yaml`, and after
+`estimate-walltime.py --write`, which edits every walltime in the tree.
+
+B3 renders the whole tree in seconds, so when in doubt re-render rather than read
+the file to decide.
+
+*Unverified, and worth one command to settle: whether NSC binds a SLURM client
+into containers. `apptainer exec "$GI2_SIF_GPU" which sbatch` answers it — the
+aarch64 image exists as of 2026-12-17, the x86-64 one may not yet. If it prints a
+path, `submit.py --slurm` works from inside the image and you may prefer the
+one-step form; if it prints nothing, the two steps above are the only route.*
+
 ---
 
 ## Step 5: submit the self-test
@@ -1089,13 +1131,20 @@ which prints the interpreter it chose in its first lines.
   seven checks are, in order: the interpreter and its architecture; torch and
   CUDA; an RDKit SMILES round trip; an h5py write and read on the data root,
   which also proves the filesystem is writable from a compute node; an xgboost
-  fit; a GGNN forward and backward on the GPU with finite gradients; and one
-  development job end to end. Each failure message says what to do.
+  fit; a GGNN forward and backward on the GPU with finite gradients; and the
+  development preprocess and training jobs, in that order, end to end. Each
+  failure message says what to do.
   - Check 2 failing with "built against CUDA" but no visible device usually
     means the driver is older than the toolkit the wheel needs. `nvidia-smi` on
     the compute node tells you the driver version.
   - Check 4 failing is a filesystem problem, not a Python one: the data root is
     somewhere the compute nodes cannot write.
+  - Check 7 **failed on a missing `dev_zinc/split_scaffold/train.h5` until
+    2026-12-17**, on every clone, because it ran the training job alone and
+    `*.h5` is gitignored — so the dataset existed on the laptop that had
+    preprocessed it and nowhere else. It runs the preprocess job first now. A
+    `FileNotFoundError` on a `.h5` from any other job means the same thing and
+    has the same remedy: run that job's `preprocess` first.
 
 The same checks run without SLURM, which is how the logic was tested:
 
@@ -1105,14 +1154,20 @@ python scripts/cluster_selftest.py          # add --require-cuda on a GPU node
 
 On the laptop all seven pass in about 10 seconds.
 
-*Unverified: everything about the sbatch route. The plain-Python route was run.*
+**Run on Arrhenius 2026-12-17, on a GH200 node, and checks 1 to 6 passed**: the
+aarch64 image, `torch 2.14.1+cu130` reporting CUDA 13.0 against driver 580.196.11,
+the GH200 at capability 9.0, RDKit, an h5py write to project storage from the
+compute node, xgboost 3.4.1 in its subprocess, and a GGNN forward and backward on
+the device. Check 7 failed on the missing dataset above and is fixed. **That log
+is what settles the aarch64 CUDA question** the rest of this document hedged
+about: the wheel inside the image is a CUDA build.
 
 ---
 
 ## Step 6: run one development job through SLURM
 
 ```bash
-python submit.py experiments/tutorial_unconditional/jobs/debug --slurm
+sbatch experiments/tutorial_unconditional/jobs/debug/run.sbatch
 ```
 
 - **TIME:** 2 minutes
@@ -1120,8 +1175,8 @@ python submit.py experiments/tutorial_unconditional/jobs/debug --slurm
 - **DEPENDS ON:** 4, 5
 - **CHECK BEFORE CONTINUING:** four things, in this order:
   1. `experiments/tutorial_unconditional/jobs/debug/run.sbatch` exists and the
-     `#SBATCH` lines say what you expect. It is byte-identical to the script
-     that was submitted; there is no second source of truth.
+     `#SBATCH` lines say what you expect. It is the file you just submitted and
+     the only one: Step 4 rendered it, and nothing else writes it.
   2. `squeue -u $USER` shows the job, then stops showing it.
   3. `.../logs/slurm-<jobid>.out` ends without a traceback.
   4. `.../checkpoints/` holds a `model_restart_*.pth`, and
@@ -1129,15 +1184,17 @@ python submit.py experiments/tutorial_unconditional/jobs/debug --slurm
 - **IF IT FAILED:**
   - Rejected at submission: read `run.sbatch`. The account, the partition and
     the `-t` are the usual culprits.
-  - The job starts and dies immediately: the module line or the venv path. The
-    script does `cd` to the repository root and runs the same `submit.py` you
-    just ran, so anything that works interactively should work here.
+  - The job starts and dies immediately: the module line or the image path. The
+    script does `cd` to the repository root and runs `submit.py` inside the
+    image, so compare its `apptainer exec` line against the one you rendered.
   - Nothing in `logs/`: the `#SBATCH -o` path is absolute and is resolved
     before the script runs. If the job directory is not writable from the
     compute node, SLURM has nowhere to put the output and fails silently.
 
-To submit by hand instead, `sbatch experiments/<exp>/jobs/<job>/run.sbatch`
-does the same thing.
+**Every job in this document is submitted exactly that way** — one `sbatch` of a
+rendered `run.sbatch` — and [the submission
+rule](#submitting-on-arrhenius-render-inside-the-image-sbatch-outside-it) says
+why it is two commands here rather than `submit.py --slurm`.
 
 To watch a run, point TensorBoard at the job's log directory:
 
@@ -1190,7 +1247,13 @@ gi2                                    # cd "$GI2_ROOT" && source scripts/cluste
 # not on the login node, and nothing here is kept.
 M=/scratch/local/$USER/zinc_epoch
 mkdir -p $M/data/zinc_subset $M/jobs/pre $M/jobs/train
-python - <<'PY'
+
+# You are on a GPU node, so the image is the aarch64 one, and /scratch/local has
+# to be bound explicitly -- Apptainer binds $HOME, /tmp and the working
+# directory, and nothing else.
+SIF="apptainer exec --nv -B $GI2_ROOT -B $GI2_DATA -B /scratch/local $GI2_SIF_GPU"
+
+python3 - <<'PY'
 import os, pathlib, random
 M = pathlib.Path(os.environ["M"])
 body = [l for l in pathlib.Path("data/datasets/zinc250k/zinc250k.smi").read_text().splitlines() if l.strip()]
@@ -1221,15 +1284,18 @@ n_samples: 10
 device: cuda
 EOF
 
-python submit.py $M/jobs/pre            # ~1 minute
-python submit.py $M/jobs/train          # the number you want
+$SIF python submit.py $M/jobs/pre       # ~1 minute
+$SIF python submit.py $M/jobs/train     # the number you want
 ```
+
+No `--slurm` and no `sbatch`: you are already inside the allocation, so these run
+the job in this process, which is the whole point of measuring here.
 
 Read the `time elapsed` line from the training job and divide by the training
 subgraph count, which the preprocess job prints and `train.h5` carries:
 
 ```bash
-python -c "import h5py; print(h5py.File('$M/data/zinc_subset/train.h5')['nodes'].shape[0])"
+$SIF python -c "import h5py; print(h5py.File('$M/data/zinc_subset/train.h5')['nodes'].shape[0])"
 ```
 
 **Measured here for comparison**, same subset, same settings, 57,033 training
@@ -1274,11 +1340,11 @@ after section D costs days.
 
 ```bash
 gi2
-python submit.py experiments/protac_transfer/jobs/smoke_preprocess  --slurm
+sbatch experiments/protac_transfer/jobs/smoke_preprocess/run.sbatch
 # wait for it; the three below read its HDF5
-python submit.py experiments/protac_transfer/jobs/smoke_train       --slurm   # transfer path
-python submit.py experiments/protac_conditional/jobs/smoke_train    --slurm   # conditional path
-python submit.py experiments/protac_goal_directed/jobs/smoke_rl     --slurm   # RL path, one target
+sbatch experiments/protac_transfer/jobs/smoke_train/run.sbatch      # transfer path
+sbatch experiments/protac_conditional/jobs/smoke_train/run.sbatch   # conditional path
+sbatch experiments/protac_goal_directed/jobs/smoke_rl/run.sbatch    # RL path, one target
 ```
 
 What each one is for, and what it does **not** show:
@@ -1351,7 +1417,8 @@ Preprocessing detects a percentile itself when no cap is set; a value in the
 config wins, so a run stays reproducible.
 
 ```bash
-python scripts/scan_features.py --corpus <your>.smi   # or the .sdf
+apptainer exec -B "$GI2_ROOT" -B "$GI2_DATA" "$GI2_SIF_CPU" \
+    python scripts/scan_features.py --corpus <your>.smi   # or the .sdf
 ```
 
 That prints both the percentile and the observed maximum. On the drug-like set
@@ -1528,9 +1595,13 @@ the number, the memory request and the derivation into each `config.yaml`,
 which the SLURM template then renders into `run.sbatch`:
 
 ```bash
-python scripts/estimate-walltime.py            # print the table
-python scripts/estimate-walltime.py --write    # write it into each config
+SIF="apptainer exec -B $GI2_ROOT -B $GI2_DATA $GI2_SIF_CPU"
+$SIF python scripts/estimate-walltime.py            # print the table
+$SIF python scripts/estimate-walltime.py --write    # write it into each config
 ```
+
+**`--write` edits configs, so re-render afterwards** — B3 again — or the walltime
+in `run.sbatch` is the one it replaced.
 
 **Every number it prints is a CPU extrapolation**, from the measured per-unit
 costs below and in `manuscript/experiment-plan.md`. Nothing has been measured
@@ -1773,11 +1844,11 @@ the loud half of that; Linux uses fork, which is the silent half. Any
 
 ### Do not trust `run.sbatch` from a clone
 
-`submit.py --slurm` renders the template with the absolute repo root of the
-machine that rendered it, and with either that machine's interpreter or the
-`apptainer exec` line for its `slurm.container`, and writes it to `run.sbatch`
-for hand submission. One file: a second copy under `logs/submit.sh` was removed,
-because the two could disagree and `--slurm` submitted the stale one. A
+Rendering writes the absolute repo root of the machine that rendered it, and
+either that machine's interpreter or the `apptainer exec` line for its
+`slurm.container`, into `run.sbatch` for hand submission. One file: a second copy
+under `logs/submit.sh` was removed, because the two could disagree and `--slurm`
+submitted the stale one. A
 `run.sbatch` committed from somewhere else points at that machine's paths and at
 an image that is not there. It is gitignored now; if `git status` still shows
 one, it is tracked from before and needs `git rm --cached`.
@@ -1951,13 +2022,21 @@ the index across all of them.
 shared: the images, the corpora, the surrogates and the three priors are built
 once for the project. Start from `gi2` and a clean `check-experiments.py`.
 
+**Each section submits a rendered `run.sbatch` and nothing else**, so B3 has to
+have run; [the submission
+rule](#submitting-on-arrhenius-render-inside-the-image-sbatch-outside-it) says
+why it is `sbatch` here rather than `submit.py --slurm`, and what to re-render
+after editing a config. Nothing orders the jobs for you: there is no
+`--dependency` anywhere, so each line below waits for the one above it to land.
+
 **Three conventions hold across every program.** One person submits a given
 experiment, since a second run of the same job displaces the first's results.
 Every reported number comes from a `generate` job over three seeds, never from a
 training job. And every optimization campaign reports the virtual screening
-baseline beside it — `scripts/screen-library.py <rl_job> --library <name>`, no
-allocation needed — because a generative method that does not beat a random draw
-at matched budget has demonstrated nothing.
+baseline beside it — `scripts/screen-library.py <rl_job> --library <name>`, run
+through the image like every other script here and needing no allocation —
+because a generative method that does not beat a random draw at matched budget
+has demonstrated nothing.
 
 ---
 
@@ -1968,7 +2047,7 @@ each with an `rl_*` campaign and a `generate_best_agent_*` sampler. It resumes
 from `prior_small/jobs/prior_zinc`, not from a prior of its own.
 
 ```bash
-python submit.py experiments/benchmark_sample_efficiency/jobs/rl_<task>_seed<n> --slurm
+sbatch experiments/benchmark_sample_efficiency/jobs/rl_<task>_seed<n>/run.sbatch
 ```
 
 **Blocked on three things, in order.** The three classifier pickles are
@@ -2002,9 +2081,9 @@ in-house corpus (`data/datasets/surfactant/surfactant.smi`) and the pCMC model
 (`data/surrogates/surfactant_pcmc.pickle`).
 
 ```bash
-python submit.py experiments/surfactant_transfer/jobs/preprocess_surfactant --slurm
-python submit.py experiments/surfactant_transfer/jobs/scratch_control       --slurm
-python submit.py experiments/surfactant_transfer/jobs/transfer_arm          --slurm   # needs prior_small
+sbatch experiments/surfactant_transfer/jobs/preprocess_surfactant/run.sbatch
+sbatch experiments/surfactant_transfer/jobs/scratch_control/run.sbatch
+sbatch experiments/surfactant_transfer/jobs/transfer_arm/run.sbatch   # needs prior_small
 ```
 
 **The absent corpus blocks two other programs, which is the sharper problem.**
@@ -2033,12 +2112,12 @@ drug-like molecules at `max_n_nodes` 75 — and the one with the cleanest measur
 domain shift, which makes it the best demonstration of the transfer claim.
 
 ```bash
-python submit.py experiments/mg_transfer/jobs/preprocess_glue  --slurm
-python submit.py experiments/mg_transfer/jobs/scratch_control  --slurm
-python submit.py experiments/mg_transfer/jobs/transfer_arm     --slurm   # needs prior_small
-python submit.py experiments/mg_transfer/jobs/generate_transfer --slurm
-python submit.py experiments/mg_conditional/jobs/train         --slurm
-python submit.py experiments/mg_goal_directed/jobs/rl_gspt1    --slurm   # and _seed2, _seed3
+sbatch experiments/mg_transfer/jobs/preprocess_glue/run.sbatch
+sbatch experiments/mg_transfer/jobs/scratch_control/run.sbatch
+sbatch experiments/mg_transfer/jobs/transfer_arm/run.sbatch    # needs prior_small
+sbatch experiments/mg_transfer/jobs/generate_transfer/run.sbatch
+sbatch experiments/mg_conditional/jobs/train/run.sbatch
+sbatch experiments/mg_goal_directed/jobs/rl_gspt1/run.sbatch   # and _seed2, _seed3
 ```
 
 **`rl_gspt1` needs its reward refit first** — `gspt1_selectivity.pickle` is not
@@ -2074,12 +2153,12 @@ Reported from: `mg_transfer/jobs/generate_transfer` and
 whose restructure is newest.
 
 ```bash
-python submit.py experiments/protac_transfer/jobs/preprocess_combined --slurm   # the long pole
-python submit.py experiments/protac_transfer/jobs/scratch_control     --slurm   # needs no prior
-python submit.py experiments/protac_transfer/jobs/transfer_arm        --slurm   # needs protac_prior
-python submit.py experiments/protac_transfer/jobs/generate_transfer   --slurm
-python submit.py experiments/protac_conditional/jobs/train            --slurm
-python submit.py experiments/protac_goal_directed/jobs/rl_smarca2     --slurm   # and the other targets
+sbatch experiments/protac_transfer/jobs/preprocess_combined/run.sbatch   # the long pole
+sbatch experiments/protac_transfer/jobs/scratch_control/run.sbatch       # needs no prior
+sbatch experiments/protac_transfer/jobs/transfer_arm/run.sbatch          # needs protac_prior
+sbatch experiments/protac_transfer/jobs/generate_transfer/run.sbatch
+sbatch experiments/protac_conditional/jobs/train/run.sbatch
+sbatch experiments/protac_goal_directed/jobs/rl_smarca2/run.sbatch       # and the other targets
 ```
 
 **`preprocess_combined` is measured in days and should be submitted first.**
@@ -2129,11 +2208,11 @@ corpora are built: Batt-SLM at 115,714 molecules and `battp30k_dipole.smi` at
 29,519 with its dipole labels.
 
 ```bash
-python submit.py experiments/battery_transfer/jobs/preprocess_battslm --slurm
-python submit.py experiments/battery_transfer/jobs/scratch_control    --slurm
-python submit.py experiments/battery_transfer/jobs/transfer_arm       --slurm   # needs prior_small
-python submit.py experiments/battery_conditional/jobs/preprocess_conditional --slurm
-python submit.py experiments/battery_conditional/jobs/train           --slurm
+sbatch experiments/battery_transfer/jobs/preprocess_battslm/run.sbatch
+sbatch experiments/battery_transfer/jobs/scratch_control/run.sbatch
+sbatch experiments/battery_transfer/jobs/transfer_arm/run.sbatch   # needs prior_small
+sbatch experiments/battery_conditional/jobs/preprocess_conditional/run.sbatch
+sbatch experiments/battery_conditional/jobs/train/run.sbatch
 ```
 
 **`scratch_control` IS the published procedure** — the source work trains
@@ -2170,9 +2249,9 @@ size would yield about two molecules.
 prior that maxes at 38 heavy atoms onto cages whose median is 180, a 7.8× step.
 
 ```bash
-python submit.py experiments/cage_prior/jobs/preprocess_zinc   --slurm
-python submit.py experiments/cage_prior/jobs/prior_zinc        --slurm
-python submit.py experiments/cage_transfer/jobs/preprocess_cages --slurm
+sbatch experiments/cage_prior/jobs/preprocess_zinc/run.sbatch
+sbatch experiments/cage_prior/jobs/prior_zinc/run.sbatch
+sbatch experiments/cage_transfer/jobs/preprocess_cages/run.sbatch
 ```
 
 **`cage_prior/jobs/preprocess_zinc`'s `extra_dataset` is load-bearing**: it
@@ -2212,7 +2291,8 @@ Each seed is a committed job directory rather than something to copy by hand: `<
 exist throughout the tree. The aggregator exists too.
 
 ```bash
-python scripts/aggregate-seeds.py experiments/<name>
+apptainer exec -B "$GI2_ROOT" -B "$GI2_DATA" "$GI2_SIF_CPU" \
+    python scripts/aggregate-seeds.py experiments/<name>
 ```
 
 It groups every `jobs/*/results/metrics.json` under the experiment by job name with the `_seed<N>` suffix

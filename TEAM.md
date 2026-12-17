@@ -328,7 +328,7 @@ baseline column is virtual screening, which is implemented.
 Nothing here needs a cluster or a download.
 
 ```bash
-pytest                                      # 192 tests, all on CPU
+pytest                                      # 210 tests, all on CPU
 python scripts/check-experiments.py         # every config resolves
 python submit.py experiments/tutorial_preprocess/jobs/preprocess   # ~5 s
 ```
