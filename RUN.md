@@ -76,13 +76,27 @@ no bifunctional `quality_filtered_top10_mean` or triage rate should be reported.
 the cluster: xgboost cannot initialize its OpenMP runtime under the dev machine's sandbox, so the
 splitter and the ensemble are both untested there.
 
+**On the cluster, `python` means inside the image, on a login node as much as in a job.** Unless you
+took [the native install](#the-native-install-which-is-the-laptop-route-and-the-cluster-fallback),
+nothing is installed natively on Arrhenius: the environment is the x86-64 image on a login node and on
+`cpu`, the aarch64 one on `gpu`. A bare `python scripts/<anything>.py` on a login node therefore stops at
+`ModuleNotFoundError: No module named 'numpy'`, which is the first third-party import
+`parameters.config` reaches rather than a problem with numpy. Prefix it with the x86-64 image, and note
+that this makes every such step depend on A3:
+
+```bash
+apptainer exec -B "$GI2_ROOT" "$GI2_SIF_CPU" python scripts/render-sbatch.py --all
+```
+
+`scripts/download_data.py` is the one exception, and is written to the standard library alone so it can
+be: it runs as plain `python3` because the login node is where the outbound network is.
+
 ## B. Build the data
 
 **Section B is once per project too**, like A2 and A3: the corpora are built
 into the shared clone and everyone trains from the same ones, which is what
-makes two people's numbers comparable. Joining an existing setup? Run **B5**
-(`python scripts/check-experiments.py`), read the counts in B2's table against
-what is on disk, and go to your program.
+makes two people's numbers comparable. Joining an existing setup? Run **B5**,
+read the counts in B2's table against what is on disk, and go to your program.
 
 **Section B is all CPU work; none of it wants a GPU.** Either run it as one job:
 
@@ -100,9 +114,9 @@ since the counts each build prints are what you are checking:
 |---|---|---|---|---|
 | B1 | `python3 scripts/download_data.py --source tpddb --source autotpd --source zinc --source battslm --source protac_splitter` | **login node** | a `MANIFEST.json` in each `data/raw/*` | [B1 below](#b1-the-downloads) |
 | B2 | Build the corpora (commands below) | interactive CPU session | the row counts below match | [B2 below](#b2-the-build-commands) |
-| B3 | `python scripts/render-sbatch.py --all` | login node | `run.sbatch` files carry your project path | [Step 2.1](#step-21-re-render-every-sbatch-with-cluster-paths) |
-| B4 | `python scripts/check-kekulization.py` | interactive CPU session | 0 failures on each, or you know which molecules to drop | [B4 below](#b4-the-kekulization-pre-flight) |
-| B5 | `python scripts/check-experiments.py` | login node | far fewer "RESOLVE FAILED" lines than before B2, and **`0 inputs a job names that do not exist`** | — |
+| B3 | `apptainer exec -B "$GI2_ROOT" "$GI2_SIF_CPU" python scripts/render-sbatch.py --all` | login node | `run.sbatch` files carry your project path | [Step 2.1](#step-21-re-render-every-sbatch-with-cluster-paths) |
+| B4 | `apptainer exec -B "$GI2_ROOT" "$GI2_SIF_CPU" python scripts/check-kekulization.py` | interactive CPU session | 0 failures on each, or you know which molecules to drop | [B4 below](#b4-the-kekulization-pre-flight) |
+| B5 | `apptainer exec -B "$GI2_ROOT" "$GI2_SIF_CPU" python scripts/check-experiments.py` | login node | far fewer "RESOLVE FAILED" lines than before B2, and **`0 inputs a job names that do not exist`** | — |
 
 **The interactive CPU session, for B2 and B4:**
 
@@ -317,7 +331,9 @@ artifact, the command that produces it and what loads it.
 
 **C is CPU work too, and the fits are not `submit.py` jobs**: a surrogate experiment is a fit script
 with no `config.yaml`, so run all four `fit.sh` on the login node or in the same
-`-p cpu` interactive session as B2. A random forest over a few thousand rows is minutes.
+`-p cpu` interactive session as B2, each inside the x86-64 image like every other `python` here —
+`apptainer exec -B "$GI2_ROOT" -B "$GI2_DATA" "$GI2_SIF_CPU" bash experiments/<name>/fit.sh`. A
+random forest over a few thousand rows is minutes.
 
 **If C3 fails, `protac_goal_directed` and `protac_selectivity` do not run.** Report that result;
 do not retry it.
@@ -993,8 +1009,9 @@ differently**:
 
 ```bash
 gi2
-python scripts/render-sbatch.py experiments/tutorial_unconditional/jobs/debug \
-                               experiments/tutorial_preprocess/jobs/debug
+apptainer exec -B "$GI2_ROOT" "$GI2_SIF_CPU" python scripts/render-sbatch.py \
+    experiments/tutorial_unconditional/jobs/debug \
+    experiments/tutorial_preprocess/jobs/debug
 grep -E '^#SBATCH -A|^#SBATCH -p|apptainer exec' \
     experiments/tutorial_unconditional/jobs/debug/run.sbatch \
     experiments/tutorial_preprocess/jobs/debug/run.sbatch
@@ -1406,9 +1423,11 @@ it still has a network, which is why a compute node needs none.
 ### Fitted here — three commands
 
 ```bash
-bash experiments/surrogate_protac_optimization/fit.sh   # the PROTAC reward
-bash experiments/surrogate_protac_evaluation/fit.sh     # the evaluation oracle
-bash experiments/surrogate_mg_optimization/fit.sh       # the MG reward
+gi2
+sif="apptainer exec -B $GI2_ROOT -B $GI2_DATA $GI2_SIF_CPU"
+$sif bash experiments/surrogate_protac_optimization/fit.sh   # the PROTAC reward
+$sif bash experiments/surrogate_protac_evaluation/fit.sh     # the evaluation oracle
+$sif bash experiments/surrogate_mg_optimization/fit.sh       # the MG reward
 ```
 
 Each re-downloads TPDdb, rebuilds its `data/surrogates/*.tsv` label tables and
@@ -1834,12 +1853,13 @@ rather than a fix, and is on the decision list in `CLAUDE.md` § Status.
 ## Step 2.1: re-render every sbatch with cluster paths
 
 ```bash
-python scripts/render-sbatch.py --all
+apptainer exec -B "$GI2_ROOT" "$GI2_SIF_CPU" python scripts/render-sbatch.py --all
 ```
 
 - **TIME:** 15 minutes, mostly reading two of the scripts
 - **WALL CLOCK:** seconds
-- **DEPENDS ON:** Part 1 step 4, because the account must be set
+- **DEPENDS ON:** Part 1 step 4, because the account must be set, and A3, because
+  the x86-64 image is the only Python on a login node that has numpy in it
 - **CHECK BEFORE CONTINUING:** `grep -c /nobackup experiments/protac_goal_directed/jobs/rl_smarca2/run.sbatch`
   returns a non-zero count, and no sbatch file contains `/Users/`. The versions committed to the repository were
   rendered on a MacBook and point at it, which is why this step exists and why it comes before any submission.
@@ -1884,11 +1904,14 @@ cluster, which sits on a different network.
 
 **These are not `submit.py` jobs.** A surrogate experiment is a fit script, not
 a job directory, so it has no `config.yaml` and `submit.py` will reject it. Run
-it directly, on the login node or in an interactive allocation:
+it directly, on the login node or in an interactive allocation — and through the
+image, since the script's own `python` lines need the environment:
 
 ```bash
-bash experiments/surrogate_protac_optimization/fit.sh
-bash experiments/surrogate_protac_evaluation/fit.sh
+apptainer exec -B "$GI2_ROOT" -B "$GI2_DATA" "$GI2_SIF_CPU" \
+    bash experiments/surrogate_protac_optimization/fit.sh
+apptainer exec -B "$GI2_ROOT" -B "$GI2_DATA" "$GI2_SIF_CPU" \
+    bash experiments/surrogate_protac_evaluation/fit.sh
 ```
 
 The glue surrogates have their own script and it fits nothing: the largest glue
@@ -1898,7 +1921,8 @@ Run it to reproduce the counts, then read
 `mg_goal_directed` optimizes:
 
 ```bash
-bash experiments/surrogate_mg_optimization/fit.sh
+apptainer exec -B "$GI2_ROOT" -B "$GI2_DATA" "$GI2_SIF_CPU" \
+    bash experiments/surrogate_mg_optimization/fit.sh
 ```
 
 - **TIME:** 45 minutes, most of it reading the held-out scatter

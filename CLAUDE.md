@@ -224,8 +224,14 @@ model capped below a task molecule's size cannot represent it at all.
 | cap | corpus it is set by | measured | excluded at the cap |
 |---|---|---|---|
 | **75** | `tpddb_glue`, median 34, max **71** | 5,523 molecules, 2026-12-15 | none |
-| **150** | `tpddb_protac_combined`, median 63, p99 108, max **141** | 23,276 molecules, 2026-12-15 | **4** real degraders, 151–193 heavy atoms |
+| **150** | `tpddb_protac`, median 64, p99 108, max **141**; the combined corpus it is merged into runs median 74, p99 115, max **150** | 23,276 curated, 2026-12-15; 1,326,504 combined, 2026-12-16 | **4** real degraders, 151–193 heavy atoms |
 | **440** | `cage_organic`, median 180, p99 340, max **436** | 6,018 cages | none |
+
+**This row named the wrong corpus until 2026-12-16.** The median 63 / p99 108 / max 141 it gave for
+`tpddb_protac_combined` are the *curated* corpus's figures, as its own measured column said, and the median was 64
+rather than 63 on the committed file; the corpus the model actually trains on is the combined one, measured at
+median 74 and reaching the cap exactly, because the enumerated recombinations extend above the largest real
+degrader. Neither reading changes the cap, which is why this went unnoticed.
 
 The 108 this paragraph used to give for degraders was that corpus's 99th percentile and excluded the
 real 1% tail between 108 and 141; 54 for glues excluded 1.59% of them. Battery's 16 is gone as a
