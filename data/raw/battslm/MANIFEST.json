@@ -12,11 +12,29 @@
       "sha256": "c2ec78256ce6189366aebd9f7f0403e669c963e911cf51f7732083bce6374a1d",
       "url": "git+https://github.com/Teoroo-CMC/Batt-SLM.git@HEAD#Batt-SLM/Batt-SLM.smi"
     },
+    "CPI-LogR-result.txt": {
+      "bytes": 405,
+      "retrieved_utc": "2026-12-17T19:25:21+00:00",
+      "sha256": "fc820c646021d7e07f79f06b4557ec6ea830c05c205b9dda097e436a8e2e712f",
+      "url": "git+https://github.com/Teoroo-CMC/Batt-SLM.git@HEAD#CPI/LogR-CPI/result.txt"
+    },
+    "EA-Red.csv": {
+      "bytes": 25305,
+      "retrieved_utc": "2026-12-17T19:25:21+00:00",
+      "sha256": "16e9a7f649e2619b35fb6e4046728a1fe1a641958ac3749572ced21b44907658",
+      "url": "git+https://github.com/Teoroo-CMC/Batt-SLM.git@HEAD#Redox-Pot/Redox-Ener/Input/EA-Red.csv"
+    },
     "Features-NoF.csv": {
       "bytes": 11124,
       "retrieved_utc": "2026-10-19T08:46:57+00:00",
       "sha256": "aceec4c3c985d4a898ef9c31584af2ed9d4db593281f68663addfd70bc9463ff",
       "url": "git+https://github.com/Teoroo-CMC/Batt-SLM.git@HEAD#CPI/Input/Features-NoF.csv"
+    },
+    "IE-Ox.csv": {
+      "bytes": 24903,
+      "retrieved_utc": "2026-12-17T19:25:21+00:00",
+      "sha256": "58c40e85dd87fac3632a02fae50d471d45debf9b1ef1850a989272e8c3e2a9f7",
+      "url": "git+https://github.com/Teoroo-CMC/Batt-SLM.git@HEAD#Redox-Pot/Redox-Ener/Input/IE-Ox.csv"
     },
     "KBS-409.csv": {
       "bytes": 81737,
@@ -30,11 +48,23 @@
       "sha256": "1a55959834abf3f5917fd11d2a56a973c3fc965a06b60b88c0ca2555e3594856",
       "url": "git+https://github.com/Teoroo-CMC/Batt-SLM.git@f2fe0b0#Batt-SLM/KBS-FP-174.smi"
     },
+    "RX-392.csv": {
+      "bytes": 248404,
+      "retrieved_utc": "2026-12-17T19:25:21+00:00",
+      "sha256": "d30ec1ffccba15538bac0b67157c14e045f1721441be23837c6195eca24a5d87",
+      "url": "git+https://github.com/Teoroo-CMC/Batt-SLM.git@HEAD#Redox-Pot/Redox-Ener/RX-392.csv"
+    },
     "SolvFunc-87.csv": {
       "bytes": 20753,
       "retrieved_utc": "2026-10-19T08:46:57+00:00",
       "sha256": "1031abc49ee4f15d46211a519be6b5cdee3b68115e5e2f5141f7d155342ba493",
       "url": "git+https://github.com/Teoroo-CMC/Batt-SLM.git@HEAD#CPI/SolvFunc-87.csv"
+    },
+    "build_pinet2.py": {
+      "bytes": 8255,
+      "retrieved_utc": "2026-12-17T19:25:21+00:00",
+      "sha256": "34848e6f56dd6cd224ef6fe5042568ffc8ff2137db3fe5393ba06e6f9af9ed2f",
+      "url": "git+https://github.com/Teoroo-CMC/Batt-SLM.git@HEAD#Batt-P30K/build_pinet2.py"
     },
     "chelation_propensity_index.py": {
       "bytes": 16178,
@@ -47,6 +77,18 @@
       "retrieved_utc": "2026-10-19T08:46:57+00:00",
       "sha256": "cfa4a7e24cfd319df845d02289990f23fa92990f4c4001143e987ffca9cf5e67",
       "url": "git+https://github.com/Teoroo-CMC/Batt-SLM.git@HEAD#Batt-SLM/filter_smiles.py"
+    },
+    "hdf5_gsds.py": {
+      "bytes": 2654,
+      "retrieved_utc": "2026-12-17T19:25:21+00:00",
+      "sha256": "3a8e801c0203b3db34c544b05ca44a5edf94698a0d2ab7a093e2821d1281a126",
+      "url": "git+https://github.com/Teoroo-CMC/Batt-SLM.git@HEAD#Batt-P30K/io/hdf5_gsds.py"
+    },
+    "redox_free_ener.py": {
+      "bytes": 14128,
+      "retrieved_utc": "2026-12-17T19:25:21+00:00",
+      "sha256": "9543511196143c0cf3d4edb0bf151567960be08e43d5dc5ff4299cd5b0fa6a29",
+      "url": "git+https://github.com/Teoroo-CMC/Batt-SLM.git@HEAD#Redox-Pot/Redox-Ener/redox_free_ener.py"
     },
     "redox_potential.py": {
       "bytes": 2615,

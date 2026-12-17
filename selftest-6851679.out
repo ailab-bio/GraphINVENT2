@@ -1,0 +1,53 @@
+node:    n541
+job:     6851679
+cwd:     /nobackup/proj/disk/naiss2024-5-630/shared/graphinvent/GraphINVENT2
+Thu Dec 17 09:53:00 2026       
++-----------------------------------------------------------------------------------------+
+| NVIDIA-SMI 580.196.11             Driver Version: 580.196.11     CUDA Version: 13.0     |
++-----------------------------------------+------------------------+----------------------+
+| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |
+| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |
+|                                         |                        |               MIG M. |
+|=========================================+========================+======================|
+|   0  NVIDIA GH200 120GB             On  |   00000039:01:00.0 Off |                    0 |
+| N/A   35C    P0             87W /  900W |       1MiB /  97871MiB |      0%      Default |
+|                                         |                        |             Disabled |
++-----------------------------------------+------------------------+----------------------+
+
++-----------------------------------------------------------------------------------------+
+| Processes:                                                                              |
+|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |
+|        ID   ID                                                               Usage      |
+|=========================================================================================|
+|  No running processes found                                                             |
++-----------------------------------------------------------------------------------------+
+
+storage: OK, running from project storage
+bind:    OK, project storage is writable from inside the image
+
+image:   /nobackup/proj/disk/naiss2024-5-630/shared/graphinvent/graphinvent2-aarch64.sif
+1. PASS  python interpreter and architecture   3.13.18 on aarch64 (/opt/.venv/bin/python)  [0.0s]
+2. PASS  torch and CUDA                        torch 2.14.1+cu130, CUDA 13.0, NVIDIA GH200 120GB, capability 9.0  [4.6s]
+3. PASS  rdkit SMILES round trip               rdkit 2026.09.1, aspirin round-tripped  [0.3s]
+4. PASS  h5py write and read on the data root  h5py 3.16.0 (HDF5 2.0.0), wrote /nobackup/proj/disk/naiss2024-5-630/shared/graphinvent/GraphINVENT2/data/datasets  [0.1s]
+5. PASS  xgboost fit                           xgboost 3.4.1, trivial model fitted in a subprocess  [2.2s]
+* block_size 100000 rows (~0.11 GiB per block in host RAM, at ~1186 B per row for max_n_nodes 34).
+6. PASS  GGNN forward and backward             GGNN forward+backward on cuda, output (4, 13193), 50 parameters without gradient  [1.0s]
+7. FAIL  development job end to end            the development job failed:
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        )
+        ^
+      File "/nobackup/proj/disk/naiss2024-5-630/shared/graphinvent/GraphINVENT2/src/graphinvent/Workflow.py", line 188, in get_dataloader
+        dataset = HDFDataset(hdf_path)
+      File "/nobackup/proj/disk/naiss2024-5-630/shared/graphinvent/GraphINVENT2/src/graphinvent/BlockDatasetLoader.py", line 239, in __init__
+        hdf_file = h5py.File(self.path, "r", swmr=True)
+      File "/opt/.venv/lib/python3.13/site-packages/h5py/_hl/files.py", line 555, in __init__
+        fid = make_fid(name, mode, userblock_size, fapl, fcpl, swmr=swmr)
+      File "/opt/.venv/lib/python3.13/site-packages/h5py/_hl/files.py", line 232, in make_fid
+        fid = h5f.open(name, flags, fapl=fapl)
+      File "h5py/_objects.pyx", line 54, in h5py._objects.with_phil.wrapper
+      File "h5py/_objects.pyx", line 55, in h5py._objects.with_phil.wrapper
+      File "h5py/h5f.pyx", line 106, in h5py.h5f.open
+    FileNotFoundError: [Errno 2] Unable to synchronously open file (unable to open file: name = 'data/datasets/dev_zinc/split_scaffold/train.h5', errno = 2, error message = 'No such file or directory', flags = 40, o_flags = 0)
+
+FAIL: stopped at check 7 of 7. Fix it and rerun.

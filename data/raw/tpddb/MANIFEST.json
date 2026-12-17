@@ -7,9 +7,9 @@
       "url": "https://tpddb.idrblab.net/sites/files/tpd_download/MG_activity.txt"
     },
     "MG_main_table.txt": {
-      "bytes": 1724726,
-      "retrieved_utc": "2026-10-17T17:28:48+00:00",
-      "sha256": "8a6d0884d4c936c93e7904f723cb25aca252665dee7a4cc7aa46105f8b7216a3",
+      "bytes": 1703431,
+      "retrieved_utc": "2026-12-17T19:28:32+00:00",
+      "sha256": "10fcc8031fef9c5c066d60168c40f0a1e0cc0144756638b7bc7ff01c905794f6",
       "url": "https://tpddb.idrblab.net/sites/files/tpd_download/MG_main_table.txt"
     },
     "PROTAC_activity.txt": {
@@ -19,9 +19,9 @@
       "url": "https://tpddb.idrblab.net/sites/files/tpd_download/PROTAC_activity.txt"
     },
     "PROTAC_main_table.txt": {
-      "bytes": 6906520,
-      "retrieved_utc": "2026-10-17T17:28:48+00:00",
-      "sha256": "04d81f038ae976125cfae443f8f81f27e915d98d69446c4b2f70e3d5ce446f09",
+      "bytes": 6848070,
+      "retrieved_utc": "2026-12-17T19:28:32+00:00",
+      "sha256": "6c1096581ae20088f9d6e3362ba0bbfab658784832e0e015051bdc578535dec9",
       "url": "https://tpddb.idrblab.net/sites/files/tpd_download/PROTAC_main_table.txt"
     },
     "TPD_PDB.txt": {
@@ -37,6 +37,6 @@
       "url": "https://tpddb.idrblab.net/sites/files/tpd_download/TPD_Related_Diseases.txt"
     }
   },
-  "retrieved_utc": "2026-10-17T17:02:48+00:00",
+  "retrieved_utc": "2026-12-17T19:28:32+00:00",
   "source": "data/raw/tpddb"
 }
