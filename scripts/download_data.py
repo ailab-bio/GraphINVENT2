@@ -11,6 +11,12 @@ updated in place and our numbers have to be traceable to a dated snapshot.
 
 A source that has moved or disappeared stops the script rather than being
 substituted. Nothing here guesses at a replacement.
+
+Standard library only, and only the parts that have been there for a decade, so
+it runs under whatever `python3` a login or compute node happens to carry. That
+is the point: the downloads need no container image, so they can run before one
+is built. `datetime.timezone.utc` rather than `datetime.UTC` for that reason --
+the alias is 3.11 and Arrhenius' nodes are older.
 """
 
 import argparse
@@ -248,6 +254,7 @@ def download(name: str) -> None:
     directory, items = SOURCES[name]
     out = REPO_ROOT / directory
     out.mkdir(parents=True, exist_ok=True)
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
     manifest_path = out / "MANIFEST.json"
     manifest = (
         json.loads(manifest_path.read_text())
@@ -257,41 +264,62 @@ def download(name: str) -> None:
     # A manifest written by an earlier run may predate this shape.
     manifest.setdefault("files", {})
     manifest["source"] = SOURCES[name][0]
-    manifest.setdefault(
-        "retrieved_utc",
-        datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
-    )
+    manifest.setdefault("retrieved_utc", now)
 
+    moved = []
     print(f"== {name} -> {directory}")
     for url, filename in items:
         dest = out / filename
         existed = dest.exists()
         payload = fetch(url, dest)
         digest = hashlib.sha256(payload).hexdigest()
+        previous = manifest["files"].get(filename, {})
+        recorded = previous.get("sha256")
 
-        recorded = manifest["files"].get(filename, {}).get("sha256")
+        # Two different events, which this check conflated until 2026-12-17. A
+        # file ALREADY ON DISK that no longer hashes to what was recorded beside
+        # it was edited or truncated after the fact, and nothing derived from it
+        # can be trusted. A file JUST DOWNLOADED that hashes differently is the
+        # upstream snapshot having moved, which for TPDdb and AutoTPD+ is
+        # expected rather than exceptional -- both are updated in place -- and so
+        # is recorded loudly rather than refused. Refusing it meant a fresh clone
+        # could not download TPDdb at all once upstream moved, because the
+        # committed manifest records the maintainer's snapshot and nothing else
+        # can match it.
         if recorded and recorded != digest:
-            raise SystemExit(
-                f"\n{filename} on disk does not match the recorded checksum.\n"
-                f"  recorded {recorded}\n  on disk  {digest}\n"
-                "Either the file was edited or the snapshot changed. Resolve that "
-                "before trusting any number derived from it."
-            )
+            if existed:
+                raise SystemExit(
+                    f"\n{filename} on disk does not match the recorded checksum.\n"
+                    f"  recorded {recorded}\n  on disk  {digest}\n"
+                    "It was edited or truncated after the manifest was written. "
+                    "Delete it and re-run to fetch it again."
+                )
+            moved.append((filename, recorded, digest))
+
         manifest["files"][filename] = {
             "url": url,
             "bytes": len(payload),
             "sha256": digest,
-            "retrieved_utc": manifest["files"]
-            .get(filename, {})
-            .get(
-                "retrieved_utc",
-                datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
+            # The original date holds only while the bytes are the original
+            # ones. Carrying it onto a new snapshot would date December content
+            # to an October pull, which is the one thing a manifest exists to
+            # prevent.
+            "retrieved_utc": (
+                previous.get("retrieved_utc", now) if recorded == digest else now
             ),
         }
         print(
             f"   {'cached ' if existed else 'fetched'} {filename:28s} "
             f"{len(payload):>10,} B  {digest[:16]}"
         )
+
+    if moved:
+        manifest["retrieved_utc"] = now
+        print(f"   !! {name} HAS MOVED since the recorded snapshot:")
+        for filename, was, is_now in moved:
+            print(f"      {filename:28s} {was[:16]} -> {is_now[:16]}")
+        print("      Every corpus built from this source describes the older")
+        print("      release until it is rebuilt. Commit the updated manifest.")
 
     manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     print(f"   manifest: {manifest_path.relative_to(REPO_ROOT)}")

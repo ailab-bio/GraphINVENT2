@@ -311,8 +311,9 @@ is now one of the 13 GNN members the ensemble weights. Three things follow:
   `src/metrics/_retrotac.py`, passed through to `from_pretrained`). Without it
   `from_pretrained` resolves `main`, and an upstream re-push would move every
   `retrotac_*` number with nothing in a config or a log to show it.
-- **First use downloads about 1.5 GB** into `tools/hf-cache`. Warm it on a
-  login node; a compute node with no outbound network cannot.
+- **First use downloads about 1.5 GB** into `tools/hf-cache`. The image build
+  warms it, so only the native route has to; do that before the first job needs
+  it rather than inside one.
 
 Two properties of the score to know before reading one:
 

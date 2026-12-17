@@ -144,10 +144,9 @@ CHECK
     bash /opt/tools/install.sh
 
     # The RetroTAC ensemble: 27 members, about 1.5 GB, downloaded on first use.
-    # Here it happens at build time, which is what makes a compute node with no
-    # outbound network sufficient -- and whether an Arrhenius compute node has
-    # one is undocumented, so this is not a theoretical concern. The native
-    # route warms it by hand; RUN.md has that command.
+    # Here it happens at build time, so no job spends its allocation downloading
+    # weights and nothing depends on a route to Hugging Face from wherever the
+    # job lands. The native route warms it by hand; RUN.md has that command.
     export HF_HOME=/opt/tools/hf-cache
     /opt/tools/RetroTAC/.venv/bin/python - <<'WARM'
 from retrotac.models.ensemble import RetroTAC

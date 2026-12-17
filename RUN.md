@@ -24,7 +24,8 @@ says what that experiment claims and how to read its output.
    ```
 
    `scripts/download_data.py` is the exception and runs as plain `python3`: it is written to the standard
-   library alone so that it can run on the login node, which is where the network is.
+   library alone, and to the old parts of it, so that it runs under whatever `python3` a node carries and
+   before any image exists.
 
 2. **A job is submitted in two steps**, not with `submit.py --slurm`. Render inside the image, `sbatch`
    outside it. [Submitting a job](#submitting-a-job) says why, and B3 renders the whole tree at once so that
@@ -61,7 +62,7 @@ architecture-specific and carry nothing per-person, so everyone on the project r
 image build is the gate on everything in section B, and SLURM will chain the rest for you:
 
 ```bash
-python3 scripts/download_data.py                                          # login node, now
+TMPDIR="$GI2_DATA/tmp" python3 scripts/download_data.py                   # login node, now
 sbatch -A "$ARR_CPU" -p cpu -n 1 -c 16 -t 03:00:00 \
     scripts/build-image.sbatch cpu                                        # queue it; note the job id
 sbatch -A "$ARR_CPU" --dependency=afterok:<that job id> \
@@ -117,7 +118,7 @@ stops if the downloads have not landed. Running B1 on the login node instead lea
 
 | | Do this | Where | Done when | Detail |
 |---|---|---|---|---|
-| B1 | `python3 scripts/download_data.py` | **login node**, or `download-data.sbatch` | a `MANIFEST.json` in each `data/raw/*` | [B1 below](#b1-the-downloads) |
+| B1 | Fetch every raw source | `download-data.sbatch`, or `python3 scripts/download_data.py` with `TMPDIR` set | a `MANIFEST.json` in each `data/raw/*` | [B1 below](#b1-the-downloads) |
 | B2 | Build the corpora | `build-corpora.sbatch`, or by hand in a CPU session | the row counts below match | [B2 below](#b2-the-corpus-builds) |
 | B3 | `apptainer exec -B "$GI2_ROOT" "$GI2_SIF_CPU" python scripts/render-sbatch.py --all` | login node | `run.sbatch` files carry your project path | [Step 2.1](#step-21-re-render-every-sbatch) |
 | B4 | `check-kekulization.py` | in `build-corpora.sbatch` | 0 failures on each, or you know which molecules to drop | [B4 below](#b4-the-kekulization-pre-flight) |
@@ -152,23 +153,40 @@ documented alternative if you want the allocation to outlive the terminal.
 ### B1: the downloads
 
 ```bash
-python3 scripts/download_data.py           # all five sources; --source <name> for one
+sbatch -A "$ARR_CPU" scripts/download-data.sbatch                 # as a job
+TMPDIR="$GI2_DATA/tmp" python3 scripts/download_data.py           # or on a login node
 ```
 
-On the login node, with `python3` and not the image. `download_data.py` imports nothing outside the standard
-library and shells out to `git` and `git-lfs`, which is not in the image; `Batt-P30K.h5` is a 183 MB LFS
-object. The login node is also the one place outbound network is documented to work, and it needs no queue,
-which is why this is the quicker route. `scripts/download-data.sbatch` does the same thing as a job and probes
-for network first, so a node without one fails in seconds.
+Both fetch all five sources; `--source <name>` takes one. With `python3` and not the image:
+`download_data.py` imports nothing outside the standard library and shells out to `git` and `git-lfs`, which is
+not in the image; `Batt-P30K.h5` is a 183.8 MB LFS object.
 
-Minutes to an hour of wall clock, dominated by the 223.6 MB Zenodo archive.
+**Set `TMPDIR` on a login node.** The Batt-SLM clone and its LFS pull go to a temporary directory and come to
+about 400 MB, and the Arrhenius storage page says not to put large amounts of data in `/tmp`, `/var/tmp` or
+`/dev/shm` there. The job needs no such care: it points `TMPDIR` at `/scratch/local`, which is node-local and
+erased between jobs.
+
+**There is no data-transfer node on Arrhenius.** `login.hpc.arrhenius.naiss.se` is the only hostname the
+documentation gives and it is a login node, and outbound network is documented on compute nodes as well —
+"Network connections from Arrhenius HPC compute and login nodes to the outside world are allowed". So the
+choice between the two routes is queue wait against holding a terminal, not bandwidth. The job probes Zenodo
+first, so a node without a route fails in seconds rather than part way through.
+
+Minutes to an hour of wall clock, dominated by the 223.6 MB Zenodo archive and the `git-lfs` pull.
 
 **Check:** a `MANIFEST.json` in each of the five `data/raw/*` directories, each recording a sha256 per file.
 `PROTAC_main_table.txt` should be 6.9 MB and `MG_main_table.txt` 1.7 MB.
 
-**If it fails:** the script stops rather than substituting a source, and refuses a file whose sha256 differs
-from the one already recorded. TPDdb publishes no version in its files, so the manifest date is the only
-provenance these numbers will ever have. `git-lfs is not installed` has an easy fix: `module avail git`.
+**If it fails:** the script stops rather than substituting a source. `git-lfs is not installed` has an easy
+fix: `module avail git`.
+
+**`HAS MOVED since the recorded snapshot` is not a failure.** The `MANIFEST.json` files are committed while the
+data is not, so a clone carries the maintainer's recorded hashes and downloads whatever upstream serves today.
+TPDdb and AutoTPD+ are both updated in place and publish no version, which makes the manifest date the only
+provenance these numbers will ever have — so a changed hash on a freshly downloaded file is recorded, printed
+and continued past. Rebuild any corpus built from that source and commit the updated manifest. A file **already
+on disk** that stops matching its recorded hash is the other case and does stop the script: it was edited or
+truncated after the fact, and the fix is to delete it and re-run.
 
 ### B2: the corpus builds
 
@@ -799,9 +817,8 @@ Without the `metrics` extra, `fcd` records null in every run and the headline un
 exist. It is a pure-Python wheel over torch/numpy/scipy with the ChemNet weights inside it, so there is nothing
 to download at run time.
 
-Then warm the RetroTAC ensemble, which the image build does for you and this route does not. Whether an
-Arrhenius compute node can reach the internet is not documented, so do this on a login node before the first job
-that needs it:
+Then warm the RetroTAC ensemble, which the image build does for you and this route does not. Do it before the
+first job that needs it, so a download is not what a queued job is waiting on:
 
 ```bash
 export HF_HOME="$PWD/tools/hf-cache"
