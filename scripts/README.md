@@ -32,7 +32,8 @@ The tables below cover the whole directory.
 | Script | Purpose |
 |---|---|
 | `build-image.sbatch` | build one Apptainer image as a batch job; takes `gpu` or `cpu` and refuses to build the wrong architecture for the node it lands on |
-| `fetch-and-build-data.sbatch` | RUN.md section B as one job on the `cpu` partition: download every source, build every corpus, kekulize them all |
+| `download-data.sbatch` | fetch every raw source as a job on the `cpu` partition. Needs no image, so it can run before one is built |
+| `build-corpora.sbatch` | build every corpus from those downloads and kekulize them all, on the `cpu` partition inside the x86-64 image. Preprocessing is not part of it |
 | `render-sbatch.py` | render a job's `run.sbatch` without submitting it |
 | `estimate-walltime.py` | derive a walltime for every job by RUN.md's procedure, and write it into each config |
 

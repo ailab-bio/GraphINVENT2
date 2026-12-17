@@ -120,7 +120,7 @@ consequences for whoever owns a program:
 Status is as of 2026-12-15 and is the honest state of the tree, not the design. "Blocked" means a
 job raises or has no input; the blocker is named so nobody rediscovers it.
 
-**Who runs which program, and in what order, is in `RUN.md` § "Programs: who runs what".** This
+**Who runs which program, and in what order, is in `RUN.md` § "Programs".** This
 section says what each experiment claims and where its numbers come from; that one says what to
 submit. Keep the owners in one place — there.
 

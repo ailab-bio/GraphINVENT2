@@ -2361,8 +2361,7 @@ published only as a raster figure, so a `dc` column would be fabricated. The
 dipole here is also the single-conformer DFT value, not the
 three-lowest-conformer average the published chain uses, and the two must not be
 mixed in one table. The stale claim that the upstream file is a 134-byte Git LFS
-pointer survives at `experiments/battery_conditional/instructions.md:13-14`,
-`RUN.md:88` and `RUN.md:929`.
+pointer is gone from every file that carried it, checked 2026-12-17.
 
 **`data/datasets/battslm/` has a builder now**, at
 `scripts/battslm-create-dataset.py`, and it checks the delivered corpus against
