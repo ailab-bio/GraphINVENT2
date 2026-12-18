@@ -394,10 +394,26 @@ C4 decides nothing but gates `mg_goal_directed`, which cannot run without it. No
 or written by one of these three scripts. [Model artifacts](#model-artifacts) lists each one, the command that
 produces it and what loads it.
 
-These are not `submit.py` jobs: a surrogate experiment is a fit script with no `config.yaml`. Run all four on
-the login node or in the same `cpu` session as B2, inside the x86-64 image like every other `python` here —
-`apptainer exec -B "$GI2_ROOT" -B "$GI2_DATA" "$GI2_SIF_CPU" bash experiments/<name>/fit.sh`. A random forest
-over a few thousand rows is minutes.
+These are not `submit.py` jobs: a surrogate experiment is a fit script with no `config.yaml`. Submit all
+three as one job rather than running them on a login node:
+
+```bash
+mkdir -p logs
+sbatch -A "$ARR_CPU" scripts/fit-surrogates.sbatch
+```
+
+A single random forest over a few thousand rows is seconds to a minute, but the three scripts hold about
+**forty** of them between them — per target and endpoint, the pooled warhead-scaffold-grouped and POI-grouped
+ensembles that are the actual reward, and the MG chemotype-selectivity classifier with its two ablations — so
+the request is two hours and the login node is the wrong place for it. The job picks its image from
+`uname -m`, so `-p gpu --gpus=1` works as well if that allocation comes first, and **the three fits run
+independently**: a failure in one does not stop the others, the job exits non-zero and names which failed.
+To run one on its own, inside an allocation you already hold, the script underneath is
+`apptainer exec -B "$GI2_ROOT" -B "$GI2_DATA" "$GI2_SIF_CPU" bash experiments/<name>/fit.sh`.
+
+**Each `fit.sh` re-pulls the TPDdb tables before building its labels**, which needs outbound network and gets
+it on a compute node. TPDdb is updated in place, so `!! tpddb HAS MOVED` there means the labels are newer
+than the corpora; rebuild the corpora before reading a fit against them as final.
 
 C is independent of D and E; it gates the optimization campaigns only. Start it whenever and do not let it hold
 up the priors.

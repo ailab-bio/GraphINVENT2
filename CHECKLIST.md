@@ -41,10 +41,11 @@ sbatch experiments/tutorial_unconditional/jobs/debug/run.sbatch
 apptainer exec -B "$GI2_ROOT" -B "$GI2_DATA" "$GI2_SIF_CPU" \
     python scripts/check-experiments.py
 
-# 4. Fit the three surrogates while those two queue. Minutes each, login node.
-for e in surrogate_protac_optimization surrogate_protac_evaluation surrogate_mg_optimization; do
-    apptainer exec -B "$GI2_ROOT" -B "$GI2_DATA" "$GI2_SIF_CPU" bash "experiments/$e/fit.sh"
-done
+# 4. Fit every surrogate while those two queue. About forty RandomForest fits;
+#    a two-hour request. Independent of steps 1 to 3.
+sbatch -A "$ARR_CPU" scripts/fit-surrogates.sbatch
+#    then read the kill point:
+#    tail -20 logs/surrogates-<jobid>.out
 ```
 
 **Do not re-run `scripts/preflight.sbatch` to get past the cages.** `cage_organic`'s parse cost is unmeasured
@@ -262,12 +263,21 @@ sbatch experiments/protac_transfer/jobs/preprocess_combined/run.sbatch
 ### `[ ]` 13. C — fit the surrogates. Independent of everything else; start whenever.
 
 ```bash
-for e in surrogate_protac_optimization surrogate_protac_evaluation surrogate_mg_optimization; do
-    apptainer exec -B "$GI2_ROOT" -B "$GI2_DATA" "$GI2_SIF_CPU" bash "experiments/$e/fit.sh"
-done
+mkdir -p logs
+sbatch -A "$ARR_CPU" scripts/fit-surrogates.sbatch
 ```
 
-Minutes each; not `submit.py` jobs. **C3 is a kill point:** read the held-out R² against the
+Not `submit.py` jobs — the three `experiments/surrogate_*/fit.sh` in one allocation, about forty
+RandomForest fits: per target and endpoint, the pooled warhead-scaffold-grouped and POI-grouped ensembles
+that are the actual reward, and the MG chemotype-selectivity classifier with its two ablations. Each fit is
+seconds to a minute; the request is two hours. **The three run independently and a failure in one does not
+stop the others**, so one allocation reports on all three; the job still exits non-zero and names which
+failed. A fit that fits and scores *badly* is a result rather than a failure.
+
+Each `fit.sh` re-pulls TPDdb first, so `!! tpddb HAS MOVED` means the labels are newer than the corpora.
+**Check:** a `.log` beside every pickle, and each directory's `PERFORMANCE.md`. No pickle is in a clone.
+
+**C3 is a kill point:** read the held-out R² against the
 mean-prediction baseline in `experiments/surrogate_protac_optimization/PERFORMANCE.md`. If it does not
 beat the baseline, `protac_goal_directed` and `protac_selectivity` do not run — report that and do not
 retry it. Read the **within-target** column, not the pooled one. — `RUN.md` C
