@@ -54,6 +54,7 @@ AR-V7	AR	poi	Splice variant lacking the ligand-binding domain; still the AR gene
 AR/AR-V7	AR	poi	Full-length and splice variant measured together.
 # --- Estrogen receptor -------------------------------------------------------
 ERα	ESR1	poi	Estrogen receptor alpha.
+ER&α	ESR1	poi	Upstream mojibake for ERα, in TPD-2V51GW of the MG main table (`14-3-3σ;ER&α`). Not a guess: the same record gives Target ID `P31947/P03372`, which is SFN and ESR1. Added 2026-12-18, when it stopped the glue selectivity fit; the row carries a real SMILES and a real protein pair, so it is data to normalize rather than a corrupt row to drop.
 ER	ESR1	poi	Estrogen receptor; in a degrader corpus this is ESR1, not the endoplasmic reticulum.
 # --- RAS/RAF/MEK -------------------------------------------------------------
 KRAS	KRAS	poi
