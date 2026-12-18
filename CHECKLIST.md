@@ -4,7 +4,7 @@ What to run on Arrhenius, in dependency order, with the command and the check th
 `RUN.md` explains why each step exists and what to do when one fails; this file is only the sequence.
 Where the two disagree, `RUN.md` is right.
 
-Status is as of **2026-12-17**: `[x]` done, `[~]` submitted and waiting, `[ ]` not started.
+Status is as of **2026-12-18**: `[x]` done, `[~]` submitted and waiting, `[ ]` not started.
 
 Two cluster facts settled on that date, both of which this sequence depends on. `sinfo -o "%P %l"` reports
 `3-00:00:00` on `cpu`, `fat` and `gpu`, so **72 hours is the real wall-time ceiling** and `slurm.max_time`
@@ -14,32 +14,38 @@ bound into the images**: every job below is a render inside the image followed b
 
 ---
 
-## Resume here (2026-12-17 evening)
+## Resume here (2026-12-18 morning)
 
-Steps 1–3, 5, 7 and 8 are done; the corpora built; the self-test is still queued. In the morning, in order:
+**Setup is finished.** Both images, the raw data, the eight corpora, all 231 `run.sbatch`, and the
+self-test, which passed all seven checks on a GH200. Nothing below waits on the cluster any longer.
+In order:
 
 ```bash
 cd "$GI2_ROOT" && gi2
 
-# 1. Confirm last night's corpora job actually finished, not just stopped.
+# 1. Read the two parts of the corpora job nobody has read yet. THIS GATES 2:
+#    a kekulization failure costs minutes here and days inside preprocessing.
 sacct -j <corpora jobid> --format=JobID%22,State,ExitCode,Elapsed
-grep -E "kekuliz|FATAL|^finished|Check the counts" logs/corpora-<jobid>.out
+grep -E "kekuliz|PASS:|FATAL|^===|^finished" logs/corpora-<jobid>.out
 
-# 2. Submit the long pole. Days of PROTAC-Splitter decomposition; everything
-#    in the PROTAC program waits on it, so it goes in before anything in D.
+# 2. The long pole, and nothing else in the PROTAC program starts without it:
+#    days of PROTAC-Splitter decomposition over 1.32M molecules, cold cache.
 sbatch experiments/protac_transfer/jobs/preprocess_combined/run.sbatch
 
-# 3. Fit the surrogates while that runs. Minutes each, login node.
-for e in surrogate_protac_optimization surrogate_protac_evaluation surrogate_mg_optimization; do
-    apptainer exec -B "$GI2_ROOT" "$GI2_SIF_CPU" bash "experiments/$e/fit.sh"
-done
+# 3. Get one GPU job into the queue EARLY -- the gpu partition pended for hours
+#    yesterday, so submit it now and read it whenever it lands. This is step 9,
+#    and it tests the rendered submission path rather than the stack.
+sbatch experiments/tutorial_unconditional/jobs/debug/run.sbatch
 
-# 4. Whenever the GPU job lands:
-tail -3 logs/selftest-<jobid>.out
+# 4. Fit the three surrogates while those two queue. Minutes each, login node.
+for e in surrogate_protac_optimization surrogate_protac_evaluation surrogate_mg_optimization; do
+    apptainer exec -B "$GI2_ROOT" -B "$GI2_DATA" "$GI2_SIF_CPU" bash "experiments/$e/fit.sh"
+done
 ```
 
-Then step 14's open decision — the surfactant entry in `prior_small`'s `extra_dataset` — which is a choice,
-not a command.
+Then the two judgement calls, which are decisions rather than commands: step 13's kill point, the
+held-out R² of `surrogate_protac_optimization` against its mean-prediction baseline; and step 14's
+open question, the surfactant entry in `prior_small`'s `extra_dataset`.
 
 ---
 
@@ -83,7 +89,7 @@ import platform, torch; print(platform.machine(), torch.__version__, torch.versi
 The aarch64 image cannot be checked this way — a login node is x86-64 — which is what step 4 is for.
 — `RUN.md` Step 3
 
-### `[~]` 4. The self-test — tests the GPU half
+### `[x]` 4. The self-test — tests the GPU half
 
 ```bash
 mkdir -p logs
@@ -92,7 +98,16 @@ squeue -u "$USER"
 ```
 
 **Check:** `logs/selftest-<jobid>.out` ends with `PASS: all 7 checks passed.` Under 10 minutes once it
-starts. Nothing on the CPU side waits on this. — `RUN.md` Step 5
+starts, but the `gpu` partition pended for hours before it did. Nothing on the CPU side waits on this.
+— `RUN.md` Step 5
+
+Passed all seven on 2026-12-18: Python 3.13.18 on aarch64, torch 2.14.1+cu130 and CUDA 13.0 on a
+GH200 at capability 9.0, rdkit 2026.09.1, h5py 3.16.0 writing to project storage, xgboost 3.4.1 in
+its subprocess, a GGNN forward and backward on the device, and `dev_zinc` preprocessed and trained
+end to end in 146 s. **What this does not cover:** whether RetroTAC and PROTAC-Splitter import under
+aarch64. Both import under x86-64, and check 5 exercises this project's own xgboost rather than the
+splitter's interpreter, so that question is still open and is answered only on a GPU node. It blocks
+no job before the first `generate`.
 
 ---
 

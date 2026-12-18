@@ -806,8 +806,15 @@ partition it runs on, so do not leave an interactive session open afterwards.
 **The aarch64 image was built on Arrhenius and runs, 2026-12-17.** The Step 5 self-test reports Python 3.13.18
 on aarch64 from `/opt/.venv/bin/python`, `torch 2.14.1+cu130` with CUDA 13.0 on a GH200, rdkit 2026.09.1, h5py
 3.16.0 and xgboost 3.4.1. So the build is permitted, uv's CPython resolves, the aarch64 wheel is a CUDA build,
-and the `%post` assertion never fired. Still unverified: the x86-64 image, and whether PROTAC-Splitter and
-RetroTAC import inside either. See TODO 102.
+and the `%post` assertion never fired. **All seven checks passed on 2026-12-18**, the seventh — `dev_zinc`
+preprocessed and trained end to end — in 146 s.
+
+**The x86-64 image was built on 2026-12-16 and verified from a login node on 2026-12-17**, which is possible
+for that half and not for the other, since the login nodes are x86-64. It reports `x86_64`, a CUDA-enabled
+torch, rdkit, h5py and numpy, and **PROTAC-Splitter and RetroTAC both import inside it**. Still unverified:
+whether those two import under **aarch64**, which only a GPU node can answer — the self-test does not cover it,
+because its xgboost check fits this project's own xgboost rather than the splitter's interpreter. Nothing
+before the first `generate` job depends on the answer. See TODO 102.
 
 ### The native install
 

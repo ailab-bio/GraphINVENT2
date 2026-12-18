@@ -1939,11 +1939,14 @@ external tools; `slurm.container` renders the `apptainer exec` line in
 `run.sbatch`; `GRAPHINVENT_TOOLS` points `src/metrics/_core.py`'s `TOOLS` at the
 image's copy while the decomposition cache stays in the repository, because it is
 output rather than an installed tool. Rendering was verified for both cluster
-shapes and the tools override both ways. **Built on a GPU node on 2026-12-17**,
-where `scripts/cluster_selftest.sbatch` reported Python 3.13.18 on aarch64, torch
-2.14.1+cu130 on a GH200, rdkit, h5py against project storage, xgboost in its
-subprocess and a GGNN forward and backward on the device — six of seven checks,
-the seventh being the dataset defect below. **The x86-64 image was built on
+shapes and the tools override both ways. **Built on a GPU node on 2026-12-17 and
+passing all seven self-test checks on 2026-12-18**, where
+`scripts/cluster_selftest.sbatch` reported Python 3.13.18 on aarch64, torch
+2.14.1+cu130 and CUDA 13.0 on a GH200 at capability 9.0, rdkit 2026.09.1, h5py
+3.16.0 writing to project storage, xgboost 3.4.1 in its subprocess, a GGNN forward
+and backward on the device, and `dev_zinc` preprocessed and trained end to end in
+146 s. The 2026-12-17 run reported six of the seven, the seventh being the dataset
+defect below. **The x86-64 image was built on
 2026-12-16 and verified from a login node on 2026-12-17** -- possible for that half
 and not for the other, because the login nodes are x86-64 -- reporting `x86_64`, a
 CUDA-enabled torch, rdkit, h5py and numpy, and **RetroTAC and PROTAC-Splitter both
@@ -1958,7 +1961,9 @@ passed only on a machine that had already preprocessed `dev_zinc` and reported
 `FileNotFoundError` on every fresh clone, which on a cluster reads as a broken
 image or an unwritable filesystem. It runs `tutorial_preprocess/jobs/debug` first
 now, which makes the check self-contained and exercises the HDF5 write it used to
-assume.
+assume. **Confirmed against the cluster rather than against a laptop on
+2026-12-18**: check 7 passed on a GH200 node, from a clone that had never
+preprocessed `dev_zinc`, in 146.3 s and writing two checkpoints.
 
 **Sparse graph storage is built**, with the derived `block_size` and the `int16` node counters,
 verified 2026-12-12 by the full suite on this machine. What is deliberately NOT done is the
