@@ -157,7 +157,20 @@ python scripts/surfactant-create-dataset.py --input <in-house file> --output dat
 
 Raw downloads are not committed; their manifests are, so every number is traceable to a dated
 snapshot. `scripts/` also holds the activity-label parser, the surrogate trainer, the screening
-baseline and the cross-seed aggregator. Each prints what it did and writes its own provenance.
+baseline and the cross-seed aggregator. Each prints what it did and writes its own provenance,
+including the RDKit version it ran under — the canonical SMILES a corpus is keyed on is RDKit's, so a
+rebuild under another release can differ in stereo-bond notation while holding the same molecules.
+
+Two pre-flights run over whatever is built, and both are worth reading before a preprocess job:
+
+```bash
+python scripts/check-kekulization.py      # gates: the edge vocabulary has no aromatic channel
+python scripts/check-stereochemistry.py   # reports: how much stereochemistry the graph discards
+```
+
+The second is not a pass or a failure. `use_chirality` is false, so the model cannot represent the
+stereochemistry 63% of ZINC250k carries, and stereoisomers of one molecule are one graph — that is a
+modeling decision, and the script is what keeps it from being taken by default.
 
 ## Check what you changed
 

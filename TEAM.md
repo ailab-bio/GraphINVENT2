@@ -278,6 +278,27 @@ baseline column is virtual screening, which is implemented.
 
 ## 6. Things that will trip you up
 
+- **The corpora carry stereochemistry and the model does not.** 63.1% of ZINC250k molecules have a
+  defined stereocenter or double-bond geometry — 222,217 centers — and `use_chirality` is **false**,
+  so the node features have no chirality block and `MolecularGraph` discards all of it. Generated
+  molecules are flat. Two live consequences: a flat molecule is not the same compound as either
+  enantiomer, and **stereoisomers are the same training example twice** — 7.04% of `tpddb_protac`
+  rows collapse to a graph another row already supplies. Run
+  `scripts/check-stereochemistry.py` before you reason about any corpus. What is NOT affected is the
+  splits: scaffolds are computed with `includeChirality=False`, so stereoisomers share a split group
+  and no identical graph straddles train and test — measured over all 1,223 collapsing groups.
+- **Standardization lives in the builders, not in `preprocess`.** Each corpus is canonicalized,
+  deduplicated and filtered by its own `scripts/*-create-dataset.py`, which records what it removed in
+  that corpus's `PROVENANCE.json`. So "re-run preprocessing" does not re-standardize anything — the
+  builder does. The builders had drifted apart and were reconciled on 2026-12-18; `RUN.md` B6 carries
+  the table of which filter each applies. Two still differ by design and one is a gap: `cage` has no
+  molecule-level duplicate check.
+- **A corpus that rebuilds differently is probably a different RDKit, not a different corpus.** The
+  canonical SMILES these corpora are keyed on is RDKit's, and its choice between `/` and `\` for a
+  double-bond geometry moves between releases: a ZINC250k rebuild returned all 249,455 molecules with
+  80 spelled the other way, identical by InChI. Every `PROVENANCE.json` records `rdkit_version` since
+  2026-12-18 — compare it first.
+
 - **The conditional panels were rebuilt onto the settled targets on 2026-12-13** and the smoke
   jobs were not. `protac_conditional` is now SMARCA2 / AR / KRAS and `mg_conditional` is
   GSPT1 / VAV1 / CK1α, both resolved through `data/surrogates/target_symbol_map.tsv` so a

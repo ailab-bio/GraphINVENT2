@@ -45,6 +45,16 @@ QUALITY_SA_MAX = 4.5
 # one is appropriate for: SA < 4.5 passes 93.8% of drug-like ZINC molecules,
 # and retrotac >= 0.30 passes 94.0% of real degraders. That makes the two gates
 # reject comparable tails rather than comparable numbers.
+# TWO THINGS MAKE THIS NUMBER PROVISIONAL, not one. It was matched to 94.0% of
+# real degraders under the SUPERSEDED single GNN refit, which the published
+# 27-member ensemble replaced on 2026-11-14, so it is already uncalibrated
+# against the model that runs today. And a NEWER retrained ensemble is expected
+# (flagged 2026-12-18 in src/metrics/_retrotac.py), which would make it two
+# models stale. A different predictor has a different spread, so neither the
+# floor nor the matched-permissiveness argument above transfers by assumption.
+# Re-measure on a degrader sample and record the number with the model it was
+# measured against. Until then, report no bifunctional
+# `quality_filtered_top10_mean`, `retrotac_pass_rate` or triage rate.
 QUALITY_RETROTAC_MIN = 0.30
 
 

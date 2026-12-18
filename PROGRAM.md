@@ -215,9 +215,17 @@ error recommends. `data/datasets/zinc250k_n75/SOURCES.md` carries this.
 **`extra_dataset` is a list as of 2026-12-15**, and `prior_small` is why. A
 prior and its task corpus must share one feature vocabulary or the checkpoint
 cannot load into the task model; `prior_small` has three task corpora, and the
-surfactant one is the only corpus in the project whose `formal_charge`
-vocabulary carries -1 and +1. Scanning only one of the three gave a prior that
-two of the three programs structurally could not use.
+vocabulary is DERIVED by scanning all of them at preprocess time rather than
+declared.
+
+This paragraph justified the list by saying the surfactant corpus is the only one
+whose `formal_charge` vocabulary carries -1 and +1. **Measured 2026-12-18, that
+is false**: ZINC250k carries both, so the derived charge set is `[-1, 0, 1]` with
+or without it. The list is still right for the first reason -- one derived
+vocabulary across the prior and every task corpus -- and the scan is what
+establishes which elements and charges are in it rather than assuming. Whether
+the surfactant corpus widens that vocabulary, and so whether D1 is blocked on it,
+is an open question; `CLAUDE.md` § "The surfactant program" carries it.
 
 This replaces five per-program priors. `CLAUDE.md` § "The prior structure"
 carries the same decision — that section was titled "The five program priors are

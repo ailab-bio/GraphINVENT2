@@ -62,10 +62,12 @@ weights — so that **a compute node with no outbound network needs nothing from
 the login node**. The repository, the data root and `tools/splitter-cache/` stay
 outside and are bind-mounted, the first two by the rendered `run.sbatch`.
 
-*Unverified: no image has been built. Apptainer does not run on macOS, so every
-line of the definition is documentation-derived, including whether an
-unprivileged `apptainer build` is permitted on Arrhenius. Build it before
-trusting any of it; see TODO 102.*
+*Both images are built and both run: x86-64 on 2026-12-16 and aarch64 on
+2026-12-17, each with `--fakeroot`, about 19 GiB apiece. The aarch64 one passed
+all seven checks of `scripts/cluster_selftest.sbatch` on a GH200 on 2026-12-18,
+and RetroTAC and PROTAC-Splitter were confirmed to import inside the x86-64 one
+from a login node. What is still unverified is whether those two import under
+**aarch64**, which only a GPU node can answer; see TODO 102.*
 
 ---
 
@@ -263,6 +265,7 @@ a small-sample `fcd` as a smoke signal and not a result.
 | License | MIT |
 | Install | `bash tools/install.sh` |
 | Required? | Required when `bifunctional: true`; absent, `retrotac_*` record null and the quality gate has no substitute for SA score |
+| **Pending update** | **A newer retrained ensemble from the same authors is expected and this pin is not it.** Flagged 2026-12-18. When it lands, move together: `RETROTAC_HF_REPO` and `RETROTAC_HF_REVISION` in `src/metrics/_retrotac.py`, the `Pinned to` row above, `QUALITY_RETROTAC_MIN` in `src/metrics/_budget.py` (already uncalibrated against *this* pin, so it would be two models stale), and every committed `retrotac_*` figure, each of which measures whichever model produced it |
 
 **Why it exists at all.** SA score reads a PROTAC's size as difficulty.
 Measured here on 500 real TPD-DB degraders, median SA is 4.71 and **58.6% fail

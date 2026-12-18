@@ -57,6 +57,7 @@ import json
 import sys
 from pathlib import Path
 
+import rdkit
 from rdkit import Chem, RDLogger
 
 RDLogger.DisableLog("rdApp.*")
@@ -227,6 +228,7 @@ def main() -> int:
         return heavy[min(n - 1, int(round(p * (n - 1))))]
 
     provenance = {
+        "rdkit_version": rdkit.__version__,
         "source_file": str(args.input),
         "source_sha256": hashlib.sha256(args.input.read_bytes()).hexdigest(),
         "built_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),

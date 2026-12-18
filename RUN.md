@@ -331,6 +331,18 @@ chemistry the vocabulary is missing, and the same 10 molecules are rejected from
 one of these counts is a possible gap and the other is a curation nuisance, and they should not be quoted as
 one number.
 
+### B3b: what the corpus build now reports
+
+Every builder prints a duplicate count, and the arithmetic closes: records in, minus each named rejection
+reason, equals molecules out. Read it. A corpus whose duplicate count is a large fraction of its input is
+telling you something about the source — `tpddb_glue` at 360 of 5,890 is TPDdb and AutoTPD+ overlapping, and
+the combined PROTAC corpus's 19,684 is the real and synthetic halves overlapping, which is a result rather
+than bookkeeping and is the measurement of how much of the enumerated library was already a real degrader.
+
+Each `PROVENANCE.json` now records `rdkit_version`. Compare it before treating a rebuild that differs as a
+real change: the canonical SMILES these corpora are keyed on is RDKit's, and its choice between `/` and `\`
+for a double-bond geometry moves between releases.
+
 ### B4: the kekulization pre-flight
 
 Run this before submitting any preprocess job. The edge vocabulary is SINGLE / DOUBLE / TRIPLE / DATIVE — four
@@ -368,14 +380,87 @@ a laptop. Preprocessing parses the same corpus, so read that before submitting t
 script prints a running count every 5,000 molecules, so a slow corpus looks different from a hung one, and
 `--corpus <path>...` checks the organic corpora in a minute and leaves the cages to their own run.
 
-**Expect 0 failures.** Measured 2026-12-16: ZINC250k 249,455 of 249,455 and `tpddb_glue` 5,523 of 5,523. **The
-glue figure is against the 12-15 snapshot, which no longer exists** — that corpus is 5,495 molecules since the
-12-17 rebuild, so it needs re-measuring like the rest; ZINC250k's source is a fixed file and its figure stands.
-The degrader corpora and the cages are unmeasured, and this is the step that measures them. If a corpus reports
+**Measured on Arrhenius 2026-12-18: every organic corpus kekulizes, zero failures, over 1,760,582 molecules
+in eight corpora** — ZINC250k 249,455/249,455, `tpddb_protac_combined` 1,326,499/1,326,499, `tpddb_protac`
+23,280/23,280, `tpddb_glue` 5,495/5,495, the two conditional panels at 8,358 and 2,262, `battslm`
+115,714/115,714 and `battp30k` 29,519/29,519. That retires the residual risk the four-feature edge vocabulary
+carried: the guard requiring `use_aromatic_bonds` whenever `use_dative_bonds` was set was deleted on the
+strength of hand-tested motifs with the degrader corpora unmeasured, and they are measured now. **Only the two
+cage corpora remain unmeasured**, and that run was killed by its wall inside `cage_organic`. If a corpus reports
 failures, drop those molecules and rebuild — a molecule RDKit cannot kekulize is almost always a valence-broken
 extraction artifact. Setting `use_aromatic_bonds: true` for one dataset is the other option and a poor one: it
 widens `n_edge_features` to 5 and makes that dataset's checkpoints incompatible with every other's, which
 breaks the shared-prior structure.
+
+### B5: the stereochemistry report
+
+**The corpora keep stereochemistry and the model cannot represent it.** Every builder canonicalizes with
+`Chem.MolToSmiles`, which writes isomeric SMILES, so stereocenters and double-bond geometry survive into the
+`.smi`. `use_chirality` is **false** by default, so `n_chirality` is 0, the node feature vector has no
+chirality block, and `MolecularGraph` discards all of it at graph construction. **Nothing warned about this
+until 2026-12-18.**
+
+```bash
+apptainer exec -B "$GI2_ROOT" -B "$GI2_DATA" "$GI2_SIF_CPU" \
+    python scripts/check-stereochemistry.py
+```
+
+Measured, and the numbers are the point:
+
+| corpus | molecules | carry stereochemistry | centers | distinct graphs | rows that collapse |
+|---|---|---|---|---|---|
+| `zinc250k` | 249,455 | **157,336 (63.1%)** | 222,217 | 247,804 | 1,651 (0.66%) |
+| `tpddb_protac` | 23,276 | 15,074 (64.8%) | 40,458 | 21,638 | **1,638 (7.04%)** |
+| `tpddb_glue` | 5,523 | 1,761 (31.9%) | 3,279 | 5,220 | 303 (5.49%) |
+| `battslm` | 115,714 | 0 (0.0%) | 0 | 115,714 | 0 |
+
+**Two consequences, and they are different problems.** The model is stereo-blind, so a generated molecule is
+flat and is not the same compound as either enantiomer — a modeling decision, and `use_chirality` is a
+`SHAPE_KEY`, so turning it on widens every stored tensor and invalidates every checkpoint. And **stereoisomers
+are duplicate training examples**: deduplication is on the isomeric canonical SMILES, which is correct because
+two enantiomers are two compounds and neither should be deleted, but they decode to one graph, so the model
+sees that example two or more times and weights the scaffold accordingly. Turning `use_chirality` on removes
+both at once. Leaving it off is a defensible choice; leaving it off without knowing the 63% is not.
+
+**What is NOT a problem, measured so it is not re-litigated.** The splits are safe. `DataProcessor` computes
+Bemis-Murcko scaffolds with `includeChirality=False`, so every stereoisomer of a molecule lands in one scaffold
+group and therefore one split — checked over all 1,223 collapsing groups of `tpddb_protac`, none of which
+straddles. **An identical graph cannot appear in both train and test.** Novelty is safe for the same kind of
+reason: `_core.py` re-canonicalizes the training reference through the running RDKit rather than string-matching
+the corpus file, so both sides of the comparison are always in one dialect.
+
+### B6: what standardization each builder applies, and where it differs
+
+Standardization lives in the **builders**, not in `preprocess`, and that is deliberate: it is recorded once per
+corpus in that corpus's `PROVENANCE.json`, so a reader can see what was removed without re-running anything.
+The cost is that the builders can drift apart, and they had. Audited 2026-12-18:
+
+| builder | unparseable | multi-fragment | element vocab | radical | size cap | duplicate | isotope |
+|---|---|---|---|---|---|---|---|
+| `zinc` | yes | yes | — | **yes, added 12-18** | yes | **counted 12-18** | — |
+| `tpddb` | yes | yes | yes | yes | yes | **counted 12-18** | — |
+| `battslm` | yes | yes | — | yes | — | **counted 12-18** | yes |
+| `battp30k` | yes | yes | — | — | yes | **counted 12-18** | — |
+| `surfactant` | — | yes | — | — | — | yes | yes |
+| `cage` | — | yes | — | — | — | **no** | yes |
+
+Three things that audit changed. **Deduplication was happening everywhere and counted nowhere**: `kept` is a
+dict keyed on canonical SMILES, so a duplicate vanished with nothing in the log, and "no duplicates" and
+"duplicates silently removed" looked identical. On the 12-17 build that hid **19,684** collapses in the
+combined PROTAC corpus — 1,346,203 records in, 1,326,499 out, 20 drops accounted for — and 360 in
+`tpddb_glue`. Every builder now prints the count and the arithmetic closes. **ZINC250k had no radical check**,
+which `tpddb` applies for a reason that holds identically: an open shell is not a molecule, `graph_to_mol`
+refuses to emit one, so training on one asks the model for a distribution it may not sample. Measured, ZINC250k
+carries zero radicals and zero isotope labels, so the check changes nothing today and catches a future re-pull.
+And **every builder now records `rdkit_version` in its provenance**, because the corpora are chemically
+reproducible and not byte-reproducible: rebuilding ZINC250k under RDKit 2026.03.6 returned all 249,455
+molecules with 80 of them spelled with the opposite `/`–`\` stereo-bond direction, identical by InChI. Without
+that field a version difference cannot be told from a real change.
+
+**`cage` still has no molecule-level duplicate check**, so two depositions of one cage would be two training
+examples. Left as a known gap rather than fixed blind: that corpus is a connection table from crystal
+structures, deduplication there is a structural question rather than a string comparison, and the cage program
+has no job directories at all.
 
 ## C. Fit the surrogates
 
@@ -417,6 +502,26 @@ than the corpora; rebuild the corpora before reading a fit against them as final
 
 C is independent of D and E; it gates the optimization campaigns only. Start it whenever and do not let it hold
 up the priors.
+
+**Censored measurements are kept at the bound.** Settled 2026-12-18; they were dropped until then. A censored
+row reports an inequality rather than a value — `DC50 > 10000 nM` means the assay reached 10 µM without
+reaching 50% degradation. About 7.8% of TPDdb PROTAC DC50 rows carry an operator, and 685 of AutoTPD+'s 4,093
+(16.7%): 415 `>`, 169 `<`, 77 `~`, 24 `<=`.
+
+Dropping them was not the neutral choice it looks like: the `>` rows are the **measured inactives**, which a
+reward fitted only on compounds that worked has never seen, and the `<` rows are the **most potent compounds in
+the set**, whose removal truncates the very tail the optimization is shaped to reach. Keeping them costs
+something in the other direction and it is worth being blunt about: **for `>` the retained number is not what
+the experiment measured.** Recording pDC50 5.00 for a compound that never reached 50% degradation asserts a
+potency it was shown not to have, and places it mid-range rather than past the weak end. `<` and `<=` err the
+benign way, understating a real compound.
+
+So **every such row is flagged**. The label table carries a `censored` column holding the operators behind that
+row's replicates — `.` when all were exact, and both when a group mixes an exact reading with a bounded one —
+and `_PROVENANCE.json` records the per-operator counts. `train-surrogate.py` reads columns by name and ignores
+the rest, so the flag costs the fit nothing and a sensitivity analysis that excludes `>` rows needs no
+re-derivation. **Run that sensitivity check before quoting any pDC50 figure**, and see
+`manuscript/experiment-plan.md` § "Surrogate specification" for the limitation as it must appear in the paper.
 
 ## D. Train the three priors
 
@@ -1366,10 +1471,21 @@ it elsewhere, either pass the job path directly, since `submit.py` takes any pat
 No `.pickle` or `.pkl` is committed, anywhere: both are gitignored at the root with no exceptions. A fresh clone
 therefore has none of the model artifacts, and this section is the one place that says how to produce each.
 
+> **PENDING: the RetroTAC ensemble is being replaced.** Flagged 2026-12-18. A newer retrained ensemble from the
+> same authors is expected, and the pin in `src/metrics/_retrotac.py`
+> (`ailab-bio/RetroTAC`, revision `d4bed92`) is the current one rather than the intended one. **Do not report a
+> bifunctional `retrotac_*` figure, `quality_filtered_top10_mean`, `retrotac_pass_rate` or triage rate as final
+> until it lands and is calibrated.** Four things move together and none follows automatically: the repo id and
+> revision in `_retrotac.py`; the `Pinned to` row in `tools/README.md`; `QUALITY_RETROTAC_MIN` in
+> `src/metrics/_budget.py`, which is **already** uncalibrated against the present pin because its 0.30 floor was
+> matched to 94.0% of real degraders under the superseded single GNN, so a second change leaves it two models
+> stale; and every committed `retrotac_*` number, each of which measures whichever model produced it. A
+> different predictor has a different spread.
+
 | | How it arrives | How it is pinned |
 |---|---|---|
 | **Downloaded** | `bash tools/install.sh`, which the image build runs, into `tools/hf-cache/` or `tools/pmo-oracles/` | by **revision or sha256**. Re-running it anywhere gives the same bytes |
-| **Fitted here** | one of three `experiments/surrogate_*/fit.sh`, which rebuild their label tables from the committed corpora first | by **procedure**: the script, its seed and the `.log` beside the pickle. A refit after a new AutoTPD+ pull is a different fit, which is why the log and `PERFORMANCE.md` are committed and the pickle is not |
+| **Fitted here** | one of three `experiments/surrogate_*/fit.sh`, which re-pull the raw TPDdb tables and rebuild their label tables from those — **not** from the committed corpora, and **not** from AutoTPD+, which they do not read at all | by **procedure**: the script, its seed and the `.log` beside the pickle. A refit after a new TPDdb pull is a different fit, which is why the log and `PERFORMANCE.md` are committed and the pickle is not |
 
 ### Downloaded by the container build
 
@@ -1854,10 +1970,15 @@ sbatch experiments/surfactant_transfer/jobs/scratch_control/run.sbatch
 sbatch experiments/surfactant_transfer/jobs/transfer_arm/run.sbatch   # needs prior_small
 ```
 
-**The absent corpus also blocks two other programs.** `prior_small`'s `extra_dataset` must scan it, because it
-is the only corpus here whose `formal_charge` vocabulary carries −1 and +1, and a prior built without it yields a
-checkpoint `surfactant_transfer` cannot load. So the small prior cannot be built in its final form until this
-corpus exists; see D1.
+**Whether the absent corpus blocks two other programs is now an open question, not a fact.** This said
+`prior_small`'s `extra_dataset` must scan it because it is the only corpus here carrying −1 and +1 formal
+charges. **Measured 2026-12-18, that is false:** ZINC250k carries both on its own — 26,264 atoms at −1 and
+76,813 at +1 — so the vocabulary `prior_small` derives without the surfactant corpus is already `[-1, 0, 1]`,
+and the elements are `Br, C, Cl, F, I, N, O, P, S`. The risk that remains is only that the surfactant corpus
+might widen one of those, since the vocabulary is derived at preprocess time and a prior whose vocabulary is
+too narrow cannot load into `surfactant_transfer` — so the 72 hours would be spent twice. **Ask for that
+corpus's element and formal-charge ranges before the corpus itself**: if they fall inside the sets above, D1
+can be built now. See D1.
 
 When the model arrives, check three things before using it as a reward: its `type`, its fingerprint parameters
 (nothing in a pickle records them, so a mismatch shows up as uniformly poor predictions and not as an error), and

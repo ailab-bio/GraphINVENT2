@@ -89,6 +89,7 @@ done
 # Cell line is augmented with an `unspecified` reading for the same reason as
 # the degraders: a generated molecule has never been in an assay, and without
 # it inference would score every molecule as though run in the modal cell line.
+mkdir -p "$HERE/pooled"   # not in a clone: only the committed .log files make one
 for ENDPOINT in pdc50 dmax; do
   python scripts/tpddb-activity-labels.py --modality glue \
       --target all --endpoint "$ENDPOINT" \

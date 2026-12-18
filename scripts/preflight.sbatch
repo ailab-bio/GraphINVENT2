@@ -110,4 +110,16 @@ echo
 echo "== kekulization pre-flight"
 "${PY[@]}" scripts/check-kekulization.py
 echo
+
+# REPORTS, does not gate -- there is nothing a corpus can get WRONG here.
+# Stereochemistry in a corpus is information; the number that matters is how much
+# of it the current `use_chirality: false` throws away, and whether two
+# stereoisomers of one molecule are therefore the same training example twice.
+# Measured 2026-12-18: 63.1% of ZINC250k molecules carry stereochemistry and
+# 0.66% of its rows collapse to a graph another row already supplies; for
+# `tpddb_protac` that collapse is 7.04%. Last, because it is the only step here
+# whose output is a decision for the maintainer rather than a pass or a failure.
+echo "== stereochemistry report"
+"${PY[@]}" scripts/check-stereochemistry.py || true
+echo
 echo "finished: $(date -Is)"

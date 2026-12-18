@@ -48,6 +48,7 @@ import zipfile
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+import rdkit
 from rdkit import Chem, RDLogger
 from rdkit.Chem import Crippen, Descriptors
 
@@ -348,6 +349,7 @@ def curate(
     n_too_large = 0
     n_bad_element = 0
     n_radical = 0
+    n_duplicate = 0
     rejected_elements: Dict[str, int] = {}
 
     for record in records:
@@ -374,6 +376,16 @@ def curate(
 
         canonical = Chem.MolToSmiles(mol)
         if canonical in kept:
+        # COUNTED, NOT JUST COLLAPSED. Deduplication is the single largest
+        # curation action this builder takes and it was invisible until
+        # 2026-12-18: the printed line named five rejection reasons and omitted
+        # this one, so "no duplicates" and "duplicates silently removed" looked
+        # identical. On the 2026-12-17 Arrhenius build that hid 19,684 of them --
+        # 1,346,203 records in, 1,326,499 out, 20 drops accounted for. That
+        # number is also the measurement of how much the real and synthetic
+        # halves of the combined corpus overlap, which is a result rather than
+        # bookkeeping.
+            n_duplicate += 1
             continue
         kept[canonical] = {
             "smiles": canonical,
@@ -388,7 +400,8 @@ def curate(
     print(
         f"  {len(kept)} usable, {n_unparseable} unparseable, "
         f"{n_multifragment} multi-fragment, {n_too_large} over the size cap, "
-        f"{n_bad_element} outside the element vocabulary, {n_radical} radical",
+        f"{n_bad_element} outside the element vocabulary, {n_radical} radical, "
+        f"{n_duplicate} duplicate",
         flush=True,
     )
     if rejected_elements:
@@ -770,6 +783,7 @@ def main() -> int:
         ),
         "retrieved_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "sources": sources,
+        "rdkit_version": rdkit.__version__,
         "selection": {
             "rule": "sorted by (heavy atom count, canonical SMILES); first N kept",
             "n_molecules": len(selected),

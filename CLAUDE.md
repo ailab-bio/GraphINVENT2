@@ -627,11 +627,20 @@ The program now resumes from `prior_small`, the shared small prior, and
 `surfactant_transfer/jobs/scratch_control` is the job the prior used to be — training directly on
 the surfactant corpus, which is the procedure that paragraph described.
 
-**And the absent corpus now blocks two other programs.** `prior_small`'s `extra_dataset` must scan
-the surfactant corpus, because it is the only corpus in the project whose `formal_charge` vocabulary
-carries -1 and +1; a prior built without it yields a checkpoint `surfactant_transfer` structurally
-cannot load. So the in-house corpus is a prerequisite for the molecular glue and battery programs
-too, which it was not before.
+**The claim that the absent corpus blocks two other programs rests on a premise that is FALSE, and
+the premise was measured on 2026-12-18.** It said the surfactant corpus is the only one whose
+`formal_charge` vocabulary carries -1 and +1. **ZINC250k carries both on its own** — 26,264 atoms at
+-1 and 76,813 at +1 — so the vocabulary `prior_small` derives without the surfactant corpus is already
+`[-1, 0, 1]`, exactly what it would be with it unless that corpus contains a charge outside ±1 or an
+element outside `Br, C, Cl, F, I, N, O, P, S`.
+
+**So D1 may not be blocked at all, and that is worth deciding rather than assuming**, because
+`prior_small/jobs/prior_zinc` is a 72-hour run that the glue, battery, surfactant and benchmark
+programs all wait on. What remains true is the shape of the risk: the vocabulary is DERIVED at
+preprocess time, so if the surfactant corpus does widen it, a prior built now could not load into
+`surfactant_transfer` and the 72 hours would be spent twice. What is no longer true is that it
+certainly widens it. The cheap resolution is to ask for the corpus's element and charge ranges before
+the corpus itself; if they fall inside the set above, D1 can be built now.
 
 **pCMC is the negative base-10 logarithm of the critical micelle concentration in mol/L**, so a
 higher pCMC is a lower CMC and a more surface-active molecule; the objective maximizes it. The model
@@ -725,9 +734,12 @@ the remedy that error recommends.
 
 **`extra_dataset` is a list**, and `prior_small` is why: a prior and its task corpus must share one
 feature vocabulary or the checkpoint cannot load into the task model, and `prior_small` has three task
-corpora. The surfactant corpus is what makes it load-bearing — it is the only corpus here whose
-`formal_charge` vocabulary carries -1 and +1, because its head groups are charged, so scanning only
-the glue corpus gave a prior that two of the three programs structurally could not use. The cost is
+corpora. The surfactant corpus was described here as what makes it load-bearing, on the grounds that
+it is the only corpus carrying -1 and +1 formal charges; **that is false and was measured false on
+2026-12-18** — ZINC250k carries both, so the derived vocabulary is `[-1, 0, 1]` with or without it.
+`extra_dataset` is still load-bearing for the reason above, that a prior and its task corpora must
+share one derived vocabulary, and the glue and Batt-SLM entries still do work: Batt-SLM contributes no
+element ZINC250k lacks but the scan is what establishes that rather than assumes it. The cost is
 that every program pays for the union: the action tensor is wider for each task model than its own
 corpus needs, most starkly for battery.
 
@@ -1518,6 +1530,14 @@ or a recorded redraw from the committed degrader corpus. Until that is done, no 
 `quality_filtered_top10_mean`, `retrotac_pass_rate` or triage rate should be reported. Either
 confirm 0.30 or move it, and record which.
 
+**And a THIRD RetroTAC model is coming, flagged 2026-12-18 on the maintainer's notice.** A newer
+retrained ensemble from the same authors is expected to replace `ailab-bio/RetroTAC`, which would
+leave `QUALITY_RETROTAC_MIN` two models stale rather than one, so do the re-measurement against
+whichever model is pinned when it is done and record the model alongside the number. The pin lives in
+one place, `RETROTAC_HF_REPO` and `RETROTAC_HF_REVISION` in `src/metrics/_retrotac.py`, and moves
+together with `tools/README.md`'s inventory row, the floor in `src/metrics/_budget.py` and every
+committed `retrotac_*` figure. `RUN.md` § "Model artifacts" carries the same list for operations.
+
 **When the oracle is a learned surrogate it is one pooled ensemble, not a pair.** One oracle per
 property per program, fitted on all available data: a **random forest** over a 2048-bit Morgan2
 fingerprint plus nine RDKit descriptors and one-hot POI, E3 ligase and cell line, trained across
@@ -1697,7 +1717,7 @@ two silent defects that a round-trip assertion catches at once. `RemoveHs` under
 valence, so `GetTotalNumHs()` returned 0 for every heavy atom and benzene
 preprocessed as six carbons with no hydrogens; and sanitizing with aromaticity
 perception on discarded the connection table's own single/double pattern in
-favour of aromatic flags, which `SDWriter` re-emits as MDL bond type 4, so
+favor of aromatic flags, which `SDWriter` re-emits as MDL bond type 4, so
 corpus to split file to graph was lossy -- the corpus kekulized 0/60 failures
 while the split files written from it failed 3/60 and preprocessing died partway
 through the test split. Both produced wrong graphs rather than errors. The same
@@ -1761,17 +1781,25 @@ vocabulary recorded under [Hyperparameters](#hyperparameters):
 
 | `max_n_nodes` | dense row | sparse row | one 100,000-row loader block, dense → sparse |
 |---|---|---|---|
-| 75 (small prior, glue / battery / surfactant) | 54.1 KB | 2.48 KB | 5.2 GB → 0.24 GB |
-| 150 (medium prior, PROTAC) | 152.2 KB | 4.90 KB | 14.5 GB → 0.47 GB |
-| 300 | 480.2 KB | 9.73 KB | 45.8 GB → 0.93 GB |
-| 440 (large prior, cage) | 944.9 KB | 14.24 KB | 90.1 GB → 1.36 GB |
+| 75 (small prior, glue / battery / surfactant) | 55.1 KB | 2.55 KB | 5.3 GB → 0.24 GB |
+| 150 (medium prior, PROTAC) | 154.1 KB | 5.04 KB | 14.7 GB → 0.48 GB |
+| 440 (large prior, cage) | 950.5 KB | 14.67 KB | 90.6 GB → 1.40 GB |
 
 **Recomputed 2026-12-15 and the basis is stated because the previous figures
 could not be reproduced.** These come from `get_tensor_dimensions` and
 `_sparse_row_bytes` at the current defaults — **four edge features**, no
-chirality, 7 atom types, 3 formal charges, 5 implicit-H states, every stored
-array `int8` — summing `nodes`, `edges`, `f_add`, `f_conn` and `f_term` for the
-dense row. The rows this replaces were labeled 108 (PROTAC) and 400 (cage),
+chirality, and the vocabulary `prior_small` actually derives: **9 atom types, 3
+formal charges and 4 implicit-H states**, every stored array `int8` — summing
+`nodes`, `edges`, `f_add`, `f_conn` and `f_term` for the dense row.
+
+**The basis read "7 atom types, 3 formal charges, 5 implicit-H states" until
+2026-12-18 and no corpus here has that vocabulary.** It is derived at preprocess
+time by the corpus scan in `parameters/config.py`, not declared, and measured over
+ZINC250k plus `tpddb_glue` plus `battslm` it is 9 / 3 / 4: `Br, C, Cl, F, I, N, O,
+P, S`, charges `-1, 0, +1`, and implicit-H counts `0, 1, 2, 3`. The figures above
+move 2 to 3% at the corrected vocabulary, which changes no decision and is why
+this went unnoticed; the 300-node row is gone because no program uses that cap.
+Recompute rather than adjust, and state the vocabulary you used. The rows this replaces were labeled 108 (PROTAC) and 400 (cage),
 which are not the caps any program uses now, and were computed at five edge
 features; their values (174 KB, 772 KB, 1.23 MB) do not follow from
 `get_tensor_dimensions` at the vocabulary they claimed, with or without
@@ -1847,7 +1875,8 @@ changes the reported sample efficiency.
   sha256**, so they reproduce bit-for-bit -- the RetroTAC ensemble is pinned to revision `d4bed92`
   in `src/metrics/_retrotac.py`, and a null revision there would let an upstream re-push change
   every `retrotac_*` number silently. **Fitted** artifacts come from one of the three
-  `experiments/surrogate_*/fit.sh`, which rebuild their label tables from the committed corpora
+  `experiments/surrogate_*/fit.sh`, which re-pull the raw TPDdb tables and rebuild their label
+  tables from those rather than from the committed corpora
   first, and are pinned only by **procedure**: the script, its seed and the `.log` beside the
   pickle, which is why the log and the directory's `PERFORMANCE.md` are committed and the pickle is
   not. A pickle that no script writes is a defect, not an artifact: a configuration naming one is
@@ -2132,6 +2161,15 @@ document and the code, in dependency order.
   | KRAS | +0.160 | 0.397 | 0.433 | 89 | 89 |
   | AR | +0.031 | 0.603 | 0.612 | 344 | 187 |
 
+  **Every figure in that table is from a fit that DROPPED censored
+  measurements, and the rule changed on 2026-12-18**: censored rows are now kept
+  at the bound, so the label-row column moves — SMARCA2 241 to 243, AR 344 to
+  414, KRAS 89 to 154 on TPDdb alone — and the R² values do not correspond to
+  those counts until the fits are re-run. Read the table as a record of the
+  drop-censored fits, replace it wholesale after the refit, and do not mix a new
+  count with an old R². `RUN.md` § C states the rule and the sensitivity check it
+  requires.
+
   Median across all 18 targets is +0.095 and eight are no better than their
   own mean. **Data volume and fit quality are inverted across this panel**: AR
   has the most labeled compounds and the worst fit, and pooling does not
@@ -2139,7 +2177,16 @@ document and the code, in dependency order.
   constraint is the featurization and the potency surface rather than the
   measurement count. **PARP1's twelve compounds** are the same regime this
   document elsewhere says cannot support a per-target error estimate; it is
-  wired as an exploratory arm. The `n` in `pooled/pdc50.log` is twice the
+  wired as an exploratory arm. **All twelve are pDC50 and PARP1 has no Dmax at
+  all**, measured 2026-12-18, so the target-by-endpoint grid is ragged and the
+  composite reward has only one of its two halves there. BTK is the same shape
+  — its pDC50 and Dmax compound sets are disjoint — and EGFR has two Dmax
+  compounds. `tpddb-activity-labels.py` therefore **exits non-zero on a
+  target-endpoint pair with no measurements** rather than writing a header-only
+  table, and each `fit.sh` skips that pair and says which: an empty table used
+  to surface as `train-surrogate.py`'s "No parseable molecules in the input",
+  which names SMILES for a problem that is about coverage, and it took the other
+  nine fits down with it. The `n` in `pooled/pdc50.log` is twice the
   label-row count, because `--augment-unspecified` copies every row naming a
   cell line with an `unspecified` reading, and those copies are not
   independent measurements.
@@ -2184,10 +2231,16 @@ document and the code, in dependency order.
   not combined into the reward; see that directory's `PERFORMANCE.md` for why,
   and read the within-target column there before trusting any pooled R^2.
 - **The POI normalization this entry asked for exists**, at
-  `data/surrogates/target_symbol_map.tsv`: **273** curated rows, resolving the
+  `data/surrogates/target_symbol_map.tsv`: **275** curated rows, resolving the
   AR alias family, the KRAS mutants, `BCL-xL`/`BCL2L1` and the composites,
   tagging non-human and ambiguous strings, and raising on an unmapped one.
-  Label selection and fold grouping both resolve through it. The 88 that used
+  Label selection and fold grouping both resolve through it. It read 273 here
+  against a file of 274 until 2026-12-18, when `ER&α` was added: that is upstream
+  mojibake for `ERα` in TPD-2V51GW of the MG main table, whose own
+  `Target ID` of `P31947/P03372` settles it as `SFN;ESR1` rather than leaving it
+  to be guessed. **The raise found it** — the glue selectivity fit stopped there
+  rather than grouping on a string nothing recognized, which is the file doing
+  its job. The 88 that used
   to be quoted here was the raw-string count including TPDdb's `.`
   placeholder; the pooled pDC50 table holds **18** canonical POIs from 25 raw
   strings. It covers both the activity tables' `Target Symbols` and the MG

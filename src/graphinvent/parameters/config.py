@@ -965,11 +965,21 @@ def scan_corpus_features(
     counts present, and the 99th-percentile heavy-atom count. ``imp_H`` is
     empty when hydrogens are explicit or ignored. Missing paths are skipped.
 
-    The 99th percentile rather than the maximum, because every stored tensor is
-    padded to this width: the `edges` dataset grows with its square, so one
-    outlier molecule used to set the size of every row in the dataset.
-    Molecules above the cap are dropped at splitting time and counted in
-    `preprocessing.yaml`.
+    The 99th percentile rather than the maximum, and **the reason it gives is the
+    pre-sparse-storage one**: a dense row was padded to `max_n_nodes` and the
+    `edges` dataset grew with its square, so one outlier molecule set the size of
+    every row. Sparse storage removed that on 2026-12-12 -- a row now costs what
+    its own molecule costs -- and the percentile rule was retired on 2026-12-15 in
+    favor of the maximum of the TASK corpus plus headroom, because a model capped
+    below a task molecule cannot represent it at all. See CLAUDE.md
+    § "Hyperparameters".
+
+    This value therefore survives as a fallback for a config that states no
+    `max_n_nodes`, and **every experiment here states one** -- 75, 150 or 440 --
+    so for the three priors it is computed and discarded. A stated cap always wins
+    over the detected percentile, which is what makes a run reproducible when the
+    corpus shifts. Molecules above the cap in use are dropped at splitting time
+    and counted in `preprocessing.yaml`.
     """
     atom_types_set = set()
     formal_charge_set = set()

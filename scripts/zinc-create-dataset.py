@@ -48,6 +48,7 @@ def main() -> int:
         )
         return 1
 
+    import rdkit
     from rdkit import Chem, RDLogger
 
     RDLogger.DisableLog("rdApp.*")
@@ -73,7 +74,8 @@ def main() -> int:
     print(f"* {len(rows)} records in {args.source}", flush=True)
 
     kept: dict = {}
-    n_unparseable = n_multifragment = n_too_large = 0
+    n_duplicate = 0
+    n_unparseable = n_multifragment = n_too_large = n_radical = 0
     for row in rows:
         smiles = (row.get("smiles") or "").strip()
         if not smiles:
@@ -87,14 +89,37 @@ def main() -> int:
         if len(Chem.GetMolFrags(mol)) > 1:
             n_multifragment += 1
             continue
+        # THE SAME RADICAL CHECK tpddb-create-dataset.py applies, added here
+        # 2026-12-18 for consistency across builders rather than because ZINC
+        # needs it: measured, this corpus carries ZERO radicals and zero isotope
+        # labels, so the check changes nothing today. It is the reasoning that
+        # has to be the same everywhere, and the reasoning is tpddb's: an open
+        # shell is not a molecule, `graph_to_mol` refuses to emit one, so
+        # training on one asks the model to learn a distribution it is then
+        # forbidden to sample from. ZINC250k is re-pulled from a URL and is what
+        # ALL THREE priors train on, so the check belongs where a future pull
+        # would be caught rather than where today's measurement is recorded.
+        if any(a.GetNumRadicalElectrons() for a in mol.GetAtoms()):
+            n_radical += 1
+            continue
         if mol.GetNumHeavyAtoms() > args.max_heavy_atoms:
             n_too_large += 1
             continue
-        kept[Chem.MolToSmiles(mol)] = mol.GetNumHeavyAtoms()
+        canonical = Chem.MolToSmiles(mol)
+        # Counted rather than silently collapsed: `kept` is keyed by canonical
+        # SMILES, so a duplicate disappeared with nothing in the log to say so,
+        # and this corpus is what all three priors train on. ZINC250k happens to
+        # carry none -- 249,455 records in and 249,455 out on 2026-12-17 -- but
+        # that was only inferable from the two numbers matching.
+        if canonical in kept:
+            n_duplicate += 1
+            continue
+        kept[canonical] = mol.GetNumHeavyAtoms()
 
     print(
         f"  {len(kept)} usable, {n_unparseable} unparseable, "
-        f"{n_multifragment} multi-fragment, {n_too_large} over the size cap",
+        f"{n_multifragment} multi-fragment, {n_too_large} over the size cap, "
+        f"{n_radical} radical, {n_duplicate} duplicate",
         flush=True,
     )
     if not kept:
@@ -116,6 +141,15 @@ def main() -> int:
     (args.output / "PROVENANCE.json").write_text(
         json.dumps(
             {
+                # The canonical SMILES this corpus is keyed and deduplicated on is
+                # RDKit's, and RDKit's choice between `/` and `\\` for a
+                # double-bond geometry changed between releases: rebuilding
+                # ZINC250k under 2026.03.6 reproduced all 249,455 molecules with
+                # 80 of them spelled the other way, identical by InChI. The
+                # corpus is therefore chemically reproducible and not
+                # byte-reproducible, and without this field a mismatch cannot be
+                # told from a real change. Recorded 2026-12-18.
+                "rdkit_version": rdkit.__version__,
                 "source_file": str(args.source),
                 "source_sha256": hashlib.sha256(args.source.read_bytes()).hexdigest(),
                 "built_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),

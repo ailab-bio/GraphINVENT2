@@ -20,12 +20,22 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 HERE=experiments/surrogate_protac_evaluation
 python scripts/download_data.py --source tpddb
 
+mkdir -p "$HERE"
+
 for TARGET in SMARCA2 AR KRAS BCL2L1 PARP1; do
   LOWER=$(echo "$TARGET" | tr '[:upper:]' '[:lower:]')
   for ENDPOINT in pdc50 dmax; do
-    python scripts/tpddb-activity-labels.py \
+    # PARP1 has no Dmax measurements at all -- 12 rows, every one pDC50 -- so
+    # this pair does not exist and the label builder exits non-zero saying so.
+    # Skipping it keeps the other nine fits, which an empty table did not: it
+    # used to reach train-surrogate.py as "No parseable molecules in the input",
+    # a message about SMILES for a problem that is about coverage.
+    if ! python scripts/tpddb-activity-labels.py \
         --target "$TARGET" --endpoint "$ENDPOINT" \
-        --output "data/surrogates/${LOWER}_${ENDPOINT}.tsv"
+        --output "data/surrogates/${LOWER}_${ENDPOINT}.tsv"; then
+      echo "== SKIPPING ${TARGET} ${ENDPOINT}: no such measurements in TPDdb" >&2
+      continue
+    fi
 
     python scripts/train-surrogate.py \
         --input "data/surrogates/${LOWER}_${ENDPOINT}.tsv" \

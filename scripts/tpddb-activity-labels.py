@@ -88,6 +88,101 @@ DMAX_CEILING = 100.0
 
 DEFAULT_TARGET_MAP = Path("data/surrogates/target_symbol_map.tsv")
 
+# ---------------------------------------------------------------------------
+# REPLICATE RECONCILIATION
+# ---------------------------------------------------------------------------
+#
+# Replicates of one (compound, cell line, ligase, POI) are averaged, and a set
+# that disagrees sharply is refused rather than averaged. Averaging a 10-fold
+# discrepancy produces a number no experiment reported and no replicate
+# supports, sitting between two readings that cannot both be right.
+#
+# THE THRESHOLDS ARE ON THE LABEL SCALE, which is why the values are converted
+# to pDC50 or to a Dmax fraction BEFORE grouping rather than after. A log-unit
+# tolerance means nothing applied to molar DC50.
+#
+#   pDC50: 1.0 log unit of SPREAD (max - min), i.e. a 10-fold discrepancy in
+#   DC50. Set against this project's own measurement rather than a convention:
+#   the within-(compound, target) replicate SD is 0.405 for SMARCA2 pDC50
+#   against a total label SD of 0.851, so 1.0 is about 2.5 replicate SDs and
+#   sits well outside ordinary assay noise while staying inside the range the
+#   label actually spans. It also agrees with the public curation literature on
+#   aggregated potency data, where ~0.5 log units is the measured reproducibility
+#   of ChEMBL IC50/Ki and 1 log unit is the usual discard threshold.
+#
+#   Dmax: 0.30 of SPREAD, on a fraction in [0, 1]. The within-group replicate SD
+#   is 0.095 for SMARCA2 Dmax, so 0.30 is about three replicate SDs. It is also
+#   the point past which the readings disagree about the biology rather than
+#   about the number: 50% and 80% degradation are different outcomes.
+#
+# These are constants and not flags on purpose. They are curation decisions that
+# every reported number depends on, so they belong where they can be read beside
+# their derivation, and a sensitivity analysis that moves them is a one-line
+# edit recorded in the provenance of the run it produced.
+MAX_REPLICATE_SPREAD = {"pdc50": 1.0, "dmax": 0.30}
+
+
+def reconcile_replicates(values: list[float], max_spread: float):
+    """
+    Which replicates to average, which to discard, and why.
+
+    Returns `(kept, dropped, status)` as INDICES into `values`. `status` is one
+    of `single`, `agree`,
+    `outlier_dropped` or `no_consensus`, and is reported per row so a reader can
+    tell an averaged measurement from a reconciled one.
+
+    THE RULE: keep the largest subset of replicates that agrees internally,
+    provided that subset is a STRICT MAJORITY and is the only subset of its
+    size. Everything else is discarded as having no consensus. Agreement means a
+    spread at or under `max_spread`, so on sorted values an agreeing subset is a
+    contiguous window and the largest one is found by sliding.
+
+    That rule is the maintainer's two stated cases generalized rather than two
+    special cases:
+
+      * TWO replicates that disagree -> the largest agreeing subset is a single
+        value, which is not a strict majority of two, so BOTH go. Correct:
+        nothing distinguishes the good reading from the bad one.
+      * THREE where one is off -> the other two agree, 2 of 3 is a majority and
+        no other pair agrees, so the outlier alone goes.
+      * THREE evenly spread, say 5.0 / 6.0 / 7.0 at a spread of 1.0 -> the low
+        pair and the high pair each agree, so there are two subsets of size two
+        and no way to choose. The group goes. This is the case a "drop the
+        worst" rule would get wrong: an evenly spread triplet has no outlier, it
+        has no consensus.
+      * FOUR splitting two and two -> the largest agreeing subset is two, which
+        is not a strict majority of four. The group goes.
+    """
+    n = len(values)
+    if n == 1:
+        return [0], [], "single"
+    # Indices into the ORIGINAL list, ordered by value. Indices rather than
+    # values because each replicate carries a censoring operator the caller has
+    # to keep aligned with it, and two replicates may share a value.
+    order = sorted(range(n), key=lambda k: values[k])
+    if values[order[-1]] - values[order[0]] <= max_spread:
+        return list(range(n)), [], "agree"
+
+    best = 0
+    windows = []
+    for i in range(n):
+        for j in range(i + 1, n + 1):
+            if values[order[j - 1]] - values[order[i]] > max_spread:
+                break
+            if j - i > best:
+                best, windows = j - i, [(i, j)]
+            elif j - i == best:
+                windows.append((i, j))
+
+    # A strict majority, so two replicates never carry a one-value "consensus"
+    # and a four-way two-two split is refused rather than resolved by order.
+    if best * 2 <= n or len(windows) != 1:
+        return [], list(range(n)), "no_consensus"
+
+    i, j = windows[0]
+    return sorted(order[i:j]), sorted(order[:i] + order[j:]), "outlier_dropped"
+
+
 
 def load_target_map(path: Path) -> dict[str, tuple[frozenset[str], str]]:
     """
@@ -536,11 +631,34 @@ def main() -> int:
     counts[f"{args.endpoint} rows"] = len(selected)
 
     numeric, grades = [], []
+    censored_ops: Counter = Counter()
     for r in selected:
         raw = (r.get("Activity") or "").strip()
-        if CENSORED.search(raw):
-            counts["dropped: censored"] += 1
-            continue
+        # CENSORED VALUES ARE KEPT AT THE BOUND. Decided by the maintainer on
+        # 2026-12-18; until then every one was dropped, which removed 685 of
+        # 4,093 AutoTPD+ DC50 rows and cut in two directions at once -- the
+        # `>` rows are the measured INACTIVES, which a reward fitted only on
+        # compounds that worked has never seen, and the `<` rows are the MOST
+        # POTENT compounds in the set, whose removal truncates the very tail
+        # the optimization is shaped to reach.
+        #
+        # THE COST, STATED PLAINLY BECAUSE IT IS REAL AND WAS ACCEPTED: for `>`
+        # this is not what the experiment measured. `DC50 > 10000 nM` means the
+        # assay reached 10 uM without 50% degradation, so the true value is
+        # above 10 uM and may not exist at all; recording pDC50 5.00 asserts a
+        # potency for a compound shown to be inactive and pulls it into the
+        # middle of the label range rather than past its weak end. `<` and `<=`
+        # are the benign direction -- the true value is beyond the bound in the
+        # potent direction, so the label understates a real compound. Every such
+        # row is flagged in the `censored` column and counted per operator here,
+        # so a later fit can exclude or down-weight them without re-deriving
+        # which they were.
+        operator = ""
+        hit = CENSORED.search(raw)
+        if hit:
+            operator = hit.group(0)
+            raw = CENSORED.sub("", raw).strip()
+        r["__censored__"] = operator
         if GRADE.match(raw):
             grades.append((r, GRADE.match(raw).group(1).upper()))
             continue
@@ -569,6 +687,12 @@ def main() -> int:
         numeric.append((r, molar))
     counts["numeric kept"] = len(numeric)
     counts["letter grades"] = len(grades)
+    # Counted over the rows that were KEPT, not the ones that carried an
+    # operator. Stripping `>` does not make the rest of the field parseable --
+    # a censored row with no unit still falls to `dropped: unparseable or no
+    # unit` -- so counting at detection reported 168 censored against 154 rows
+    # kept for KRAS pDC50, a figure that cannot be true of the table it
+    # describes.
 
     def context(record):
         tpd = (record.get("TPD ID") or "").strip()
@@ -591,37 +715,87 @@ def main() -> int:
     # a SMARCA2 measurement with a SMARCA4 one into a label that is neither.
     # In single-target mode the column is constant, which keeps the two modes'
     # tables the same shape.
+    # GROUPED ON THE LABEL SCALE, not the measured one. pDC50 is stored here as
+    # -log10(molar) and Dmax as a fraction, so the arithmetic mean below is the
+    # mean of the label and the replicate-spread threshold is in label units. It
+    # used to store molar DC50 and take the geometric mean, which is the same
+    # number -- the geometric mean of DC50 is the arithmetic mean of pDC50 -- but
+    # a spread tolerance in log units cannot be applied to a molar value, so the
+    # conversion has to come first.
     grouped = defaultdict(list)
     for record, value in numeric:
         tpd, smiles, cell, ligase, poi, poi_raw = context(record)
         if not smiles:
             counts["dropped: no parseable parent SMILES"] += 1
             continue
-        grouped[(smiles, cell, ligase, poi, poi_raw)].append(value)
+        label_value = value if is_dmax else -math.log10(value)
+        grouped[(smiles, cell, ligase, poi, poi_raw)].append(
+            (label_value, record.get("__censored__") or "")
+        )
 
+    max_spread = MAX_REPLICATE_SPREAD[args.endpoint]
+    written = 0
+    no_consensus = []
+    refused_keys = set()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("w") as handle:
         handle.write(
-            f"smiles\t{args.endpoint}\tcell_line\tligase\tpoi\tpoi_raw\tn_replicates\n"
+            f"smiles\t{args.endpoint}\tcell_line\tligase\tpoi\tpoi_raw"
+            "\tn_replicates\tcensored"
+            "\treplicate_spread\treplicates_dropped\treplicate_status\n"
         )
-        for (smiles, cell, ligase, poi, poi_raw), values in sorted(grouped.items()):
-            if is_dmax:
-                # Dmax is a bounded fraction, so replicates average
-                # arithmetically. pDC50 is a log, so its replicates average as
-                # the geometric mean of DC50, which is the mean of pDC50.
-                label = sum(values) / len(values)
-            else:
-                geo = math.exp(sum(math.log(v) for v in values) / len(values))
-                label = -math.log10(geo)
+        for (smiles, cell, ligase, poi, poi_raw), pairs in sorted(grouped.items()):
+            values = [v for v, _ in pairs]
+            spread = max(values) - min(values)
+            kept_idx, dropped_idx, status = reconcile_replicates(values, max_spread)
+            counts[f"replicate groups: {status}"] += 1
+            if not kept_idx:
+                # NO LABEL IS WRITTEN FOR A GROUP WITH NO CONSENSUS. Averaging it
+                # would put a number between two readings that cannot both be
+                # right, and nothing downstream could tell it from a measurement.
+                # Every one is listed in the provenance, so the decision is
+                # auditable without re-deriving which groups they were.
+                refused_keys.add((smiles, cell, ligase, poi, poi_raw))
+                no_consensus.append(
+                    {
+                        "smiles": smiles,
+                        "cell_line": cell,
+                        "poi": poi,
+                        "values": [round(v, 4) for v in values],
+                        "spread": round(spread, 4),
+                    }
+                )
+                continue
+            kept = [values[i] for i in kept_idx]
+            # Arithmetic mean of the LABEL, for both endpoints, as the maintainer
+            # settled on 2026-12-18. For Dmax that is the mean of a bounded
+            # fraction; for pDC50 it is the mean of a log, which is the geometric
+            # mean of DC50 and the only mean of a potency that is not dominated
+            # by the weakest replicate.
+            label = sum(kept) / len(kept)
+            # `censored` carries the operators of the KEPT replicates only --
+            # `.` when every one was exact. A dropped outlier's operator is not
+            # reported here, because it did not reach the label.
+            operators = sorted({pairs[i][1] for i in kept_idx if pairs[i][1]})
+            for i in kept_idx:
+                if pairs[i][1]:
+                    censored_ops[pairs[i][1]] += 1
             handle.write(
                 f"{smiles}\t{label:.4f}\t{cell}\t{ligase}\t{poi}\t{poi_raw}\t"
-                f"{len(values)}\n"
+                f"{len(kept)}\t{';'.join(operators) or '.'}\t"
+                f"{spread:.4f}\t{len(dropped_idx)}\t{status}\n"
             )
-    counts["rows written"] = len(grouped)
-    counts["distinct compounds"] = len({k[0] for k in grouped})
-    counts["distinct cell lines"] = len({k[1] for k in grouped})
-    counts["distinct canonical POIs"] = len({k[3] for k in grouped})
-    counts["distinct raw target strings"] = len({k[4] for k in grouped})
+            written += 1
+    counts["rows written"] = written
+    counts["censored kept at the bound"] = sum(censored_ops.values())
+    # Over the rows WRITTEN, not the groups formed: a group refused for having no
+    # consensus contributes no compound, no cell line and no POI to the table,
+    # and counting it here would describe a file that was not produced.
+    kept_keys = [k for k in grouped if k not in refused_keys]
+    counts["distinct compounds"] = len({k[0] for k in kept_keys})
+    counts["distinct cell lines"] = len({k[1] for k in kept_keys})
+    counts["distinct canonical POIs"] = len({k[3] for k in kept_keys})
+    counts["distinct raw target strings"] = len({k[4] for k in kept_keys})
 
     # The grades, as ordered intervals for an interval-censored fit.
     graded = defaultdict(set)
@@ -659,7 +833,11 @@ def main() -> int:
         # parsing was omitted from the table it belongs in.
         "numeric kept",
         "letter grades",
-        "dropped: censored",
+        "censored kept at the bound",
+        "replicate groups: single",
+        "replicate groups: agree",
+        "replicate groups: outlier_dropped",
+        "replicate groups: no_consensus",
         "dropped: target not a resolved human protein",
         # The three dmax-only counters. Without them a `--endpoint dmax` run
         # with out-of-range percentages shows `dmax rows` and `numeric kept`
@@ -691,6 +869,33 @@ def main() -> int:
     print(f"  numeric labels -> {args.output}", flush=True)
     print(f"  ordered grades -> {grade_path}", flush=True)
 
+    # AN EMPTY LABEL TABLE IS A DATA FACT, AND IT HAS TO BE SAID HERE. Until
+    # 2026-12-18 this wrote a header-only TSV, exited 0, and left the next step
+    # to discover it: `train-surrogate.py` then raised "No parseable molecules in
+    # the input", which reads as a SMILES problem and is not one. PARP1 is the
+    # live case -- 12 measurements, every one of them pDC50 and none Dmax -- so
+    # `--target PARP1 --endpoint dmax` asks for a combination TPDdb does not
+    # contain. BTK is the same shape in reverse and EGFR has two Dmax compounds.
+    # A ragged target-by-endpoint grid is the shape of this data, so the caller
+    # has to be able to tell "nothing measured" from "something broke", which a
+    # zero and a non-zero exit do and an empty file does not.
+    if not grouped:
+        resolved = next(
+            (v for k, v in counts.items() if k.startswith("rows resolving to ")), 0
+        )
+        print(
+            f"\nFATAL: no {args.endpoint} measurements for "
+            f"{'all targets (pooled)' if pooled else args.target}.\n"
+            f"  {resolved} row(s) resolved to it and none carried a usable "
+            f"{args.endpoint} value.\n"
+            "This target-endpoint pair is absent from TPDdb rather than "
+            "broken: the grid is ragged, and PARP1 carries pDC50 and no Dmax.\n"
+            "A caller fitting both endpoints should skip this one and say so, "
+            "not treat the empty table as a fit.",
+            file=sys.stderr,
+        )
+        return 1
+
     provenance = args.output.with_name(args.output.stem + "_PROVENANCE.json")
     provenance.write_text(
         json.dumps(
@@ -699,9 +904,38 @@ def main() -> int:
                 "endpoint": "pDC50 = -log10(DC50 in molar)",
                 "activity_type_kept": "DC50 (exact match only)",
                 "replicate_aggregation": "geometric mean of DC50 per (compound, cell line)",
-                "censored_rows": "dropped, which truncates the label distribution at the "
-                "inactive end; the retained range is the model's "
-                "applicability window",
+                "censored_rows": "KEPT AT THE BOUND, with the operator recorded in the "
+                "`censored` column of each row. Decided 2026-12-18; "
+                "they were dropped before that, which truncated the "
+                "label distribution at BOTH ends -- `>` rows are the "
+                "measured inactives and `<` rows the most potent "
+                "compounds. The known cost is that a `>` bound is not "
+                "what the assay measured: `DC50 > 10000 nM` means 50% "
+                "degradation was never reached, so the true value is "
+                "above the bound and may not exist, and recording it "
+                "as the bound asserts a potency for a compound shown "
+                "to be inactive. `<` and `<=` err the benign way, "
+                "understating a real compound. Filter on `censored` "
+                "to exclude or down-weight them.",
+                "censored_operators_kept": dict(censored_ops),
+                "replicate_aggregation_rule": (
+                    "Arithmetic mean of the LABEL for both endpoints (pDC50 and "
+                    "Dmax), over the replicates that agree. Settled 2026-12-18. "
+                    f"Replicates of one (compound, cell line, ligase, POI) "
+                    f"spreading more than {max_spread} label unit(s) are "
+                    "reconciled rather than averaged: the largest internally "
+                    "agreeing subset is kept when it is a strict majority and is "
+                    "the only subset of its size, and the rest are discarded. Two "
+                    "disagreeing replicates therefore both go, a lone outlier "
+                    "among three goes alone, and an evenly spread triplet or a "
+                    "two-two split is refused entirely -- those have no outlier, "
+                    "they have no consensus. Per-row: `replicate_spread` is the "
+                    "full spread before reconciliation, `replicates_dropped` the "
+                    "number discarded, `replicate_status` which case applied."
+                ),
+                "max_replicate_spread": max_spread,
+                "replicate_groups_refused": len(no_consensus),
+                "replicate_groups_refused_detail": no_consensus,
                 "grade_edges": "not derivable from this release: no row carries both a "
                 "grade and a number, and no (compound, cell line) pair "
                 "appears as both. Grades are an ordering only, for an "

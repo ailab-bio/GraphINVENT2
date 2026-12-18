@@ -48,6 +48,7 @@ import json
 import sys
 from pathlib import Path
 
+import rdkit
 from rdkit import Chem, RDLogger
 from rdkit.Chem import DataStructs, Descriptors, rdFingerprintGenerator
 
@@ -227,7 +228,7 @@ def main() -> int:
 
     print("* Curating", flush=True)
     kept: dict = {}
-    n_unparseable = n_multifragment = n_malformed = 0
+    n_unparseable = n_multifragment = n_malformed = n_duplicate = 0
     violations: dict = {}
     for candidate in smiles:
         mol = Chem.MolFromSmiles(candidate)
@@ -239,6 +240,7 @@ def main() -> int:
             continue
         canonical = Chem.MolToSmiles(mol)
         if canonical in kept:
+            n_duplicate += 1
             continue
         failed = si_violations(mol, holdout_fps)
         for name in failed:
@@ -252,8 +254,12 @@ def main() -> int:
         f"  {len(kept)} usable, {n_unparseable} unparseable, "
         f"{n_multifragment} multi-fragment, "
         f"{n_malformed} malformed, "
-        f"{len(smiles) - len(kept) - n_unparseable - n_multifragment - n_malformed}"
-        " duplicate",
+        # COUNTED, not inferred by subtraction. The arithmetic was right and
+        # fragile: it absorbed into "duplicate" whatever any new rejection
+        # reason removed, so the next filter added to this loop would have been
+        # reported as deduplication. Corrected 2026-12-18 with the same change
+        # in zinc-, tpddb- and battp30k-create-dataset.py.
+        f"{n_duplicate} duplicate",
         flush=True,
     )
 
@@ -307,6 +313,7 @@ def main() -> int:
     print(f"* Wrote {len(ordered)} molecules to {destination}", flush=True)
 
     provenance = {
+        "rdkit_version": rdkit.__version__,
         "source_file": str(args.raw.relative_to(REPO_ROOT)),
         "source_sha256": hashlib.sha256(raw).hexdigest(),
         "built_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),

@@ -84,6 +84,28 @@ RETROTAC_HF_REPO = "ailab-bio/RetroTAC"
 # 2026-09-02, read from the Hub API on 2026-11-15.
 RETROTAC_HF_REVISION = "d4bed92aa9a73ee41af49da9f9bce4d1e026a079"
 
+# ---------------------------------------------------------------------------
+# PENDING: THIS MODEL IS BEING REPLACED. Flagged 2026-12-18 on the maintainer's
+# notice. A newer in-house retrained ensemble exists and is expected to land
+# here, so treat the repo and revision above as the CURRENT pin rather than the
+# intended one, and update both together when it arrives.
+#
+# What has to move with it, because none of it follows automatically:
+#   * this repo id and revision, and tools/README.md's RetroTAC entry, which
+#     records the pin for the inventory.
+#   * `QUALITY_RETROTAC_MIN` in src/metrics/_budget.py. It is ALREADY
+#     uncalibrated against the ensemble pinned above -- the 0.30 floor was
+#     matched to 94.0% of real degraders under the superseded single GNN refit
+#     `gnn_20260828_182305_final` -- so a second model change makes it two
+#     models stale, not one. Re-measure on a degrader sample and record the
+#     number.
+#   * every committed `retrotac_*` figure, which is a measurement of whichever
+#     model produced it. A `.log` or PERFORMANCE.md carrying one is a record of
+#     the old model, not a claim about the new one.
+# A different predictor has a different spread, so nothing above transfers by
+# assumption. CLAUDE.md § "Goal-directed only" carries the calibration rule.
+# ---------------------------------------------------------------------------
+
 # Any model weight this tool downloads lands under tools/, never in a library's
 # default cache: a cluster home directory has a small quota.
 RETROTAC_HF_HOME = TOOLS / "hf-cache"

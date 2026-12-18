@@ -45,6 +45,7 @@ import sys
 from pathlib import Path
 
 import h5py
+import rdkit
 from rdkit import Chem, RDLogger
 
 RDLogger.DisableLog("rdApp.*")
@@ -90,7 +91,7 @@ def main() -> int:
 
     print(f"* Reading {args.raw} ({args.raw.stat().st_size} bytes)", flush=True)
     rows: dict = {}
-    n_groups = n_unparseable = n_multifragment = n_too_large = 0
+    n_groups = n_unparseable = n_multifragment = n_too_large = n_duplicate = 0
     with h5py.File(args.raw, "r") as handle:
         for name in handle:
             group = handle[name]
@@ -109,7 +110,11 @@ def main() -> int:
             if canonical in rows:
                 # A duplicate structure with its own conformer and its own
                 # labels. Keeping the first is arbitrary, so record that it
-                # happened rather than hiding it.
+                # happened rather than hiding it -- counted explicitly since
+                # 2026-12-18, where the figure below was derived by subtracting
+                # every other reason from the group count and so would have
+                # silently absorbed the next filter added to this loop.
+                n_duplicate += 1
                 continue
             dipole = group["dipole"][:]
             rows[canonical] = [
@@ -121,8 +126,7 @@ def main() -> int:
         f"  {n_groups} groups: {len(rows)} usable, {n_unparseable} unparseable, "
         f"{n_multifragment} multi-fragment, {n_too_large} over "
         f"{MAX_HEAVY_ATOMS} heavy atoms, "
-        f"{n_groups - len(rows) - n_unparseable - n_multifragment - n_too_large}"
-        " duplicate structures",
+        f"{n_duplicate} duplicate structures",
         flush=True,
     )
 
@@ -158,6 +162,7 @@ def main() -> int:
     )
 
     provenance = {
+        "rdkit_version": rdkit.__version__,
         "source_file": str(args.raw.relative_to(REPO_ROOT)),
         "built_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "citation": CITATION,

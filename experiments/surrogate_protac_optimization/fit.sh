@@ -73,10 +73,25 @@ python scripts/download_data.py --source tpddb
 
 for TARGET in SMARCA2 AR KRAS BCL2L1 PARP1; do
   LOWER=$(echo "$TARGET" | tr '[:upper:]' '[:lower:]')
+  # A clone carries a directory only where a file is committed, and the
+  # artifacts of record here are the `.log` files -- so `smarca2/`, `ar/` and
+  # `kras/` arrive with the repository while `bcl2l1/` and `parp1/`, added
+  # 2026-11-15, do not. Without this the fifth and fourth targets died on
+  # `tee: .../bcl2l1/pdc50.log: No such file or directory` after three targets
+  # had already been fitted.
+  mkdir -p "$HERE/${LOWER}"
   for ENDPOINT in pdc50 dmax; do
-    python scripts/tpddb-activity-labels.py \
+    # THE GRID IS RAGGED AND THAT IS THE DATA, NOT A FAILURE. PARP1 carries 12
+    # measurements, every one pDC50 and none Dmax, so this pair does not exist;
+    # `tpddb-activity-labels.py` exits non-zero and says so. Skip it and keep
+    # going, rather than taking the other nine fits down with it. The message is
+    # printed because a bare `|| continue` is how a real failure hides.
+    if ! python scripts/tpddb-activity-labels.py \
         --target "$TARGET" --endpoint "$ENDPOINT" \
-        --output "data/surrogates/${LOWER}_${ENDPOINT}.tsv"
+        --output "data/surrogates/${LOWER}_${ENDPOINT}.tsv"; then
+      echo "== SKIPPING ${TARGET} ${ENDPOINT}: no such measurements in TPDdb" >&2
+      continue
+    fi
 
     # Held out by WARHEAD scaffold. A whole-molecule Bemis-Murcko scaffold of a
     # PROTAC is nearly unique per compound, so a scaffold split degenerates
@@ -125,6 +140,7 @@ done
 # and scoring without a cell line is a prediction rather than an extrapolation.
 # The copy is the same measurement read a second way, so it is excluded from
 # the label-noise floor.
+mkdir -p "$HERE/pooled"   # not in a clone: only the committed .log files make one
 for ENDPOINT in pdc50 dmax; do
   python scripts/tpddb-activity-labels.py \
       --target all --endpoint "$ENDPOINT" \
