@@ -113,7 +113,27 @@ max_n_nodes: 0
 use_aromatic_bonds: false
 use_dative_bonds: true
 use_canon: true
-use_chirality: false
+# TRUE SINCE 2026-12-18, on the maintainer's decision, and it was false before.
+# The corpora always carried stereochemistry -- every builder canonicalizes with
+# `MolToSmiles`, which writes isomeric SMILES -- and with this false the node
+# feature vector had no chirality block, so `MolecularGraph` discarded all of it
+# at graph construction with nothing warning. Measured: 63.1% of ZINC250k
+# molecules carry a defined stereocenter or double-bond geometry, 222,217 centers
+# in all, and every prior trains on that corpus.
+#
+# TWO THINGS CHANGE TOGETHER, which is why it is a SHAPE_KEY. The model can now
+# represent stereochemistry, so a generated molecule is no longer flat; and
+# stereoisomers stop being the SAME training example twice -- 0.66% of ZINC250k
+# rows and 7.04% of `tpddb_protac` rows collapsed to a graph another row already
+# supplied, because deduplication is on the isomeric SMILES while the graph was
+# not. `scripts/check-stereochemistry.py` reports both per corpus.
+#
+# THE COST: `n_chirality` goes from 0 to 3, so every stored tensor is wider and
+# **every HDF5 and every checkpoint built before this is unreadable after it**.
+# Re-run every preprocess job. `SPLIT_IDENTITY_KEYS` catches a stale split
+# directory and `SHAPE_KEYS` catches a stale checkpoint, so the failure is loud
+# rather than silent, but there is no migration path.
+use_chirality: true
 use_explicit_H: false
 ignore_H: false
 

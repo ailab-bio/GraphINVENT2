@@ -1,0 +1,26 @@
+{
+  "built_utc": "2026-12-18T13:11:37.564702+00:00",
+  "rdkit_version": "2026.03.6",
+  "selection": {
+    "n_molecules": 1510,
+    "n_rows_in": 1531,
+    "rejected": {
+      "counterion_stripped": 1194,
+      "duplicate": 21,
+      "isotope_labelled": 0,
+      "mixture_rejected": 0,
+      "no_pcmc": 41,
+      "unparseable": 0
+    },
+    "rule": "canonicalized, deduplicated, counterions stripped, charge NOT neutralized, single-fragment after stripping, isotope labels rejected, sorted by (heavy atoms, canonical SMILES)"
+  },
+  "source_file": "data/raw/surfactants/curated.csv",
+  "source_sha256": "8bf8fa777371754af81492c76821b830365156d29c209719fd388efa0b572017",
+  "summary": {
+    "heavy_atoms_max": 319,
+    "heavy_atoms_median": 33,
+    "heavy_atoms_min": 8,
+    "heavy_atoms_p99": 82,
+    "n_with_pcmc": 1469
+  }
+}

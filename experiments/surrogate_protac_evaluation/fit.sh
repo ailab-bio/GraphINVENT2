@@ -18,18 +18,27 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
 HERE=experiments/surrogate_protac_evaluation
-python scripts/download_data.py --source tpddb
+# BOTH databases: the labels are built from TPDdb and AutoTPD+ MERGED, since
+# 2026-12-18. Both are living and updated in place, so both are re-pulled
+# rather than reused from cache.
+python scripts/download_data.py --source tpddb --source autotpd
 
 mkdir -p "$HERE"
 
 for TARGET in SMARCA2 AR KRAS BCL2L1 PARP1; do
   LOWER=$(echo "$TARGET" | tr '[:upper:]' '[:lower:]')
   for ENDPOINT in pdc50 dmax; do
-    # PARP1 has no Dmax measurements at all -- 12 rows, every one pDC50 -- so
-    # this pair does not exist and the label builder exits non-zero saying so.
-    # Skipping it keeps the other nine fits, which an empty table did not: it
-    # used to reach train-surrogate.py as "No parseable molecules in the input",
-    # a message about SMILES for a problem that is about coverage.
+    # A target-endpoint pair with no measurements is skipped, because the grid
+    # is ragged: the label builder exits non-zero and says so rather than writing
+    # a header-only table, which used to reach train-surrogate.py as "No
+    # parseable molecules in the input" -- a message about SMILES for a problem
+    # about coverage -- and took the other nine fits with it.
+    #
+    # PARP1 Dmax WAS that case and is not any more. It has no Dmax in TPDdb, all
+    # twelve of its rows being pDC50, but AutoTPD+ carries 12 and the two are
+    # merged since 2026-12-18. The guard stays: BTK's two endpoint sets are
+    # disjoint and EGFR has two Dmax compounds, so the ragged grid is a property
+    # of this data rather than of one target.
     if ! python scripts/tpddb-activity-labels.py \
         --target "$TARGET" --endpoint "$ENDPOINT" \
         --output "data/surrogates/${LOWER}_${ENDPOINT}.tsv"; then

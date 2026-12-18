@@ -634,13 +634,26 @@ the premise was measured on 2026-12-18.** It said the surfactant corpus is the o
 `[-1, 0, 1]`, exactly what it would be with it unless that corpus contains a charge outside ±1 or an
 element outside `Br, C, Cl, F, I, N, O, P, S`.
 
-**So D1 may not be blocked at all, and that is worth deciding rather than assuming**, because
-`prior_small/jobs/prior_zinc` is a 72-hour run that the glue, battery, surfactant and benchmark
-programs all wait on. What remains true is the shape of the risk: the vocabulary is DERIVED at
-preprocess time, so if the surfactant corpus does widen it, a prior built now could not load into
-`surfactant_transfer` and the 72 hours would be spent twice. What is no longer true is that it
-certainly widens it. The cheap resolution is to ask for the corpus's element and charge ranges before
-the corpus itself; if they fall inside the set above, D1 can be built now.
+**D1 IS NOT BLOCKED, and that is now measured rather than argued.** The in-house corpus arrived on
+2026-12-18 — 1,510 molecules curated by the maintainer's collaborator from SurfPro and SurfPro2, built
+into `data/datasets/surfactant/` by `scripts/surfactant-create-dataset.py` — and its derived vocabulary
+is a **strict subset** of what `prior_small` already derives:
+
+| | without the surfactant corpus | the surfactant corpus alone | what it adds |
+|---|---|---|---|
+| `atom_types` | `Br C Cl F I N O P S` (9) | `C Cl F N O P S` (7) | **none** |
+| `formal_charge` | `-1, 0, 1` | `-1, 0, 1` | **none** |
+| `imp_H` | `0, 1, 2, 3` | `0, 1, 2, 3` | **none** |
+
+So `extra_dataset` scanning it widens nothing, a prior built without it would load into
+`surfactant_transfer` anyway, and the 72-hour `prior_small/jobs/prior_zinc` can be built whenever its
+preprocess job has run. The risk this paragraph described — a derived vocabulary too narrow to load,
+costing the 72 hours twice — was real in shape and is void in fact.
+
+**What the corpus does cost is the cap.** 27 of its 1,510 molecules, 1.8%, exceed `prior_small`'s
+`max_n_nodes` of 75, and the largest is 319 heavy atoms against a median of 33. Those are excluded at
+splitting time and counted in `preprocessing.yaml`, exactly as the four over-cap degraders are. The
+corpus's own 99th percentile is 82.
 
 **pCMC is the negative base-10 logarithm of the critical micelle concentration in mol/L**, so a
 higher pCMC is a lower CMC and a more surface-active molecule; the objective maximizes it. The model
@@ -994,6 +1007,27 @@ are never strings.
 **Four edge features, the same four for every program: SINGLE, DOUBLE, TRIPLE, DATIVE.** Settled
 2026-12-15. `use_aromatic_bonds` is **false** by default and `use_dative_bonds` is **true**, which is
 the reverse of both defaults before that date, and the two together keep `n_edge_features` at 4.
+
+**`use_chirality` is TRUE since 2026-12-18**, and was false before. The corpora always carried
+stereochemistry — every builder canonicalizes with `MolToSmiles`, which writes isomeric SMILES — while
+`n_chirality` was 0, so the node feature vector had no chirality block and `MolecularGraph` discarded all
+of it at graph construction with nothing warning. Measured by the committed
+`scripts/check-stereochemistry.py`: **63.1% of ZINC250k molecules carry a defined stereocenter or
+double-bond geometry**, 222,217 centers in all, and every prior trains on that corpus.
+
+Two things changed together, which is why it is a `SHAPE_KEY`. The model can represent stereochemistry, so
+a generated molecule is no longer flat and is no longer a different compound from the one it was asked for.
+And **stereoisomers stopped being the same training example twice**: deduplication is on the isomeric
+SMILES, correctly, because two enantiomers are two compounds and neither should be deleted — but they
+decoded to one graph, so 0.66% of ZINC250k rows and **7.04% of `tpddb_protac` rows** were a duplicate the
+model saw twice. **The cost is that every HDF5 and every checkpoint built before this is unreadable after
+it**; `SPLIT_IDENTITY_KEYS` catches a stale split set and `SHAPE_KEYS` a stale checkpoint, so the failure
+is loud, but there is no migration path and every preprocess job must be re-run.
+
+What this did **not** affect is the splits, measured so it is not re-litigated: `DataProcessor` computes
+Bemis-Murcko scaffolds with `includeChirality=False`, so every stereoisomer of a molecule lands in one
+scaffold group and therefore one split — checked over all 1,223 collapsing groups of `tpddb_protac`, none
+of which straddles. An identical graph could not appear in both train and test even before this change.
 
 The reason dative is on for programs that contain no metals is that **`use_dative_bonds` is a
 `SHAPE_KEY`**: it sets `n_edge_features` and therefore the width of every stored tensor, so a prior
@@ -1875,8 +1909,8 @@ changes the reported sample efficiency.
   sha256**, so they reproduce bit-for-bit -- the RetroTAC ensemble is pinned to revision `d4bed92`
   in `src/metrics/_retrotac.py`, and a null revision there would let an upstream re-push change
   every `retrotac_*` number silently. **Fitted** artifacts come from one of the three
-  `experiments/surrogate_*/fit.sh`, which re-pull the raw TPDdb tables and rebuild their label
-  tables from those rather than from the committed corpora
+  `experiments/surrogate_*/fit.sh`, which re-pull the raw TPDdb **and AutoTPD+** tables and
+  rebuild their label tables from the two MERGED, rather than from the committed corpora
   first, and are pinned only by **procedure**: the script, its seed and the `.log` beside the
   pickle, which is why the log and the directory's `PERFORMANCE.md` are committed and the pickle is
   not. A pickle that no script writes is a defect, not an artifact: a configuration naming one is
@@ -2161,11 +2195,23 @@ document and the code, in dependency order.
   | KRAS | +0.160 | 0.397 | 0.433 | 89 | 89 |
   | AR | +0.031 | 0.603 | 0.612 | 344 | 187 |
 
-  **Every figure in that table is from a fit that DROPPED censored
-  measurements, and the rule changed on 2026-12-18**: censored rows are now kept
-  at the bound, so the label-row column moves — SMARCA2 241 to 243, AR 344 to
-  414, KRAS 89 to 154 on TPDdb alone — and the R² values do not correspond to
-  those counts until the fits are re-run. Read the table as a record of the
+  **Every figure in that table is from a fit on TPDdb alone, with censored
+  measurements dropped and replicates averaged however they disagreed. All three
+  of those changed on 2026-12-18**, so the label-row column moves a long way and
+  the R² values correspond to none of the new counts until the fits are re-run:
+
+  | target | label rows then | now, merged | Dmax then | now |
+  |---|---|---|---|---|
+  | SMARCA2 | 241 | **388** | 208 | **316** |
+  | AR | 344 | **604** | — | **639** |
+  | KRAS | 89 | **233** | — | **124** |
+  | BCL2L1 | 53 | **76** | 26 | **32** |
+  | PARP1 | 12 | **33** | **0** | **12** |
+
+  Three things moved together: AutoTPD+ is merged in before curation, censored
+  rows are kept at the bound, and replicates spreading more than 1.0 pDC50 log
+  unit or 0.30 Dmax are reconciled rather than averaged. **PARP1 Dmax exists at
+  all only because of the merge.** Read the table as a record of the
   drop-censored fits, replace it wholesale after the refit, and do not mix a new
   count with an old R². `RUN.md` § C states the rule and the sensitivity check it
   requires.
@@ -2243,7 +2289,15 @@ document and the code, in dependency order.
   its job. The 88 that used
   to be quoted here was the raw-string count including TPDdb's `.`
   placeholder; the pooled pDC50 table holds **18** canonical POIs from 25 raw
-  strings. It covers both the activity tables' `Target Symbols` and the MG
+  strings. **AutoTPD+ does not go through it**, since 2026-12-18: its
+  `Degradation_Target_Gene` is already a canonical symbol, so a curated row still
+  wins where one exists — keeping the two databases grouped together under one
+  alias family — and otherwise the symbol stands for itself when it looks like an
+  HGNC one. 285 of AutoTPD+'s 368 PROTAC genes are canonical and simply absent
+  from this TPDdb-derived map, which is why routing them through it raised rather
+  than resolving. The HGNC-shape guard is what still excludes `Cd274`, mouse
+  capitalization for the ortholog of human CD274.
+  For TPDdb it covers both the activity tables' `Target Symbols` and the MG
   main table's `Target Symbol`: an exact row always wins, and only a string
   with no row is decomposed on `;` and resolved component by component, which
   is the file's own rule 3 applied by code. That fall-back is what made the

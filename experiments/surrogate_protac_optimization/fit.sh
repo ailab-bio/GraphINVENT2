@@ -69,7 +69,10 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 # configs declare the pDC50 component alone. The combination rule is a
 # pharmacological decision and is not settled here.
 HERE=experiments/surrogate_protac_optimization
-python scripts/download_data.py --source tpddb
+# BOTH databases: the labels are built from TPDdb and AutoTPD+ MERGED, since
+# 2026-12-18. Both are living and updated in place, so both are re-pulled
+# rather than reused from cache.
+python scripts/download_data.py --source tpddb --source autotpd
 
 for TARGET in SMARCA2 AR KRAS BCL2L1 PARP1; do
   LOWER=$(echo "$TARGET" | tr '[:upper:]' '[:lower:]')
@@ -81,11 +84,15 @@ for TARGET in SMARCA2 AR KRAS BCL2L1 PARP1; do
   # had already been fitted.
   mkdir -p "$HERE/${LOWER}"
   for ENDPOINT in pdc50 dmax; do
-    # THE GRID IS RAGGED AND THAT IS THE DATA, NOT A FAILURE. PARP1 carries 12
-    # measurements, every one pDC50 and none Dmax, so this pair does not exist;
-    # `tpddb-activity-labels.py` exits non-zero and says so. Skip it and keep
-    # going, rather than taking the other nine fits down with it. The message is
+    # THE GRID IS RAGGED AND THAT IS THE DATA, NOT A FAILURE.
+    # `tpddb-activity-labels.py` exits non-zero on a target-endpoint pair with no
+    # measurements rather than writing a header-only table. Skip it and keep
+    # going, rather than taking the other nine fits down with it; the message is
     # printed because a bare `|| continue` is how a real failure hides.
+    #
+    # PARP1 Dmax was the live case and is not any more: TPDdb has none of it, all
+    # twelve PARP1 rows being pDC50, while AutoTPD+ has 12, and the two are
+    # merged since 2026-12-18. BTK and EGFR keep the guard earning its place.
     if ! python scripts/tpddb-activity-labels.py \
         --target "$TARGET" --endpoint "$ENDPOINT" \
         --output "data/surrogates/${LOWER}_${ENDPOINT}.tsv"; then

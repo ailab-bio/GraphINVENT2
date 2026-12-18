@@ -184,6 +184,123 @@ def reconcile_replicates(values: list[float], max_spread: float):
 
 
 
+AUTOTPD_FILE = {"protac": "AutoTPDplus-PROTAC.csv", "glue": "AutoTPDplus-MG.csv"}
+
+# An HGNC human gene symbol: upper-case letters and digits, with a hyphen
+# allowed. `Degradation_Target_Gene` is already curated, so this is not a
+# normalizer -- it is the line between "canonical and simply absent from our
+# TPDdb-derived map", which 285 of AutoTPD+'s 368 PROTAC genes are, and
+# something that is not a human symbol at all. `Cd274` is the case that
+# matters: mouse capitalization for the ortholog of human CD274, which
+# upper-casing would silently merge into the human target.
+HGNC_LIKE = re.compile(r"^[A-Z0-9]+(?:-[A-Z0-9]+)*$")
+
+
+def load_autotpd(path: Path, modality: str, target_map, counts) -> list[dict]:
+    """
+    AutoTPD+ rows reshaped as TPDdb activity rows, so ONE merged set is curated.
+
+    THE MERGE HAPPENS HERE, BEFORE ANYTHING ELSE, which is the maintainer's rule
+    of 2026-12-18: merge the two databases into one PROTAC set and one MG set,
+    then standardize, deduplicate and reconcile over the union. Doing it the
+    other way -- curating each and combining after -- would let the same compound
+    survive twice under two spellings and would reconcile replicates only within
+    a database, never across them, which is exactly where a disagreement is most
+    likely.
+
+    Until 2026-12-18 this script read TPDdb alone while the CORPUS builders
+    merged both, so the surrogates were fitted on roughly half the available
+    labels: AutoTPD+ carries 4,093 numeric DC50 and 2,390 numeric Dmax rows with
+    SMILES, and PARP1's Dmax exists only there.
+
+    AutoTPD+ is the better-structured source and the mapping is mostly direct:
+    `Degradation_Target_Gene` is already a canonical symbol, `Cell_Line_STD` a
+    standardized cell line and `Recruiter_Gene` the E3 ligase, where TPDdb gives
+    free text for all three. The reshaping only has to put them under the names
+    the rest of this script reads.
+
+    Each row carries its OWN SMILES and ligase rather than a `TPD ID` into the
+    main table, so `context` prefers `__smiles__` and `__ligase__` when they are
+    set. `DC50` is in nM throughout the release (verified over all 4,093 rows),
+    and `Dmax` is a percentage, which is what `PERCENT` already expects. The
+    operator is written back onto the value so the censoring rule -- keep the
+    bound, flag the row -- applies to these rows exactly as to TPDdb's.
+    """
+    source = path / AUTOTPD_FILE[modality]
+    if not source.exists():
+        raise SystemExit(
+            f"\n{source} is missing.\n"
+            "The surrogate labels are built from TPDdb AND AutoTPD+ merged, so "
+            "this is not optional. Fetch it with\n"
+            "    python scripts/download_data.py --source autotpd\n"
+            "AutoTPD+ is a living monthly database: re-pull it rather than "
+            "reusing a cached copy."
+        )
+
+    out: list[dict] = []
+    with source.open(encoding="utf-8", errors="replace", newline="") as handle:
+        for row in csv.DictReader(handle):
+            smiles = (row.get("SMILES") or "").strip()
+            gene = (row.get("Degradation_Target_Gene") or "").strip()
+            if not smiles or smiles == "." or not gene or gene == ".":
+                counts["autotpd dropped: no SMILES or no target gene"] += 1
+                continue
+            # THE TARGET FIELD IS `Degradation_Target_Gene`, per the maintainer's
+            # decision of 2026-12-18, and it is already a canonical symbol -- so
+            # it does not go through `resolve_target`, which exists to normalize
+            # TPDdb's free text. A curated map row still wins where one exists,
+            # so an alias family or a non-human tag is applied exactly as it is
+            # to a TPDdb row and the two databases group together; otherwise the
+            # symbol stands for itself when it looks like an HGNC one.
+            if gene in target_map:
+                symbols, kind, _ = resolve_target(gene, target_map)
+                if kind != "poi" or not symbols:
+                    counts[f"autotpd dropped: {kind} target {gene}"] += 1
+                    continue
+                poi = ";".join(sorted(symbols))
+            elif HGNC_LIKE.match(gene):
+                poi = gene
+            else:
+                counts["autotpd dropped: target not an HGNC-style human symbol"] += 1
+                continue
+            cell = (row.get("Cell_Line_STD") or row.get("Cell_Line") or "").strip()
+            ligase = (row.get("Recruiter_Gene") or row.get("Recruiter") or "").strip()
+            for column, activity_type, unit in (
+                ("DC50", "DC50", " nM"),
+                ("Dmax", "Dmax", ""),
+            ):
+                raw = (row.get(column) or "").strip()
+                if not raw or raw in (".", "nan"):
+                    continue
+                try:
+                    float(raw)
+                except ValueError:
+                    counts[f"autotpd dropped: unparseable {column}"] += 1
+                    continue
+                operator = (row.get(f"{column}_operator") or "").strip()
+                # `~` means approximate rather than censored, so it is dropped
+                # from the string: CENSORED matches only < > <= >=, and an
+                # approximate reading is an exact one with wider error.
+                prefix = operator if operator in ("<", ">", "<=", ">=") else ""
+                out.append(
+                    {
+                        "TPD ID": "",
+                        "Target Symbols": gene,
+                        "__poi__": poi,
+                        "__poi_raw__": gene,
+                        "__symbols__": frozenset(poi.split(";")),
+                        "Activity Type": activity_type,
+                        "Activity": f"{prefix}{raw}{unit}",
+                        "Cell Line": cell,
+                        "__smiles__": smiles,
+                        "__ligase__": ligase,
+                        "__source__": "autotpd",
+                    }
+                )
+    counts["autotpd rows contributed"] = len(out)
+    return out
+
+
 def load_target_map(path: Path) -> dict[str, tuple[frozenset[str], str]]:
     """
     Read the curated raw-string -> canonical symbol set map.
@@ -463,6 +580,14 @@ def main() -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     ap.add_argument("--raw", type=Path, default=Path("data/raw/tpddb"))
+    # The same default and the same name as tpddb-create-dataset.py's, so the
+    # corpus and the labels are built from one pair of directories.
+    ap.add_argument(
+        "--autotpd-dir",
+        type=Path,
+        default=Path("data/raw/autotpd/"),
+        help="AutoTPD+ directory, merged with TPDdb before curation.",
+    )
     ap.add_argument(
         "--target",
         required=True,
@@ -540,6 +665,19 @@ def main() -> int:
     pooled = args.target.lower() == "all"
 
     counts = defaultdict(int)
+
+    # ONE MERGED SET, BEFORE CURATION. See load_autotpd for why the order
+    # matters: merge the two databases first, then standardize, deduplicate and
+    # reconcile over the union, so the same compound cannot survive twice under
+    # two spellings and a replicate disagreement ACROSS the two databases is
+    # reconciled rather than invisible. The selectivity endpoint returned above
+    # and reads the main table alone -- its label is an annotation about what
+    # TPDdb reports rather than a measurement, and AutoTPD+ carries no such
+    # annotation.
+    counts["tpddb activity rows"] = len(act_rows)
+    act_rows = act_rows + load_autotpd(args.autotpd_dir, args.modality, target_map, counts)
+    counts["merged activity rows"] = len(act_rows)
+
     rows = list(act_rows)
 
     # Resolve every row's target to a canonical symbol set before selecting a
@@ -554,6 +692,14 @@ def main() -> int:
     excluded_kinds = defaultdict(int)
     kept_rows = []
     for r in rows:
+        # An AutoTPD+ row arrives already resolved -- its target column is a
+        # curated gene symbol, not free text -- so it skips the normalizer and
+        # the raise below. See load_autotpd. Everything after this point treats
+        # the two databases identically, which is what merging before curation
+        # is for.
+        if r.get("__poi__"):
+            kept_rows.append(r)
+            continue
         raw_target = (r.get("Target Symbols") or "").strip()
         if raw_target not in target_map and ";" not in raw_target:
             raise SystemExit(
@@ -697,13 +843,21 @@ def main() -> int:
     def context(record):
         tpd = (record.get("TPD ID") or "").strip()
         parent = by_id.get(tpd, {})
-        smiles = (parent.get("SMILES") or "").strip()
+        # An AutoTPD+ row carries its own structure and ligase and has no TPD ID
+        # to look up; a TPDdb row carries neither and resolves through the main
+        # table. One expression rather than two code paths, so the merged set is
+        # curated, grouped and reconciled identically whichever database a row
+        # came from -- which is the whole point of merging first.
+        smiles = (record.get("__smiles__") or parent.get("SMILES") or "").strip()
         mol = Chem.MolFromSmiles(smiles) if smiles else None
         return (
             tpd,
             Chem.MolToSmiles(mol) if mol is not None else None,
             (record.get("Cell Line") or "").strip().lower() or "unspecified",
-            (parent.get("Ligase") or "").strip().lower() or "unspecified",
+            (record.get("__ligase__") or parent.get("Ligase") or "")
+            .strip()
+            .lower()
+            or "unspecified",
             record["__poi__"],
             record["__poi_raw__"],
         )
@@ -827,6 +981,9 @@ def main() -> int:
                 f"  of which multi-target rows naming {wanted_symbol}",
             )
         ),
+        "tpddb activity rows",
+        "autotpd rows contributed",
+        "merged activity rows",
         f"{args.endpoint} rows",
         # This used to print "exact DC50 rows" and "numeric with a unit",
         # neither of which any code path sets, so the count that survives

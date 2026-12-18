@@ -34,7 +34,10 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
 HERE=experiments/surrogate_mg_optimization
-python scripts/download_data.py --source tpddb
+# BOTH databases: the labels are built from TPDdb and AutoTPD+ MERGED, since
+# 2026-12-18. Both are living and updated in place, so both are re-pulled
+# rather than reused from cache.
+python scripts/download_data.py --source tpddb --source autotpd
 
 # The target string must match TPDdb's `Target Symbols` value exactly, and
 # TPDdb writes casein kinase 1 alpha with a Greek alpha. The path slug is

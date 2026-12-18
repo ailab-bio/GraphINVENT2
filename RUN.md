@@ -503,6 +503,33 @@ than the corpora; rebuild the corpora before reading a fit against them as final
 C is independent of D and E; it gates the optimization campaigns only. Start it whenever and do not let it hold
 up the priors.
 
+**The labels are built from TPDdb AND AutoTPD+ merged, since 2026-12-18.** Until then this script read
+TPDdb alone while the corpus builders merged both, so the surrogates were fitted on roughly half the
+available labels. **The merge happens first and curation second**, which is the rule: standardize,
+deduplicate and reconcile over the union, so one compound cannot survive twice under two spellings and a
+replicate disagreement *across* the two databases is reconciled rather than invisible.
+
+AutoTPD+ is the better-structured source — `Degradation_Target_Gene` is already a canonical symbol,
+`Cell_Line_STD` a standardized cell line, `Recruiter_Gene` the E3 ligase, where TPDdb gives free text for
+all three — so its target column bypasses `target_symbol_map.tsv` rather than being normalized by it. A
+curated map row still wins where one exists, so an alias family or a non-human tag applies to both
+databases identically and they group together; otherwise a symbol stands for itself when it looks like an
+HGNC one. That guard is load-bearing: `Cd274` is mouse capitalization for the ortholog of human CD274, and
+upper-casing it would merge a mouse measurement into a human target.
+
+What it adds, per panel target — rows written, TPDdb alone → merged:
+
+| target | pDC50 | Dmax |
+|---|---|---|
+| SMARCA2 | 243 → **388** | 208 → **316** |
+| AR | 414 → **604** | 528 → **639** |
+| KRAS | 154 → **233** | 89 → **124** |
+| BCL2L1 | 53 → **76** | 26 → **32** |
+| PARP1 | 12 → **33** | **0 → 12** |
+
+**PARP1's Dmax exists only in AutoTPD+**, which is why it read as absent before. The ragged-grid guard in
+each `fit.sh` stays, because BTK's two endpoint sets are disjoint and EGFR has two Dmax compounds.
+
 **Censored measurements are kept at the bound.** Settled 2026-12-18; they were dropped until then. A censored
 row reports an inequality rather than a value — `DC50 > 10000 nM` means the assay reached 10 µM without
 reaching 50% degradation. About 7.8% of TPDdb PROTAC DC50 rows carry an operator, and 685 of AutoTPD+'s 4,093
@@ -515,6 +542,21 @@ something in the other direction and it is worth being blunt about: **for `>` th
 the experiment measured.** Recording pDC50 5.00 for a compound that never reached 50% degradation asserts a
 potency it was shown not to have, and places it mid-range rather than past the weak end. `<` and `<=` err the
 benign way, understating a real compound.
+
+**Replicates that disagree sharply are reconciled, not averaged.** Settled 2026-12-18, applied over the
+merged set. A group of replicates of one (compound, cell line, ligase, POI) whose spread exceeds **1.0
+pDC50 log unit** or **0.30 Dmax** is not averaged: the largest internally agreeing subset is kept when it is
+a strict majority and the only subset of its size, and the rest are discarded. Those thresholds come from
+this project's own measurement rather than a convention — the within-group replicate SD is 0.405 for
+SMARCA2 pDC50 and 0.095 for its Dmax, so each is about 2.5 to 3 replicate SDs.
+
+The rule generalizes rather than special-casing: **two** replicates that disagree both go, because nothing
+distinguishes the good reading from the bad one; a lone outlier among **three** goes alone; an evenly spread
+triplet such as 5.0 / 6.0 / 7.0 and a **two-two** split are refused entirely, because those have no outlier,
+they have no consensus. Measured on AR Dmax: 29 groups refused, all pairs, including 0.79 against 0.24 and
+0.70 against 0.20 — readings that would have averaged to a number neither replicate supports. Each row
+carries `replicate_spread`, `replicates_dropped` and `replicate_status`, and every refused group is listed
+in `_PROVENANCE.json` with its values, so the decision is auditable without re-deriving which they were.
 
 So **every such row is flagged**. The label table carries a `censored` column holding the operators behind that
 row's replicates — `.` when all were exact, and both when a group mixes an exact reading with a bounded one —
@@ -1970,15 +2012,33 @@ sbatch experiments/surfactant_transfer/jobs/scratch_control/run.sbatch
 sbatch experiments/surfactant_transfer/jobs/transfer_arm/run.sbatch   # needs prior_small
 ```
 
-**Whether the absent corpus blocks two other programs is now an open question, not a fact.** This said
-`prior_small`'s `extra_dataset` must scan it because it is the only corpus here carrying −1 and +1 formal
-charges. **Measured 2026-12-18, that is false:** ZINC250k carries both on its own — 26,264 atoms at −1 and
-76,813 at +1 — so the vocabulary `prior_small` derives without the surfactant corpus is already `[-1, 0, 1]`,
-and the elements are `Br, C, Cl, F, I, N, O, P, S`. The risk that remains is only that the surfactant corpus
-might widen one of those, since the vocabulary is derived at preprocess time and a prior whose vocabulary is
-too narrow cannot load into `surfactant_transfer` — so the 72 hours would be spent twice. **Ask for that
-corpus's element and formal-charge ranges before the corpus itself**: if they fall inside the sets above, D1
-can be built now. See D1.
+**THE CORPUS HAS ARRIVED AND D1 IS NOT BLOCKED.** Built 2026-12-18 from the SurfPro / SurfPro2 curation into
+`data/datasets/surfactant/`: **1,510 molecules**, 1,469 of them carrying pCMC. Its derived vocabulary is a
+strict subset of what `prior_small` already derives — elements `C Cl F N O P S` against `Br C Cl F I N O P S`,
+charges `[-1, 0, 1]` against `[-1, 0, 1]`, implicit-H `[0, 1, 2, 3]` against the same — so **scanning it
+widens nothing** and the small prior can be built as soon as its preprocess job runs.
+
+This paragraph previously said the corpus was the only one carrying −1 and +1 formal charges, which is false:
+ZINC250k carries both, 26,264 atoms at −1 and 76,813 at +1.
+
+```bash
+python scripts/surfactant-create-dataset.py \
+    --input data/raw/surfactants/curated.csv \
+    --smiles-column SMILES_raw --pcmc-column pCMC \
+    --output data/datasets/surfactant
+```
+
+**Feed it `SMILES_raw`, the salt form, not the pre-stripped `SMILES` column.** Both give the same 1,510
+molecules, and the salt form is what exercises this builder's counterion list, so an unrecognized partner is
+reported rather than accepted on trust. That check earned its place on the first run: it refused 17 records,
+and the ions behind them were bicarbonate, tetrafluoroborate and — for twelve esterquats — methosulfate, all
+ordinary spectator ions the list simply did not name. With those three added it refuses **none**, and our
+independent stripping reproduces the upstream curation exactly. A genuine two-amphiphile mixture would still
+fail, which is the point.
+
+**What the corpus costs is the cap:** 27 molecules, 1.8%, exceed `prior_small`'s `max_n_nodes` of 75, against
+a median of 33 and a maximum of 319. Those are dropped at splitting time and counted in `preprocessing.yaml`.
+See D1.
 
 When the model arrives, check three things before using it as a reward: its `type`, its fingerprint parameters
 (nothing in a pickle records them, so a mismatch shows up as uniformly poor predictions and not as an error), and

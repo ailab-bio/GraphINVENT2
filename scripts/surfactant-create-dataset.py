@@ -77,6 +77,24 @@ COUNTERIONS = {
     "CS(=O)(=O)[O-]",                     # mesylate
     "CC(=O)[O-]",                         # acetate
     "[OH-]",
+    # Added 2026-12-18, when Richard's SurfPro / SurfPro2 curation rejected five
+    # records for pairing an amphiphile with an ion this list did not name.
+    # Neither is surface-active and both are ordinary spectator ions, so the list
+    # was incomplete rather than the records being mixtures: bicarbonate pairs
+    # with quaternary ammonium surfactants and tetrafluoroborate is a standard
+    # non-coordinating anion. Listed explicitly rather than inferred at runtime,
+    # because the whole point of this set is that an unrecognized partner is
+    # REPORTED rather than guessed at -- a genuine two-amphiphile mixture must
+    # keep failing.
+    "O=C([O-])O", "OC(=O)[O-]",           # bicarbonate, both writings
+    "F[B-](F)(F)F",                       # tetrafluoroborate
+    # Methosulfate, the counterion of every commercial esterquat, and the one
+    # that accounted for all twelve remaining refusals: each was a quaternary
+    # ammonium ester paired with it. With this entry our independent stripping
+    # reproduces Richard's SurfPro / SurfPro2 curation exactly -- 1,511 molecules
+    # either way, which is the cross-check worth having and the reason to feed
+    # this builder the SALT form rather than his pre-stripped column.
+    "COS(=O)(=O)[O-]", "[O-]S(=O)(=O)OC",  # methyl sulfate, both writings
 }
 
 

@@ -354,7 +354,14 @@ def _guard(constants):
         ({"train_frac": 0.5}, "train_frac"),
         ({"valid_frac": 0.05}, "valid_frac"),
         ({"max_n_nodes": 2}, "max_n_nodes"),
-        ({"use_chirality": True}, "use_chirality"),
+        # FALSE, not True. This case compares a job against a split set recorded
+        # from the RESOLVED constants, and the default became True on 2026-12-18 --
+        # so overriding to True stopped being a change and the guard correctly did
+        # not fire. What is under test is that a split set built at one chirality
+        # setting is refused by a job at the other; the direction is incidental.
+        # The identically-worded case at line ~274 stays True, because that test
+        # builds its checkpoint from VOCABULARY, which pins use_chirality False.
+        ({"use_chirality": False}, "use_chirality"),
     ],
 )
 def test_rebuilding_a_split_set_under_different_parameters_is_refused(

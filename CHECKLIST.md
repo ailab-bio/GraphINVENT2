@@ -14,91 +14,85 @@ bound into the images**: every job below is a render inside the image followed b
 
 ---
 
-## Resume here (2026-12-18, after the pipeline review)
+## Resume here (2026-12-18, after chirality and the merge)
 
-**Setup is finished and the data pipeline has been reviewed end to end.** Both images, the raw data, every
-corpus the next month needs, all 231 `run.sbatch`, and the self-test at seven of seven on a GH200. All eight
-organic corpora kekulize with zero failures over 1,760,582 molecules. The review's findings and what it
-changed are under "What the review found" below; the three things it leaves to you are flagged there.
+**Nothing on the cluster has been run yet from this list.** Three things changed today that every job
+depends on, so the order below starts with the pull and the re-render and then **re-runs every preprocess
+job** — the old HDF5 files cannot be read any more.
+
+| what changed | why every preprocess job must re-run |
+|---|---|
+| **`use_chirality: true`** | `n_chirality` went 0 → 3, so every stored tensor is wider. Each existing HDF5 and checkpoint is unreadable. |
+| **Surfactant corpus built** | `prior_small`'s `extra_dataset` can now scan all three task corpora. **D1 is unblocked** — it widens the vocabulary by nothing. |
+| **TPDdb + AutoTPD+ merged for the labels** | Every surrogate gains rows; PARP1 Dmax exists for the first time. |
 
 ```bash
 cd "$GI2_ROOT" && gi2
 git pull
+
+# 0. COPY THE SURFACTANT CORPUS ACROSS. It is built from a file that lives only
+#    on the laptop; see "Copying the surfactant corpus" below for the scp line.
+
+# 1. Re-render: every run.sbatch bakes in the config, and the config moved.
 apptainer exec -B "$GI2_ROOT" "$GI2_SIF_CPU" python scripts/render-sbatch.py --all
 
-# 1. THE LONG POLE. Days of PROTAC-Splitter decomposition over 1.32M molecules
-#    against a cold cache; nothing in the PROTAC program starts without it, and
-#    the kekulization gate in front of it is passed.
+# 2. THE LONG POLE, now at the new tensor width. Days of PROTAC-Splitter
+#    decomposition; the splitter cache is unaffected by chirality, so a cache
+#    warmed by an earlier attempt still counts.
 grep "^#SBATCH -t" experiments/protac_transfer/jobs/preprocess_combined/run.sbatch   # 72:00:00
 sbatch experiments/protac_transfer/jobs/preprocess_combined/run.sbatch
 
-# 2. One GPU job into the queue EARLY -- the gpu partition pended for hours on
-#    12-17. Checklist step 9: it tests the rendered submission path, not the
-#    stack, which the self-test already covered.
+# 3. The three prior preprocess jobs. D1 no longer waits on anything.
+sbatch experiments/prior_small/jobs/preprocess_zinc/run.sbatch
+sbatch experiments/protac_prior/jobs/preprocess_zinc/run.sbatch
+sbatch experiments/cage_prior/jobs/preprocess_zinc/run.sbatch
+
+# 4. One GPU job into the queue early -- checklist step 9, and the gpu partition
+#    pended for hours on 12-17.
 sbatch experiments/tutorial_unconditional/jobs/debug/run.sbatch
 
-# 3. The surrogates, now that the label path is fixed. About forty RandomForest
-#    fits in a two-hour request. Independent of 1 and 2.
+# 5. The surrogates, on the merged labels.
 mkdir -p logs
 sbatch -A "$ARR_CPU" scripts/fit-surrogates.sbatch
-#    then read the C3 kill point the job prints at the end.
 
-# 4. The pre-flights, which now also report stereochemistry. The config check
-#    never ran on 12-18 -- it was behind kekulization, which hit its wall in
-#    cage_organic -- and the order is reversed now, cheap check first.
+# 6. The pre-flights, which now also report stereochemistry.
 sbatch -A "$ARR_CPU" scripts/preflight.sbatch
 ```
 
-**Expected in step 3:** all three fits green, with one deliberate
-`SKIPPING PARP1 dmax: no such measurements in TPDdb`. **In step 4:**
-`0 inputs a job names that do not exist` from the config check, `PASS: every molecule in every built corpus
-kekulizes`, then the stereochemistry table — and the job will again spend its wall in `cage_organic`, which is
-expected and harms nothing, since everything before the cages is already reported.
+**Then, once step 3's D1 job has written its split set**, the 72-hour prior that three programs wait on:
+
+```bash
+sbatch experiments/prior_small/jobs/prior_zinc/run.sbatch
+```
+
+### Copying the surfactant corpus
+
+`data/raw/surfactants/curated.csv` is on the laptop only, so the built corpus is copied rather than rebuilt:
+
+```bash
+scp -r data/datasets/surfactant \
+    <user>@arrhenius.nsc.liu.se:/nobackup/proj/disk/<project>/<path>/GraphINVENT2/data/datasets/
+```
+
+Use the same `$GI2_ROOT` path your `~/.bashrc` sets. Three files land: `surfactant.smi` (1,510 molecules),
+`surfactant_pcmc.smi` (1,469 with pCMC) and `PROVENANCE.json`. Verify after:
+
+```bash
+wc -l "$GI2_ROOT"/data/datasets/surfactant/*.smi      # 1511 and 1470, headers included
+```
+
+### What to expect
+
+* **Step 2 and 3** write split sets at the new width. A job that finds an old split directory **raises**
+  naming the key that moved — that is `SPLIT_IDENTITY_KEYS` doing its job, not a failure; delete the stale
+  `split_*` directory and resubmit.
+* **Step 5**: all three fits green. The `SKIPPING PARP1 dmax` line should **no longer appear** — AutoTPD+
+  supplies 12 Dmax rows for it.
+* **Step 6**: `0 inputs a job names that do not exist`, zero kekulization failures, then the stereochemistry
+  table — which should now report the corpora's stereochemistry as *represented* rather than discarded. The
+  job will again spend its wall in `cage_organic`, which is expected and costs nothing.
 
 ---
-
-## What the review found (2026-12-18)
-
-Full detail in `RUN.md` B3b, B4, B5, B6 and C. Fixed, with no decision needed from you:
-
-* **Replicate reconciliation.** Replicates spreading more than 1.0 pDC50 log unit or 0.30 Dmax are no longer
-  averaged. Two that disagree both go; a lone outlier among three goes alone; an evenly spread triplet or a
-  two-two split is refused entirely, because those have no outlier, they have no consensus. 29 AR Dmax groups
-  were refused — pairs like 0.79 against 0.24 that would have averaged to a reading neither supports. Each row
-  carries `replicate_spread`, `replicates_dropped` and `replicate_status`; refused groups are listed in the
-  provenance.
-* **Censored values kept at the bound**, flagged per row in a `censored` column. KRAS pDC50 gains 73% of its
-  rows, AR 20%.
-* **Duplicates were collapsed everywhere and counted nowhere.** Now counted, and the arithmetic closes. This
-  had hidden 19,684 collapses in the combined PROTAC corpus and 360 in `tpddb_glue`.
-* **ZINC250k had no radical check**, which `tpddb` applies for a reason that holds identically. Added; it
-  changes nothing today (zero radicals measured) and catches a future re-pull.
-* **Every builder now records `rdkit_version`.** The corpora are chemically but not byte-reproducible: a ZINC
-  rebuild under a different RDKit returned all 249,455 molecules with 80 spelled with the opposite stereo-bond
-  direction.
-
-**Three things are yours to decide, and none blocks the commands above:**
-
-1. **Stereochemistry.** 63.1% of ZINC250k carries it and the graph discards all of it, because
-   `use_chirality` is false. That also makes stereoisomers duplicate training examples — 7.04% of
-   `tpddb_protac` rows. Turning it on fixes both and invalidates every checkpoint, since it is a `SHAPE_KEY`.
-   The splits are **not** affected: scaffolds are computed with `includeChirality=False`, verified over all
-   1,223 collapsing groups, so no identical graph straddles train and test.
-2. **Whether D1 is actually blocked.** The stated reason — that the surfactant corpus is the only one carrying
-   ±1 formal charges — is false; ZINC250k carries both. Ask for that corpus's element and charge ranges before
-   the corpus itself: if they fall inside `Br, C, Cl, F, I, N, O, P, S` and `[-1, 0, 1]`, the 72-hour small
-   prior can be built now.
-3. **The TPDdb + AutoTPD+ merge for the surrogate labels**, which is still not built. The target field is
-   settled (`Degradation_Target_Gene`), the censoring rule is settled, the replicate rule is settled. What is
-   left is reconciling a measurement present in both databases.
-
----
-
-**Why step 1 needs the re-render.** Its first attempt failed in `resolve()` before reading a molecule —
-`device: cuda was requested but is not available on this node`. A preprocess job declares `gpus: 0`, so that
-key sends it to the CPU partition and then its inherited `device: cuda` was refused for having no CUDA. Fixed:
-`device` now follows `gpus` like the partition, account and image already did. But `run.sbatch` bakes in both
-the device resolution and the walltime, so a script rendered before 2026-12-18 reproduces both failures.
 
 ---
 
