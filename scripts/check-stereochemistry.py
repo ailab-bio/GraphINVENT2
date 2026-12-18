@@ -159,10 +159,15 @@ def main() -> int:
 
     print()
     print("`with stereo` is what the corpus carries. `graphs` is how many distinct")
-    print("molecules the model actually sees, and `collapsed` the rows that are a")
-    print("duplicate training example because use_chirality is false. Setting it")
-    print("true removes the collapse and changes every tensor shape: see")
-    print("CLAUDE.md, 'The edge vocabulary', and RUN.md section B.")
+    print("molecules a STEREO-BLIND model would see, and `collapsed` the rows that")
+    print("would then be the same training example twice.")
+    print()
+    print("`use_chirality` is TRUE since 2026-12-18, so the collapse column is now")
+    print("a property of the corpus rather than a defect in the run: those rows are")
+    print("distinct graphs to the model and each is trained on once. Read it as how")
+    print("much stereochemistry the corpus carries where it matters -- and as what")
+    print("would be lost if the key were ever turned back off. See CLAUDE.md,")
+    print("'The edge vocabulary', and RUN.md section B5.")
     return 0
 
 

@@ -14,83 +14,106 @@ bound into the images**: every job below is a render inside the image followed b
 
 ---
 
-## Resume here (2026-12-18, after chirality and the merge)
+## When you come back — seven jobs are in flight (submitted 2026-12-18)
 
-**Nothing on the cluster has been run yet from this list.** Three things changed today that every job
-depends on, so the order below starts with the pull and the re-render and then **re-runs every preprocess
-job** — the old HDF5 files cannot be read any more.
-
-| what changed | why every preprocess job must re-run |
-|---|---|
-| **`use_chirality: true`** | `n_chirality` went 0 → 3, so every stored tensor is wider. Each existing HDF5 and checkpoint is unreadable. |
-| **Surfactant corpus built** | `prior_small`'s `extra_dataset` can now scan all three task corpora. **D1 is unblocked** — it widens the vocabulary by nothing. |
-| **TPDdb + AutoTPD+ merged for the labels** | Every surrogate gains rows; PARP1 Dmax exists for the first time. |
+Everything in the previous resume block was submitted, and the surfactant corpus was copied across.
+Start here.
 
 ```bash
 cd "$GI2_ROOT" && gi2
-git pull
-
-# 0. COPY THE SURFACTANT CORPUS ACROSS. It is built from a file that lives only
-#    on the laptop; see "Copying the surfactant corpus" below for the scp line.
-
-# 1. Re-render: every run.sbatch bakes in the config, and the config moved.
-apptainer exec -B "$GI2_ROOT" "$GI2_SIF_CPU" python scripts/render-sbatch.py --all
-
-# 2. THE LONG POLE, now at the new tensor width. Days of PROTAC-Splitter
-#    decomposition; the splitter cache is unaffected by chirality, so a cache
-#    warmed by an earlier attempt still counts.
-grep "^#SBATCH -t" experiments/protac_transfer/jobs/preprocess_combined/run.sbatch   # 72:00:00
-sbatch experiments/protac_transfer/jobs/preprocess_combined/run.sbatch
-
-# 3. The three prior preprocess jobs. D1 no longer waits on anything.
-sbatch experiments/prior_small/jobs/preprocess_zinc/run.sbatch
-sbatch experiments/protac_prior/jobs/preprocess_zinc/run.sbatch
-sbatch experiments/cage_prior/jobs/preprocess_zinc/run.sbatch
-
-# 4. One GPU job into the queue early -- checklist step 9, and the gpu partition
-#    pended for hours on 12-17.
-sbatch experiments/tutorial_unconditional/jobs/debug/run.sbatch
-
-# 5. The surrogates, on the merged labels.
-mkdir -p logs
-sbatch -A "$ARR_CPU" scripts/fit-surrogates.sbatch
-
-# 6. The pre-flights, which now also report stereochemistry.
-sbatch -A "$ARR_CPU" scripts/preflight.sbatch
+squeue -u "$USER"
+sacct -S 2026-12-18 --format=JobID%14,JobName%22,State,ExitCode,Elapsed,End
 ```
 
-**Then, once step 3's D1 job has written its split set**, the 72-hour prior that three programs wait on:
+`sacct` rather than `squeue` is the point: a job that finished — well or badly — has left the queue, so an
+empty `squeue` tells you nothing on its own.
+
+### The one that matters: `preprocess_combined`
+
+Days of PROTAC-Splitter decomposition over 1.32M molecules, then preprocessing, in a 72-hour request.
+Estimated 35–75 hours end to end, so it may have hit the wall.
+
+```bash
+ls -la tools/splitter-cache/
+ls -la data/datasets/tpddb_protac_combined/split_warhead_scaffold/
+```
+
+| what you see | what it means | what to do |
+|---|---|---|
+| `COMPLETED`, and a `.h5` in the split directory | done | go to D's training jobs and E3 |
+| `TIMEOUT`, **and** a splitter cache file exists | expected, and fine — the cache is the expensive artifact and it was written as soon as decomposition finished | resubmit; it finishes in about 22 hours from the warm cache |
+| `TIMEOUT`, and **no** cache file | decomposition itself exceeded 72 hours, which the serial estimate of 52.7 h says should not happen | **do not just resubmit** — the cache is written once at the end of the whole decomposition, so a second run would lose everything again. Ask for the per-chunk checkpointing first |
+| `FAILED` early | read `experiments/protac_transfer/jobs/preprocess_combined/logs/slurm-<jobid>.err` | — |
+
+### The three prior preprocess jobs
+
+`prior_small`, `protac_prior` and `cage_prior`, five hours each, writing `zinc250k_n75`, `zinc250k_n150` and
+`zinc250k_n440`. **The walltimes were derived before `use_chirality` went true and they still hold**: storage
+is sparse, so a row grew 8.6% (2.55 → 2.77 KB at cap 75), not the 115% the dense row grew.
+
+```bash
+for d in zinc250k_n75 zinc250k_n150 zinc250k_n440; do
+    echo "== $d"; ls -la "data/datasets/$d/split_scaffold/" 2>/dev/null | tail -4
+done
+grep -h "chirality\|atom_types\|formal_charge" data/datasets/zinc250k_n75/split_scaffold/preprocessing.yaml
+```
+
+**Check that `preprocessing.yaml` records `chirality: [None, R, S]` and `use_chirality: true`.** If it does
+not, that job resolved its config before the pull and its HDF5 is at the old width — delete the split
+directory and resubmit.
+
+For `prior_small` specifically, confirm it scanned the surfactant corpus: `atom_types` should be
+`[Br, C, Cl, F, I, N, O, P, S]` and `formal_charge` `[-1, 0, 1]`. Those are the same with or without it —
+the corpus adds nothing — so the way to tell it was read is the printed scan in the job log, not the
+vocabulary.
+
+**Then the 72-hour prior that three programs wait on**, which needs nothing else:
 
 ```bash
 sbatch experiments/prior_small/jobs/prior_zinc/run.sbatch
 ```
 
-### Copying the surfactant corpus
-
-`data/raw/surfactants/curated.csv` is on the laptop only, so the built corpus is copied rather than rebuilt:
+### The surrogate fits
 
 ```bash
-scp -r data/datasets/surfactant \
-    <user>@arrhenius.nsc.liu.se:/nobackup/proj/disk/<project>/<path>/GraphINVENT2/data/datasets/
+tail -25 logs/surrogates-<jobid>.out
 ```
 
-Use the same `$GI2_ROOT` path your `~/.bashrc` sets. Three files land: `surfactant.smi` (1,510 molecules),
-`surfactant_pcmc.smi` (1,469 with pCMC) and `PROVENANCE.json`. Verify after:
+All three green, and **no `SKIPPING PARP1 dmax` line** — AutoTPD+ supplies 12 Dmax rows for it, so that
+skip firing would mean the merge did not happen. Then the C3 kill point the job prints at the end: the
+**within-target** R² in `experiments/surrogate_protac_optimization/PERFORMANCE.md`, never the pooled
+column. Every figure recorded in `CLAUDE.md` for that table is from a pre-merge, drop-censored,
+average-everything fit, so **replace the table wholesale rather than comparing against it**.
+
+Expect the label counts to be much larger: SMARCA2 pDC50 243 → 388, AR 414 → 604, KRAS 154 → 233.
+
+### The pre-flights
 
 ```bash
-wc -l "$GI2_ROOT"/data/datasets/surfactant/*.smi      # 1511 and 1470, headers included
+tail -40 logs/preflight-<jobid>.out
 ```
 
-### What to expect
+`check-experiments.py` first (seconds), then kekulization, then the stereochemistry report. The job will
+again spend its wall in `cage_organic` and be killed there — expected, and it costs nothing, because the
+cages are last and every organic corpus is reported before them.
 
-* **Step 2 and 3** write split sets at the new width. A job that finds an old split directory **raises**
-  naming the key that moved — that is `SPLIT_IDENTITY_KEYS` doing its job, not a failure; delete the stale
-  `split_*` directory and resubmit.
-* **Step 5**: all three fits green. The `SKIPPING PARP1 dmax` line should **no longer appear** — AutoTPD+
-  supplies 12 Dmax rows for it.
-* **Step 6**: `0 inputs a job names that do not exist`, zero kekulization failures, then the stereochemistry
-  table — which should now report the corpora's stereochemistry as *represented* rather than discarded. The
-  job will again spend its wall in `cage_organic`, which is expected and costs nothing.
+### The GPU tutorial job
+
+```bash
+ls experiments/tutorial_unconditional/jobs/debug/checkpoints/
+tail -5 experiments/tutorial_unconditional/jobs/debug/logs/slurm-<jobid>.out
+```
+
+A `model_restart_*.pth` and no traceback. This is checklist step 9 and it tests the rendered submission
+path, not the stack — the self-test already covered that.
+
+### Two housekeeping things
+
+`git status --short data/surrogates/` will be dirty again: the fits rewrite those tables and they are still
+tracked. `git checkout -- data/surrogates/` before pulling. The `.gitignore` rule that would end this is
+written and inert; finishing it is a decision recorded in that file.
+
+And `rm -f selftest-*.out selftest-*.err` at the repo root if any remain.
 
 ---
 
