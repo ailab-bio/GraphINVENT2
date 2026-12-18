@@ -16,46 +16,43 @@ bound into the images**: every job below is a render inside the image followed b
 
 ## Resume here (2026-12-18 morning)
 
-**Setup is finished except for one builder.** Both images, the raw data, all 231 `run.sbatch` rendered
-against the 12-18 fixes, and the self-test, which passed all seven checks on a GH200. **Seven of eight
-corpora are buildable and six are built; the corpora job failed at `battslm` and took both pre-flights
-with it**, so step 1 runs them as a job of their own. Nothing in steps 2 to 4 depends on `battslm`; D1
-does, and so does the battery program. In order:
+**Setup is finished and the kekulization gate is passed.** Both images, the raw data, every corpus the next
+month needs, all 231 `run.sbatch` rendered against the 12-18 fixes, and the self-test at seven of seven on a
+GH200. **All eight organic corpora kekulize with zero failures**, measured 2026-12-18 over 1,760,582
+molecules, which clears the one thing standing in front of the long pole. Outstanding: `check-experiments.py`
+has still not been read, and the two cage corpora are unmeasured. In order:
 
 ```bash
 cd "$GI2_ROOT" && gi2
 
-# 1. THE TWO PRE-FLIGHTS, as a job. They gate step 2: a kekulization failure
-#    costs four minutes here and days inside a 1.3M-molecule preprocess job.
-#    NOT on a login node -- it parses 1.33M molecules with RDKit.
-mkdir -p logs
-sbatch -A "$ARR_CPU" scripts/preflight.sbatch
-#    or, for whichever allocation comes first -- the image follows `uname -m`:
-#    sbatch -A "$ARR_GPU" -p gpu --gpus=1 scripts/preflight.sbatch
-tail -40 logs/preflight-<jobid>.out
-
-# 2. The long pole, and nothing in the PROTAC program starts without it: days
-#    of PROTAC-Splitter decomposition over 1.32M molecules, cold cache.
-#    WAIT FOR STEP 1 TO PASS. That is the whole point of step 1.
+# 1. THE LONG POLE, and the kekulization gate in front of it is passed. Days of
+#    PROTAC-Splitter decomposition over 1.32M molecules against a cold cache;
+#    nothing in the PROTAC program starts without it.
 grep "^#SBATCH -t" experiments/protac_transfer/jobs/preprocess_combined/run.sbatch   # 72:00:00
 sbatch experiments/protac_transfer/jobs/preprocess_combined/run.sbatch
 
-# 3. Get one GPU job into the queue EARLY -- the gpu partition pended for hours
-#    on 12-17, so submit it now and read it whenever it lands. This is step 9,
-#    and it tests the rendered submission path rather than the stack.
+# 2. One GPU job into the queue EARLY -- the gpu partition pended for hours on
+#    12-17. This is step 9, and it tests the rendered submission path rather
+#    than the stack, which the self-test already covered.
 sbatch experiments/tutorial_unconditional/jobs/debug/run.sbatch
+
+# 3. The config check, which the 12-18 pre-flight job never reached. Seconds,
+#    and it reads configs rather than molecules, so the login node is fine.
+apptainer exec -B "$GI2_ROOT" -B "$GI2_DATA" "$GI2_SIF_CPU" \
+    python scripts/check-experiments.py
 
 # 4. Fit the three surrogates while those two queue. Minutes each, login node.
 for e in surrogate_protac_optimization surrogate_protac_evaluation surrogate_mg_optimization; do
     apptainer exec -B "$GI2_ROOT" -B "$GI2_DATA" "$GI2_SIF_CPU" bash "experiments/$e/fit.sh"
 done
-
-# 5. Whenever -- battery only, blocks nothing above.
-apptainer exec -B "$GI2_ROOT" -B "$GI2_DATA" "$GI2_SIF_CPU" \
-    python scripts/battp30k-create-dataset.py
 ```
 
-Step 2's first attempt failed in `resolve()` before reading a molecule: `device: cuda was requested but
+**Do not re-run `scripts/preflight.sbatch` to get past the cages.** `cage_organic`'s parse cost is unmeasured
+and exceeded both a 35-minute laptop run and a 30-minute node run, and no experiment needs it: the cage
+program has no job directories at all. Measure it on its own, in its own allocation, when that program
+starts — `--corpus data/datasets/cage_organic/cage_organic.smi`, with hours to spare.
+
+Step 1's first attempt failed in `resolve()` before reading a molecule: `device: cuda was requested but
 is not available on this node`. That was the repository's defect, not the cluster's, and it
 is fixed — which is what the 12-18 pull and re-render carried. A preprocess job declares `gpus: 0`, so it is
 sent to the CPU partition by that key and then refused for having no CUDA; `device` now follows `gpus`
@@ -176,11 +173,19 @@ same job builds. **So `battslm` cannot be built at corpus-build time at all**, a
 `build-corpora.sbatch` rather than given a flag. The order is `battp30k` → `preprocess_conditional` →
 `battslm`, across two SLURM jobs; `RUN.md` B2 carries the invocation.
 
-Re-running the job now builds the seven it can, including `battp30k`, and reaches both pre-flights.
+**It blocks less than it first appeared, and the reason matters.** `data/datasets/battslm/battslm.smi` is a
+**committed** corpus — 115,714 molecules, built 2026-10-25 — so it arrived with the clone and the failed
+builder was a *rebuild*. `battp30k_dipole.smi` is committed too. Both are on disk and both kekulize, so
+**D1 is not blocked by this**: `prior_small/jobs/preprocess_zinc` names `battslm.smi` in `extra_dataset` only
+to scan its feature vocabulary, which the committed corpus supplies. The surfactant corpus of step 14 remains
+D1's one missing input.
 
-`battslm` is not only the battery program's: `prior_small/jobs/preprocess_zinc` names
-`data/datasets/battslm/battslm.smi` in `extra_dataset`, so **D1 waits on two missing corpora rather than
-one** — this and the surfactant corpus of step 14.
+**What it does block is the battery program, and that is a contamination question rather than a missing
+file.** The committed corpus predates the `--subtract` requirement and its `PROVENANCE.json` records no
+holdout at all, so `battery_transfer/jobs/transfer_arm` must not train on it as it stands — every
+conditional and rediscovery number downstream would be measured against its own test split. Rebuild it with
+`--subtract` after `battery_conditional/jobs/preprocess_conditional` has run. Its `regenerate_with` field
+names a flagless command the builder now refuses, which is the stale record of exactly that gap.
 
 ---
 

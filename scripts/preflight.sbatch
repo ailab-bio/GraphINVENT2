@@ -25,15 +25,18 @@
 # an image built for one gives `exec format error` on the other. Nothing here
 # wants a GPU, so no --nv is emitted even in a GPU allocation.
 #
-# Half an hour against about six minutes of measured work. Kekulization costs
-# 0.07 ms per drug-like molecule and 0.17 ms per degrader-sized one (measured
-# 2026-12-16), so ZINC250k is about 20 s and the combined PROTAC corpus about
-# four minutes; check-experiments.py is seconds. RAISE IT IF A CAGE CORPUS IS ON
-# DISK: those structures parse orders of magnitude more slowly and no
-# measurement of them has ever finished.
+# TWO HOURS, and the order below is what the first run got wrong rather than the
+# number. Measured on a cpu node 2026-12-18: the eight non-cage corpora are
+# 1,760,582 molecules and were all checked inside 30 minutes, so under about
+# 1 ms per molecule -- some five times the 0.07-0.17 ms measured on a laptop,
+# which is the figure to distrust. `cage_organic` is next in the script's order
+# and ran until the 30-minute wall without finishing: 6,018
+# stereochemistry-bearing 180-heavy-atom structures, whose parse cost is
+# UNMEASURED and known to exceed 35 minutes. Two hours is therefore sized for the
+# organic corpora with room to spare and is NOT a claim that the cages fit in it.
 #SBATCH -J gi2-preflight
 #SBATCH -p cpu
-#SBATCH -t 00:30:00
+#SBATCH -t 02:00:00
 #SBATCH -n 1
 #SBATCH -c 16
 #SBATCH -o logs/preflight-%j.out
@@ -78,20 +81,33 @@ else
 fi
 echo
 
-# The edge vocabulary is SINGLE/DOUBLE/TRIPLE/DATIVE with no aromatic channel,
-# so preprocessing kekulizes every molecule and one RDKit cannot kekulize stops
-# the run. Four minutes here against forty hours into a 1.3M-molecule job. It
-# exits non-zero on a failure, which `set -e` turns into a failed job rather
-# than a line in a log nobody reads.
-echo "== kekulization pre-flight"
-"${PY[@]}" scripts/check-kekulization.py
-echo
-
-# `|| true` because this one REPORTS rather than gates: most of its findings are
+# CHEAP CHECK FIRST, and that ordering is load-bearing rather than tidy. This one
+# is seconds; kekulization is minutes to hours depending on which corpora are on
+# disk. With kekulization first, the 2026-12-18 run spent its whole walltime in
+# `cage_organic` and was killed before this ever ran -- so a timeout in the
+# expensive check cost the cheap one too, and the job reported nothing about the
+# configs at all.
+#
+# `|| true` because this REPORTS rather than gates: most of its findings are
 # split directories that do not exist until the preprocess job writing them has
 # run, which is the normal state of a tree mid-run and not a defect. Read the
 # summary lines; see RUN.md B5 for which of them mean something.
 echo "== config resolution"
 "${PY[@]}" scripts/check-experiments.py || true
+echo
+
+# The edge vocabulary is SINGLE/DOUBLE/TRIPLE/DATIVE with no aromatic channel,
+# so preprocessing kekulizes every molecule and one RDKit cannot kekulize stops
+# the run. Minutes here against forty hours into a 1.3M-molecule job. It exits
+# non-zero on a failure, which `set -e` turns into a failed job rather than a
+# line in a log nobody reads.
+#
+# It walks the corpora in the order `CORPORA` lists them, cages LAST, so a
+# timeout inside a cage parse leaves every organic corpus already reported. Read
+# the per-corpus lines rather than only the exit status: a job killed in
+# `cage_organic` has still answered the question every preprocess job before the
+# cage program depends on.
+echo "== kekulization pre-flight"
+"${PY[@]}" scripts/check-kekulization.py
 echo
 echo "finished: $(date -Is)"

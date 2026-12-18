@@ -285,9 +285,18 @@ rediscovery one open — and `PROVENANCE.json` records which files were subtract
 visible. `--no-subtract` builds the corpus with neither holdout and says so in `PROVENANCE.json`; it is for
 deliberately accepting a contaminated corpus, not for getting the job to finish.
 
-The missing `battslm` corpus also blocks `prior_small/jobs/preprocess_zinc`, which names it in
-`extra_dataset` alongside the glue and surfactant corpora, so it is a prerequisite for D1 and not only for
-the battery program.
+**That failure blocks less than it looks like it does, and `prior_small` is not affected.**
+`data/datasets/battslm/battslm.smi` is a **committed** corpus of 115,714 molecules, built 2026-10-25, so it
+came with the clone and what failed was a *rebuild*; `battp30k_dipole.smi` is committed likewise. Both
+kekulize with zero failures. `prior_small/jobs/preprocess_zinc` names `battslm.smi` in `extra_dataset` only
+to scan its feature vocabulary, which the committed file supplies, so **D1's one missing input is the
+surfactant corpus and nothing else.**
+
+What the failure does block is the battery program, and as a contamination question rather than a missing
+file: the committed corpus predates the `--subtract` requirement and its `PROVENANCE.json` records no holdout,
+so `battery_transfer/jobs/transfer_arm` must not train on it as it stands. Its `regenerate_with` field names
+a flagless command the builder now refuses, which is the stale record of that gap; the rebuild above is what
+closes it.
 
 | corpus | molecules, 12-17 | was, 12-15 | unparseable | over the cap | outside the element vocabulary |
 |---|---|---|---|---|---|

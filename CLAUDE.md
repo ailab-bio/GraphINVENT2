@@ -1001,16 +1001,22 @@ raises naming the molecule rather than an atom index.
 stated reason was that kekulizing a metal complex fails on the aromatic rings bound to its metals —
 the ring is aromatic and the metal is not part of it — and that did not reproduce: every realistic
 cage coordination motif tested by hand kekulized under RDKit 2026.09.1, metal-bound aromatic rings
-among them. **ZINC250k kekulizes 249,455/249,455 and `tpddb_glue` 5,523/5,523, zero failures each**, measured
-2026-12-16 by the committed `scripts/check-kekulization.py`; the ZINC figure was a 1500-molecule
-sample until then. **The glue figure is against a corpus that no longer exists**: the 12-17 Arrhenius rebuild
-put `tpddb_glue` at 5,495, so it needs re-measuring with the rest, while ZINC250k's source is a fixed file and
-its figure stands. **`cage_organic` and `tpddb_protac` remain UNMEASURED** — the jobs were killed by memory pressure before reporting — which is
-the residual risk of this decision, and `RUN.md` checklist step B4 kekulizes each corpus as a
-pre-flight so a failure costs minutes rather than hours. Cheap for the organic corpora: four minutes
-over 1.33M degraders. **Not cheap for the cages** -- 6,018 stereochemistry-bearing 180-heavy-atom
-structures had not finished parsing after 35 minutes, which is a cost `preprocess` pays on the same
-corpus and which nothing had measured.
+among them. **Every organic corpus kekulizes with zero failures, measured on Arrhenius 2026-12-18** by the
+committed `scripts/check-kekulization.py` over 1,760,582 molecules in eight corpora: ZINC250k
+249,455/249,455, `tpddb_protac_combined` 1,326,499/1,326,499, `tpddb_protac` 23,280/23,280, `tpddb_glue`
+5,495/5,495, the two conditional panels at 8,358 and 2,262, `battslm` 115,714/115,714 and `battp30k`
+29,519/29,519. **This retires the residual risk this decision carried**: the guard requiring
+`use_aromatic_bonds` whenever `use_dative_bonds` was set was deleted on the strength of hand-tested
+coordination motifs, with the degrader corpora unmeasured, and they are measured now. The 12-16 run had
+ZINC250k and a then-5,523-molecule `tpddb_glue` only, the ZINC figure having been a 1500-molecule sample
+before that.
+
+**`cage_organic` and `cage_moc` remain UNMEASURED and are now the whole of the residual risk.** The 12-18 job
+reached `cage_organic` — `CORPORA` lists the cages after every organic corpus, which is why a timeout inside
+one still answers for all of them — and was killed by its thirty-minute wall without finishing 6,018
+stereochemistry-bearing 180-heavy-atom structures. That cost is RDKit's parse rather than the kekulization,
+`preprocess` pays it on the same corpus, and nothing has ever measured it. `RUN.md` B4 kekulizes each corpus
+as a pre-flight so a failure costs minutes rather than hours.
 
 Three consequences. The direction of a dative bond is **not** in the stored graph, because the edge
 tensor is symmetric by construction, so `graph_to_mol` restores it by pointing the bond at the metal;
