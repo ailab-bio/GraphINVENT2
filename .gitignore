@@ -122,6 +122,43 @@ train.csv
 # Ignore CSV files in the data/pre-training/ directory
 data/pre-training/*.csv
 
+# THE SURROGATE LABEL TABLES ARE OUTPUTS, not inputs. Every
+# `experiments/surrogate_*/fit.sh` rebuilds them by re-pulling TPDdb and
+# AutoTPD+ and running `scripts/tpddb-activity-labels.py`, so they change on
+# every fit -- and until 2026-12-18 all 51 of them were tracked, which meant a
+# fit run dirtied the working tree and the next `git pull` aborted on files
+# nobody had edited. It did, on the cluster, on that date.
+#
+# This follows the rule CLAUDE.md states for pickles and applies here for the
+# same reason: the committed artifact of record is the SCRIPT that regenerates
+# the table plus the raw snapshot's manifest, not the table. The merge with
+# AutoTPD+ makes the point sharper, since every one of these files changed
+# wholesale on that date.
+#
+# `target_symbol_map.tsv` is the exception and is NEGATED below: it is CURATED
+# BY HAND, 275 rows of raw-string-to-canonical-symbol mappings that no script
+# writes, and losing it would silently change which molecules a target's labels
+# are built from.
+#
+# ONE CONSEQUENCE, AND IT IS THE REASON THIS RULE IS INERT UNTIL THE MAINTAINER
+# FINISHES IT. These tables are not only byproducts: 24 goal-directed job configs
+# name one as `surrogate_training_set`, the reference set for
+# `top100_outside_domain_rate`. Untracking them means a fresh clone has none, so
+# `check-experiments.py` reports each as an input a job names that does not
+# exist -- and CHECKLIST.md's step 6 currently expects that count to be ZERO.
+# That is coherent rather than wrong: the surrogate PICKLE is not in a clone
+# either, both arrive from the same `experiments/surrogate_*/fit.sh`, and until
+# it has run the input genuinely does not exist. But it moves a documented
+# success criterion, so it is the maintainer's call.
+#
+# Gitignoring does not untrack what is already tracked, so nothing changes until:
+#     git rm --cached data/surrogates/*.tsv data/surrogates/*_PROVENANCE.json
+#     git checkout -- data/surrogates/target_symbol_map.tsv
+# Leaving it unrun keeps today's behavior, minus nothing.
+data/surrogates/*.tsv
+data/surrogates/*_PROVENANCE.json
+!data/surrogates/target_symbol_map.tsv
+
 # Ignore everything a job writes; only config.yaml and experiment.yaml are kept
 experiments/*/jobs/*/results/
 experiments/*/jobs/*/checkpoints/
