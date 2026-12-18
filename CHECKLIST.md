@@ -16,49 +16,48 @@ bound into the images**: every job below is a render inside the image followed b
 
 ## Resume here (2026-12-18 morning)
 
-**Setup is finished except for one builder.** Both images, the raw data, all 231 `run.sbatch`, and the
-self-test, which passed all seven checks on a GH200. **Six of eight corpora built; the corpora job then
-failed at `battslm` and took both pre-flights with it**, so step 1 below runs them by hand. Nothing in
-steps 3 to 5 depends on `battslm`; D1 does, and so does the battery program. In order:
+**Setup is finished except for one builder.** Both images, the raw data, all 231 `run.sbatch` rendered
+against the 12-18 fixes, and the self-test, which passed all seven checks on a GH200. **Seven of eight
+corpora are buildable and six are built; the corpora job failed at `battslm` and took both pre-flights
+with it**, so step 1 runs them as a job of their own. Nothing in steps 2 to 4 depends on `battslm`; D1
+does, and so does the battery program. In order:
 
 ```bash
 cd "$GI2_ROOT" && gi2
 
-# 1. RUN THE TWO PRE-FLIGHTS BY HAND. The corpora job died at battslm before
-#    reaching them, and they gate step 3: a kekulization failure costs four
-#    minutes here and days inside a 1.3M-molecule preprocess job.
-apptainer exec -B "$GI2_ROOT" -B "$GI2_DATA" "$GI2_SIF_CPU" \
-    python scripts/check-kekulization.py
-apptainer exec -B "$GI2_ROOT" -B "$GI2_DATA" "$GI2_SIF_CPU" \
-    python scripts/check-experiments.py
+# 1. THE TWO PRE-FLIGHTS, as a job. They gate step 2: a kekulization failure
+#    costs four minutes here and days inside a 1.3M-molecule preprocess job.
+#    NOT on a login node -- it parses 1.33M molecules with RDKit.
+mkdir -p logs
+sbatch -A "$ARR_CPU" scripts/preflight.sbatch
+#    or, for whichever allocation comes first -- the image follows `uname -m`:
+#    sbatch -A "$ARR_GPU" -p gpu --gpus=1 scripts/preflight.sbatch
+tail -40 logs/preflight-<jobid>.out
 
-# 2. PULL FIRST, then RE-RENDER: two fixes landed on 2026-12-18 and neither
-#    reaches a job until its run.sbatch is rendered again. A preprocess job
-#    inherited device: cuda and died on the CPU node it had itself asked for,
-#    and this job's walltime covered only half its work.
-git pull
-apptainer exec -B "$GI2_ROOT" "$GI2_SIF_CPU" \
-    python scripts/render-sbatch.py --all
-grep "^#SBATCH -t" experiments/protac_transfer/jobs/preprocess_combined/run.sbatch
-
-# 3. Now the long pole, and nothing in the PROTAC program starts without it:
-#    days of PROTAC-Splitter decomposition over 1.32M molecules, cold cache.
+# 2. The long pole, and nothing in the PROTAC program starts without it: days
+#    of PROTAC-Splitter decomposition over 1.32M molecules, cold cache.
+#    WAIT FOR STEP 1 TO PASS. That is the whole point of step 1.
+grep "^#SBATCH -t" experiments/protac_transfer/jobs/preprocess_combined/run.sbatch   # 72:00:00
 sbatch experiments/protac_transfer/jobs/preprocess_combined/run.sbatch
 
-# 4. Get one GPU job into the queue EARLY -- the gpu partition pended for hours
+# 3. Get one GPU job into the queue EARLY -- the gpu partition pended for hours
 #    on 12-17, so submit it now and read it whenever it lands. This is step 9,
 #    and it tests the rendered submission path rather than the stack.
 sbatch experiments/tutorial_unconditional/jobs/debug/run.sbatch
 
-# 5. Fit the three surrogates while those two queue. Minutes each, login node.
+# 4. Fit the three surrogates while those two queue. Minutes each, login node.
 for e in surrogate_protac_optimization surrogate_protac_evaluation surrogate_mg_optimization; do
     apptainer exec -B "$GI2_ROOT" -B "$GI2_DATA" "$GI2_SIF_CPU" bash "experiments/$e/fit.sh"
 done
+
+# 5. Whenever -- battery only, blocks nothing above.
+apptainer exec -B "$GI2_ROOT" -B "$GI2_DATA" "$GI2_SIF_CPU" \
+    python scripts/battp30k-create-dataset.py
 ```
 
-Step 3's first attempt failed in `resolve()` before reading a molecule: `device: cuda was requested but
+Step 2's first attempt failed in `resolve()` before reading a molecule: `device: cuda was requested but
 is not available on this node`. That was the repository's defect, not the cluster's, and it
-is fixed — which is what step 2's pull and re-render carry. A preprocess job declares `gpus: 0`, so it is
+is fixed — which is what the 12-18 pull and re-render carried. A preprocess job declares `gpus: 0`, so it is
 sent to the CPU partition by that key and then refused for having no CUDA; `device` now follows `gpus`
 like the partition, account and image already did.
 
@@ -164,7 +163,9 @@ a failure — they are preprocess jobs naming split directories that do not exis
 degrader and glue corpora, and the two conditional panels; counts are in `RUN.md` B2. What did not is
 `battslm` and `battp30k` — **and, because `set -e` stops the script there, neither pre-flight ran.** The
 kekulization check and `check-experiments.py` are the last two steps and are the ones that gate everything
-downstream, so run them by hand (resume block, step 1) rather than treating six good corpora as a pass.
+downstream, so run them on their own — `scripts/preflight.sbatch`, resume block step 1 — rather than
+treating six good corpora as a pass. **That script exists because of this**: both checks are needed
+independently of a corpus build, and a build that dies part way through must not be able to suppress them.
 
 **The cause, and it is fixed:** this job called `battslm-create-dataset.py` with no arguments, which that
 builder refuses. The refusal is right. Batt-P30K is a subset of Batt-SLM, 29,513 of 29,519, so the

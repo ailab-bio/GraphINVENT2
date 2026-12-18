@@ -126,8 +126,8 @@ data/pre-training/*.csv
 experiments/*/jobs/*/results/
 experiments/*/jobs/*/checkpoints/
 experiments/*/jobs/*/logs/
-# Where scripts/download-data.sbatch and scripts/build-corpora.sbatch write
-# their SLURM output. Anchored, so an experiment's own logs/ is not this rule.
+# Where the scripts/*.sbatch jobs write their SLURM output. Anchored, so an
+# experiment's own logs/ is not this rule.
 /logs/
 # Rendered per submission by `submit.py --slurm`, and it bakes in the absolute
 # repo root and interpreter of whichever machine rendered it. Committing one

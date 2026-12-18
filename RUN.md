@@ -328,6 +328,22 @@ Run this before submitting any preprocess job. The edge vocabulary is SINGLE / D
 features, no aromatic channel — so preprocessing kekulizes every molecule, and one RDKit cannot kekulize raises
 and stops the run. Finding that out 40 hours into a 1.3M-molecule job is what this prevents.
 
+**Run it as a job, not on a login node.** It parses every molecule of every corpus, which at 1.33M degraders
+is minutes of solid CPU, and the Arrhenius pages reserve the login nodes for editing, submitting and small
+work. `scripts/preflight.sbatch` runs this and B5 together and is the normal way to do both:
+
+```bash
+mkdir -p logs
+sbatch -A "$ARR_CPU" scripts/preflight.sbatch
+# or, if a GPU allocation is what you can get:
+sbatch -A "$ARR_GPU" -p gpu --gpus=1 scripts/preflight.sbatch
+```
+
+It picks the image from `uname -m` rather than from a flag, which is what lets one command serve both
+partitions — `cpu` and `fat` are x86-64, `gpu` is aarch64, and the wrong image gives `exec format error`
+inside an allocation you have already waited for. Results land in `logs/preflight-<jobid>.out`. For one named
+corpus, or inside an interactive session you already hold, the script underneath is:
+
 ```bash
 apptainer exec -B "$GI2_ROOT" -B "$GI2_DATA" "$GI2_SIF_CPU" \
     python scripts/check-kekulization.py
