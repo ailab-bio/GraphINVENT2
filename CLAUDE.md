@@ -126,7 +126,9 @@ correct inside it is decided by the architecture it was built on.
   tests pass on a laptop with no GPU.
 - **An accelerator that is asked for and absent falls back interactively and is fatal inside a SLURM
   allocation.** Falling back there spends the whole walltime on the wrong device and still writes
-  plausible metrics stamped with a device nobody reads, so the job crashes instead.
+  plausible metrics stamped with a device nobody reads, so the job crashes instead. **A job declaring
+  `gpus: 0` is a different case and does not crash**: it asked for no accelerator, so its device is
+  `cpu` and the absence is its own request rather than a broken image, driver or partition.
 - **`n_workers` is 0, and a non-zero value is rejected.** The HDF5 dataset holds an open file handle,
   which cannot be pickled for a spawned worker and is not fork-safe for a forked one, where it
   corrupts the loaded graphs rather than failing. Control loading cost with `block_size`.
@@ -135,11 +137,16 @@ correct inside it is decided by the architecture it was built on.
   `if cluster == "arrhenius"`, stop. A key may legitimately be null on one cluster and set on
   another: `partition`, `reservation` and `constraint` all are, and no `#SBATCH` line is written
   for a null one, because a Berzelius GPU job names no partition while an Arrhenius one must.
-  **Four things are chosen from the job's own `gpus` rather than from a cluster name**, and that
+  **Five things are chosen from the job's own `gpus` rather than from a cluster name**, and that
   is the pattern to follow for anything similar: the partition (`partition_gpu` / `partition_cpu`),
   the account (`account_gpu` / `account_cpu`, or the `-gpu` / `-cpu` suffix appended to a base
   `account`), the image (`container_gpu` / `container_cpu`, because the two partitions are two
-  architectures), and whether `--nv` and `constraint` are emitted at all — a CPU node has no NVIDIA
+  architectures), **the `device`, which is `cpu` in any allocation whose `gpus` is 0 — that job asked
+  for no GPU, so `cuda` is unsatisfiable by its own request rather than by a broken node, which is the
+  one case the refusal below does not cover** (it was four until 2026-12-18, and the gap took out all
+  nineteen `gpus: 0` jobs — every `preprocess` job in the repository inherited `device: cuda` from
+  `config/defaults.yaml`, was sent by that same key to the CPU partition, and died in `resolve()`
+  before reading a molecule), and whether `--nv` and `constraint` are emitted at all — a CPU node has no NVIDIA
   driver to bind and matches no GPU feature, and a CPU job carrying `-C thin` pends forever rather
   than failing. Each pair takes precedence over its single-value form, so an explicit `account` or
   `container` still overrides.
@@ -226,8 +233,8 @@ model capped below a task molecule's size cannot represent it at all.
 
 | cap | corpus it is set by | measured | excluded at the cap |
 |---|---|---|---|
-| **75** | `tpddb_glue`, median 34, max **71** | 5,523 molecules, 2026-12-15 | none |
-| **150** | `tpddb_protac`, median 64, p99 108, max **141**; the combined corpus it is merged into runs median 74, p99 115, max **150** | 23,276 curated, 2026-12-15; 1,326,504 combined, 2026-12-16 | **4** real degraders, 151–193 heavy atoms |
+| **75** | `tpddb_glue`, median 34, max **71** | 5,495 molecules, 2026-12-17 | none |
+| **150** | `tpddb_protac`, median 64, p99 108, max **141**; the combined corpus it is merged into runs median 74, p99 115, max **150** | 23,280 curated and 1,326,499 combined, 2026-12-17 | **4** real degraders, 151–193 heavy atoms |
 | **440** | `cage_organic`, median 180, p99 340, max **436** | 6,018 cages | none |
 
 **This row named the wrong corpus until 2026-12-16.** The median 63 / p99 108 / max 141 it gave for
@@ -736,8 +743,8 @@ battery had no transfer experiment; both became false when the corpora stopped b
 
 | program | base : task | note |
 |---|---|---|
-| PROTAC | 249,455 : 1,326,504 | **inverted** — the task corpus is larger than the prior's |
-| MG | 249,455 : 5,523 | the cleanest measured domain shift in the project |
+| PROTAC | 249,455 : 1,326,499 | **inverted** — the task corpus is larger than the prior's |
+| MG | 249,455 : 5,495 | the cleanest measured domain shift in the project |
 | battery | 249,455 : 115,714 | `scratch_control` **is** the published procedure |
 | surfactant | 249,455 : pending | as battery |
 | cage | 249,455 : 6,018 | a 7.8× size boundary; the program most at risk |
@@ -749,7 +756,7 @@ direct-training run as the control is what keeps that program's funnel comparabl
 funnel is reported from the arm that reproduces the publication, with the transfer arm beside it.
 
 **PROTAC does ONE transfer, onto a COMBINED corpus.** Settled 2026-12-15. The task corpus
-`tpddb_protac_combined` holds the 23,276 curated real degraders *and* the ~1.3M enumerated
+`tpddb_protac_combined` holds the 23,280 curated real degraders *and* the ~1.3M enumerated
 recombinations, merged and deduplicated on canonical SMILES; the rejected alternative was a second
 intermediate stage, ZINC250k → library → real, which costs a third training run. Three consequences
 are recorded rather than argued away. **This program no longer measures a synthetic-to-real domain
@@ -903,15 +910,22 @@ its training set. The rule, in the order it is applied:
 2. **Apply it where the labeled corpus is used**, which is the conditional training set, the
    checkpoint each RL campaign starts from, and PROTAC's transfer arm. The synthetic PROTAC library
    needs no filtering because it carries no target annotations at all, and neither does ZINC250k.
-3. **Where a prior and its downstream experiments share one corpus, the prior's training set is
-   whatever remains after every downstream holdout is removed.** This bites only battery, where the
-   prior trains on Batt-SLM and the conditional labels come from Batt-P30K, which is a **subset** of
-   it: measured 2026-10-25, 29,513 of 29,519 Batt-P30K molecules are in Batt-SLM. So the conditional
-   split set is built first and its test molecules are subtracted from the prior's corpus, along with
-   the non-fluorinated low-permittivity rediscovery set. Without that subtraction the conditional
-   model resumes from a prior trained on its own test split and every conditional number is
-   contaminated. PROTAC and MG need none of this: their priors share no molecules with their
-   downstream data.
+3. **Where one model's corpus contains a later experiment's test split, that corpus is whatever
+   remains after every downstream holdout is removed.** This bites only battery, where the conditional
+   labels come from Batt-P30K, a **subset** of Batt-SLM: measured 2026-10-25, 29,513 of 29,519
+   Batt-P30K molecules are in Batt-SLM. So the conditional split set is built first and its test
+   molecules are subtracted, along with the non-fluorinated low-permittivity rediscovery set. Without
+   that subtraction the conditional model resumes from a checkpoint trained on its own test split and
+   every conditional number is contaminated. PROTAC and MG need none of this: nothing upstream of them
+   shares molecules with their downstream data.
+
+   **This rule named the PRIOR until 2026-12-18 and the stage moved on 2026-12-15.** Every prior now
+   trains on ZINC250k, so Batt-SLM is a *task* corpus rather than a prior's, and the model it
+   contaminates is `battery_transfer/jobs/transfer_arm` — which `battery_conditional` resumes from, so
+   the contamination is unchanged and only its location is. `scripts/battslm-create-dataset.py`
+   enforces the rule by **refusing to build without `--subtract` or `--no-subtract`**, which is why
+   the corpus cannot be built at corpus-build time at all: the test split it subtracts does not exist
+   until a preprocess job has run. `RUN.md` B2 carries the order and the invocation.
 
 The holdout set is kept and reported as a rediscovery target, scored by structural match rather than
 by oracle score, since the oracles are fitted on all available data and have seen it.
@@ -989,7 +1003,9 @@ the ring is aromatic and the metal is not part of it — and that did not reprod
 cage coordination motif tested by hand kekulized under RDKit 2026.09.1, metal-bound aromatic rings
 among them. **ZINC250k kekulizes 249,455/249,455 and `tpddb_glue` 5,523/5,523, zero failures each**, measured
 2026-12-16 by the committed `scripts/check-kekulization.py`; the ZINC figure was a 1500-molecule
-sample until then. **`cage_organic` and `tpddb_protac` remain UNMEASURED** — the jobs were killed by memory pressure before reporting — which is
+sample until then. **The glue figure is against a corpus that no longer exists**: the 12-17 Arrhenius rebuild
+put `tpddb_glue` at 5,495, so it needs re-measuring with the rest, while ZINC250k's source is a fixed file and
+its figure stands. **`cage_organic` and `tpddb_protac` remain UNMEASURED** — the jobs were killed by memory pressure before reporting — which is
 the residual risk of this decision, and `RUN.md` checklist step B4 kekulizes each corpus as a
 pre-flight so a failure costs minutes rather than hours. Cheap for the organic corpora: four minutes
 over 1.33M degraders. **Not cheap for the cages** -- 6,018 stereochemistry-bearing 180-heavy-atom
@@ -1016,7 +1032,7 @@ from a cage run is therefore readable by this repository and by RDKit and by not
 that before handing one to a collaborator.
 
 An SDF corpus is held in memory as molecules while a SMILES corpus is streamed as strings. That
-asymmetry is deliberate and not an oversight: a SMILES corpus here reaches 1,326,504 molecules,
+asymmetry is deliberate and not an oversight: a SMILES corpus here reaches 1,326,499 molecules,
 while an SDF corpus is derived from crystal structures and is bounded by how many exist — 7,395 for
 MCD and 23 for the cages.
 
@@ -1655,7 +1671,12 @@ value from the experiment layer, which is the path that was dead. **Three cases 
 must end in `-gpu` for the GPU partition and `-cpu` for the CPU one, or the submission is rejected
 after the queue wait; and the two partitions are two architectures, so a GPU job must carry the
 aarch64 image and a CPU job the x86-64 one, or the job fails as an exec format error inside an
-allocation it already waited for. Both mutations were caught. **A seventh,
+allocation it already waited for. Both mutations were caught. **Four more were added on 2026-12-18 for the third leg of
+that contract**, which is the one that shipped broken: `device` must follow `slurm.gpus`, or a job
+declaring `gpus: 0` is sent to the CPU partition by that key and then refused by its own `device:
+cuda`. They pin the derivation, the refusal it must not weaken, that an explicit `cpu` or `mps` is
+never rewritten, and that the laptop's interactive fallback is unchanged; removing the derivation
+fails the first and no other. **A seventh,
 `tests/test_surrogate_cv.py`, is ratified on the justification recorded at its top** and was
 missing from this paragraph until 2026-12-15, which left the section naming six files against a tree
 holding seven: nothing in `tests/` imported `src/oracles/` or `scripts/train-surrogate.py` before
@@ -1688,7 +1709,7 @@ rows -- a wrong molecule count in the one place corpus sizes are reported from.
 Any further test needs a one-line justification of the specific
 failure it catches, recorded at the top of the file. Delete tests that do not earn this.
 
-**Seven files and 210 tests as of 2026-12-17.** `CONTRIBUTING.md` carries the same list for
+**Seven files and 214 tests as of 2026-12-18.** `CONTRIBUTING.md` carries the same list for
 contributors; it named nine files that do not exist until the same date, so if the two disagree
 again, this section is the authority and that one is the copy.
 
@@ -1865,8 +1886,10 @@ PROTAC cap moved to 150, the edge vocabulary became four features with dative
 on by default, and every prior moved onto ZINC250k, and again on **2026-12-16**
 after the two SDF reader defects, the `${VAR}` config expansion, the no-pickles
 rule and the move from Berzelius to **Arrhenius** -- two partitions, two
-architectures, two container images and a per-partition account suffix:
-**210 tests pass**, `check-manuscript.py` passes 33 of 33, and
+architectures, two container images and a per-partition account suffix, and again
+on **2026-12-18** after `device` was made to follow `slurm.gpus`, which took every
+`preprocess` job out of the queue until it did:
+**214 tests pass**, `check-manuscript.py` passes 33 of 33, and
 `check-experiments.py` reports
 **189**, with no missing input, no silently inherited parameter and no checkpoint named that its
 producer never writes. All 231 `run.sbatch` render under a fake Arrhenius
@@ -2051,14 +2074,27 @@ document and the code, in dependency order.
   `protac_conditional` is SMARCA2 / AR / KRAS and `mg_conditional` is
   GSPT1 / VAV1 / CK1-alpha, both resolved through `target_symbol_map.tsv`, so a
   conditional class and a reward target name the same molecules. **Rebuilt
-  2026-12-15** against TPDdb merged with AutoTPD+: the degrader panel is 8,357
-  molecules (AR 4,671 / KRAS 2,718 / SMARCA2 968) with none dropped for
-  multi-class annotation, and the glue panel is 2,261 (GSPT1 1,730 /
-  CSNK1A1 327 / VAV1 204) with 731 dropped.
+  2026-12-15 and again on Arrhenius 2026-12-17** against TPDdb merged with
+  AutoTPD+: the degrader panel is **8,358** molecules (AR 4,671 / KRAS **2,719** /
+  SMARCA2 968) with none dropped for multi-class annotation, and the glue panel is
+  **2,262** (GSPT1 1,730 / CSNK1A1 **328** / VAV1 204) with 731 dropped. The 12-15
+  pull gave 8,357 and 2,261; one KRAS degrader and one CK1-alpha glue arrived with
+  the December AutoTPD+ snapshot, and nothing else in either panel moved. **Both
+  databases are living, so these are a snapshot and not a constant** — the figure
+  to trust is the one in the corpus's own `PROVENANCE.json`.
+
+  **429 target strings across 4,561 degrader records resolve through no row of
+  `target_symbol_map.tsv` and contribute no class**, led by ERbeta at 776 records,
+  METTL14 and METTL3 at 349 each and HIF1A at 204. For the panel that is correct
+  and not a gap: a molecule annotated only against ERbeta belongs in none of the
+  three classes. It is recorded because it is a different behavior from the one
+  this document asserts for LABEL selection, which raises on an unmapped string,
+  and because those counts say what curating more of the map would buy. The glue
+  side is nearly covered: 3 strings in 4 records.
 
   **One MG class now sits below the 300-molecule floor rather than two, and the
   maintainer ratified the exception on 2026-12-15**, so it is settled rather
-  than open and is not to be reopened as a defect. CK1-alpha was 260 and is 327, lifted
+  than open and is not to be reopened as a defect. CK1-alpha was 260 and is 328, lifted
   by the AutoTPD+ merge. VAV1 is 204 and stays, because it is the panel's
   POSITIVE CONTROL and the floor governs conditional claims rather than
   controls: a control's job is to fail loudly if the mechanism is broken, which

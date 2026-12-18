@@ -119,8 +119,22 @@ echo "== tpddb_glue_cond"
     --conditioning-classes GSPT1,VAV1,CSNK1A1 \
     --output data/datasets/tpddb_glue_cond/
 
-echo "== battslm and battp30k"
-"${PY[@]}" scripts/battslm-create-dataset.py
+# battp30k ONLY. `battslm-create-dataset.py` was called here until 2026-12-18
+# with no arguments, which it refuses -- correctly, and the refusal took the two
+# pre-flights below down with it under `set -e`, so six good corpora reported as
+# a failed job with nothing checked.
+#
+# IT CANNOT BE BUILT HERE AT ALL, and that is the point of the refusal rather
+# than a missing flag. Batt-P30K is a subset of Batt-SLM, 29,513 of 29,519, so
+# the conditional experiment's test molecules have to be subtracted from this
+# corpus or every conditional number is measured against its own training set;
+# 403 of KBS-409's 409 known solvents are in it too, which is the rediscovery
+# half of the same problem. Those test molecules do not exist until
+# `battery_conditional/jobs/preprocess_conditional` has run, and that job reads
+# `battp30k_dipole.smi`, which the line below writes. So the order is
+# battp30k -> preprocess_conditional -> battslm, spanning two SLURM jobs, and no
+# single corpus-build script can hold it. RUN.md B2 carries the invocation.
+echo "== battp30k"
 "${PY[@]}" scripts/battp30k-create-dataset.py
 echo
 

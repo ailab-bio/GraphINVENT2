@@ -826,12 +826,52 @@ def _resolve_device(params: dict) -> None:
     An accelerator that is asked for but absent falls back when run
     interactively, so the same job directory runs on a laptop and on a GPU node
     unchanged. Inside a SLURM allocation it does not fall back: see below.
+
+    Two different situations, and conflating them is what broke every
+    preprocess job on 2026-12-18. A job that DECLARED `slurm.gpus: 0` holds no
+    GPU because it asked for none, so `cuda` becomes `cpu`. A job that asked for
+    a GPU and cannot see one has a broken image, driver or partition, and that
+    raises.
     """
     requested = params["device"]
     if requested not in ("cpu", "cuda", "mps"):
         raise ValueError(
             f"device: {requested} is not a device. Use one of: cpu, cuda, mps."
         )
+
+    # THE DEVICE IS THE FIFTH THING `slurm.gpus` DECIDES. It already chooses the
+    # partition, the account, the container image and whether `--nv` is emitted;
+    # a job that asked SLURM for no GPU is on a CPU node by its own request, so
+    # `cuda` there is unsatisfiable by construction rather than a broken node.
+    # That distinction is the whole reason this is not the refusal below: the
+    # refusal exists for a job that was ALLOCATED a GPU and cannot see it, which
+    # means a bad image or a bad driver and must not be papered over.
+    #
+    # Without this, all nineteen `gpus: 0` jobs -- every preprocess job in the
+    # repository -- inherited `device: cuda` from config/defaults.yaml, were sent
+    # by that same key to the CPU partition, and died in `resolve()` before
+    # reading one molecule. It surfaced on Arrhenius on 2026-12-18 and was
+    # invisible before it: rendering runs on a login node where SLURM_JOB_ID is
+    # unset, so all 231 scripts rendered while the interactive fallback quietly
+    # downgraded the device, and the contradiction only became fatal inside an
+    # allocation.
+    #
+    # Gated on SLURM_JOB_ID because `slurm.gpus` describes an allocation, and
+    # outside one it describes nothing: on the laptop `cuda` keeps falling back
+    # to MPS as before. Only `cuda` is rewritten, so an explicit `mps` or `cpu`
+    # is left exactly as written.
+    if (
+        requested == "cuda"
+        and os.environ.get("SLURM_JOB_ID")
+        and params["slurm"]["gpus"] == 0
+    ):
+        params["device"] = "cpu"
+        print(
+            "* slurm.gpus is 0, so this job holds no GPU and runs on device "
+            "'cpu'.",
+            flush=True,
+        )
+        return
 
     available = {
         "cpu": True,

@@ -16,32 +16,51 @@ bound into the images**: every job below is a render inside the image followed b
 
 ## Resume here (2026-12-18 morning)
 
-**Setup is finished.** Both images, the raw data, the eight corpora, all 231 `run.sbatch`, and the
-self-test, which passed all seven checks on a GH200. Nothing below waits on the cluster any longer.
-In order:
+**Setup is finished except for one builder.** Both images, the raw data, all 231 `run.sbatch`, and the
+self-test, which passed all seven checks on a GH200. **Six of eight corpora built; the corpora job then
+failed at `battslm` and took both pre-flights with it**, so step 1 below runs them by hand. Nothing in
+steps 3 to 5 depends on `battslm`; D1 does, and so does the battery program. In order:
 
 ```bash
 cd "$GI2_ROOT" && gi2
 
-# 1. Read the two parts of the corpora job nobody has read yet. THIS GATES 2:
-#    a kekulization failure costs minutes here and days inside preprocessing.
-sacct -j <corpora jobid> --format=JobID%22,State,ExitCode,Elapsed
-grep -E "kekuliz|PASS:|FATAL|^===|^finished" logs/corpora-<jobid>.out
+# 1. RUN THE TWO PRE-FLIGHTS BY HAND. The corpora job died at battslm before
+#    reaching them, and they gate step 3: a kekulization failure costs four
+#    minutes here and days inside a 1.3M-molecule preprocess job.
+apptainer exec -B "$GI2_ROOT" -B "$GI2_DATA" "$GI2_SIF_CPU" \
+    python scripts/check-kekulization.py
+apptainer exec -B "$GI2_ROOT" -B "$GI2_DATA" "$GI2_SIF_CPU" \
+    python scripts/check-experiments.py
 
-# 2. The long pole, and nothing else in the PROTAC program starts without it:
+# 2. PULL FIRST, then RE-RENDER: two fixes landed on 2026-12-18 and neither
+#    reaches a job until its run.sbatch is rendered again. A preprocess job
+#    inherited device: cuda and died on the CPU node it had itself asked for,
+#    and this job's walltime covered only half its work.
+git pull
+apptainer exec -B "$GI2_ROOT" "$GI2_SIF_CPU" \
+    python scripts/render-sbatch.py --all
+grep "^#SBATCH -t" experiments/protac_transfer/jobs/preprocess_combined/run.sbatch
+
+# 3. Now the long pole, and nothing in the PROTAC program starts without it:
 #    days of PROTAC-Splitter decomposition over 1.32M molecules, cold cache.
 sbatch experiments/protac_transfer/jobs/preprocess_combined/run.sbatch
 
-# 3. Get one GPU job into the queue EARLY -- the gpu partition pended for hours
-#    yesterday, so submit it now and read it whenever it lands. This is step 9,
+# 4. Get one GPU job into the queue EARLY -- the gpu partition pended for hours
+#    on 12-17, so submit it now and read it whenever it lands. This is step 9,
 #    and it tests the rendered submission path rather than the stack.
 sbatch experiments/tutorial_unconditional/jobs/debug/run.sbatch
 
-# 4. Fit the three surrogates while those two queue. Minutes each, login node.
+# 5. Fit the three surrogates while those two queue. Minutes each, login node.
 for e in surrogate_protac_optimization surrogate_protac_evaluation surrogate_mg_optimization; do
     apptainer exec -B "$GI2_ROOT" -B "$GI2_DATA" "$GI2_SIF_CPU" bash "experiments/$e/fit.sh"
 done
 ```
+
+Step 3's first attempt failed in `resolve()` before reading a molecule: `device: cuda was requested but
+is not available on this node`. That was the repository's defect, not the cluster's, and it
+is fixed — which is what step 2's pull and re-render carry. A preprocess job declares `gpus: 0`, so it is
+sent to the CPU partition by that key and then refused for having no CUDA; `device` now follows `gpus`
+like the partition, account and image already did.
 
 Then the two judgement calls, which are decisions rather than commands: step 13's kill point, the
 held-out R² of `surrogate_protac_optimization` against its mean-prediction baseline; and step 14's
@@ -124,15 +143,15 @@ TMPDIR="$GI2_DATA/tmp" python3 scripts/download_data.py
 a failure — TPDdb and AutoTPD+ are updated in place; commit the changed manifest and rebuild any corpus
 built from that source. — `RUN.md` B1
 
-### `[x]` 6. Build the corpora — *builders done; kekulization result unread*
+### `[~]` 6. Build the corpora — *six of eight built; the job FAILED at battslm*
 
 ```bash
 mkdir -p logs
 sbatch -A "$ARR_CPU" scripts/build-corpora.sbatch
 ```
 
-Eight corpora, then the kekulization pre-flight and `check-experiments.py`. About half an hour of work in
-a three-hour request. **Does not preprocess anything.**
+Seven corpora, then the kekulization pre-flight and `check-experiments.py`. About half an hour of work in
+a three-hour request. **Does not preprocess anything**, and **does not build `battslm`** — see below.
 
 **Check:** in `logs/corpora-<jobid>.out` — the interpreter line names `$GI2_SIF_CPU`; `zinc250k` reports
 `249455 usable, 0 unparseable`; kekulization reports 0 failures; and `check-experiments.py` ends with
@@ -140,10 +159,27 @@ a three-hour request. **Does not preprocess anything.**
 a failure — they are preprocess jobs naming split directories that do not exist until they run.
 — `RUN.md` B2, B4, B5
 
-Built 2026-12-17: ZINC250k at 249,455 exactly, and the four TPDdb corpora all moved against the 12-15 pull,
-which is the December snapshot showing through. Counts are in `RUN.md` B2. **Two parts of this job have not
-been read yet** — the kekulization pre-flight and `check-experiments.py` — so confirm those before trusting
-any preprocess job built on them.
+**Run 2026-12-17: six corpora built, then the job FAILED with exit code 1 after 25 minutes**, at
+`== battslm and battp30k`. What did build is `zinc250k` (249,455 exactly, the control), the three TPDdb
+degrader and glue corpora, and the two conditional panels; counts are in `RUN.md` B2. What did not is
+`battslm` and `battp30k` — **and, because `set -e` stops the script there, neither pre-flight ran.** The
+kekulization check and `check-experiments.py` are the last two steps and are the ones that gate everything
+downstream, so run them by hand (resume block, step 1) rather than treating six good corpora as a pass.
+
+**The cause, and it is fixed:** this job called `battslm-create-dataset.py` with no arguments, which that
+builder refuses. The refusal is right. Batt-P30K is a subset of Batt-SLM, 29,513 of 29,519, so the
+conditional experiment's test molecules must be subtracted from this corpus or every conditional number is
+measured against its own training set — and those molecules do not exist until
+`battery_conditional/jobs/preprocess_conditional` has run, which in turn reads the `battp30k` corpus this
+same job builds. **So `battslm` cannot be built at corpus-build time at all**, and the call is gone from
+`build-corpora.sbatch` rather than given a flag. The order is `battp30k` → `preprocess_conditional` →
+`battslm`, across two SLURM jobs; `RUN.md` B2 carries the invocation.
+
+Re-running the job now builds the seven it can, including `battp30k`, and reaches both pre-flights.
+
+`battslm` is not only the battery program's: `prior_small/jobs/preprocess_zinc` names
+`data/datasets/battslm/battslm.smi` in `extra_dataset`, so **D1 waits on two missing corpora rather than
+one** — this and the surfactant corpus of step 14.
 
 ---
 

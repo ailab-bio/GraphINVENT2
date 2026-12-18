@@ -133,7 +133,19 @@ experiments/*/jobs/*/logs/
 # repo root and interpreter of whichever machine rendered it. Committing one
 # ships a laptop's paths to the cluster, where `cd` and the venv both fail.
 experiments/*/jobs/*/run.sbatch
-slurm*.out
+
+# ALL SLURM OUTPUT, WHEREVER IT LANDS. This was `slurm*.out` until 2026-12-18,
+# which covered the default `slurm-<jobid>.out` and nothing else: every script
+# here sets its own `-o`, so the names are `selftest-`, `build-`, `corpora-` and
+# `download-`, and one self-test's `.out` and `.err` reached a commit because no
+# rule matched either. Two broad patterns rather than one per prefix, since the
+# next script to set `-o` would need a third. Nothing in this repository is
+# named `.out` or `.err` and nothing generates one that is wanted: the artifact
+# of record for a run is its `metrics.json` and the committed `.log` beside a
+# fit, never a SLURM capture. A build log worth keeping gets pasted into
+# `RUN.md` as a measurement, which is what every figure in it already is.
+*.out
+*.err
 
 # macOS Finder droppings. Two were in the tree on 2026-12-16, one of them
 # inside the tracked data/cages/. `.venv/` and `.pytest_cache/` need no rule

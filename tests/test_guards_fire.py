@@ -706,3 +706,69 @@ class TestEnvironmentExpansion:
             self._cpu()
         with pytest.raises(ValueError, match="ARR_GPU"):
             self._gpu()
+
+
+# ---------------------------------------------------------------------------
+# Justification, added 2026-12-18 against a defect that reached the cluster:
+# nothing connected `device` to `slurm.gpus`, so all nineteen `gpus: 0` jobs --
+# every preprocess job in the repository -- inherited `device: cuda` from
+# config/defaults.yaml. This is the third leg of the Arrhenius contract above
+# and fails the same way: not as a crash at submission, but as a job that
+# queues, is allocated a CPU node by the very key it then ignores, and dies in
+# `resolve()` before reading one molecule. It was invisible off the cluster
+# because rendering happens on a login node where SLURM_JOB_ID is unset, so the
+# interactive fallback silently downgraded the device and all 231 scripts
+# rendered clean. Mutation-tested: removing the `slurm.gpus` branch from
+# `_resolve_device` fails the first test below and no other.
+# ---------------------------------------------------------------------------
+
+
+def _resolved_device(monkeypatch, gpus, requested, job_id, cuda=False):
+    monkeypatch.setattr(config.torch.cuda, "is_available", lambda: cuda)
+    if job_id is None:
+        monkeypatch.delenv("SLURM_JOB_ID", raising=False)
+    else:
+        monkeypatch.setenv("SLURM_JOB_ID", job_id)
+    params = {"device": requested, "slurm": {"gpus": gpus}}
+    config._resolve_device(params)
+    return params["device"]
+
+
+def test_a_job_that_asked_for_no_gpu_runs_on_cpu(monkeypatch):
+    """
+    `slurm.gpus: 0` sent this job to the CPU partition, so `cuda` is
+    unsatisfiable by the job's own request rather than by a broken node.
+    """
+    assert _resolved_device(monkeypatch, 0, "cuda", "1") == "cpu"
+
+
+def test_a_job_that_asked_for_a_gpu_and_has_none_still_raises(monkeypatch):
+    """
+    The refusal the branch above must not weaken. Here a GPU WAS allocated and
+    cannot be seen, which means a bad image, driver or partition, and spending
+    the allocation on CPU would write plausible metrics stamped with a device
+    nobody reads.
+    """
+    with pytest.raises(RuntimeError, match="not available on this node"):
+        _resolved_device(monkeypatch, 1, "cuda", "1")
+
+
+def test_an_explicit_device_is_never_rewritten(monkeypatch):
+    """
+    Only `cuda` is derived. A job that names `cpu` or `mps` said what it meant,
+    and `mps` is how the laptop runs.
+    """
+    assert _resolved_device(monkeypatch, 0, "cpu", "1") == "cpu"
+    assert _resolved_device(monkeypatch, 1, "cpu", "1") == "cpu"
+
+
+def test_off_the_cluster_cuda_still_falls_back_rather_than_following_gpus(
+    monkeypatch,
+):
+    """
+    `slurm.gpus` describes an allocation, and outside one it describes nothing.
+    With no SLURM_JOB_ID the interactive fallback runs exactly as before, so a
+    laptop is unaffected by the branch above.
+    """
+    assert _resolved_device(monkeypatch, 0, "cuda", None) in ("mps", "cpu")
+    assert _resolved_device(monkeypatch, 1, "cuda", None) in ("mps", "cpu")

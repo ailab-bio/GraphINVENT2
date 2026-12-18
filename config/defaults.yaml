@@ -36,7 +36,10 @@ dataset_dir: null
 # 0 = non-deterministic; any positive integer fixes all RNG sources
 seed: 0
 
-# cuda | mps | cpu; "cuda" falls back to mps then cpu when unavailable
+# cuda | mps | cpu; "cuda" falls back to mps then cpu when unavailable, and
+# becomes cpu in any allocation whose slurm.gpus is 0 -- that job asked for no
+# GPU, so it is on a CPU node by its own request. Inside an allocation that DID
+# ask for a GPU, an absent one raises instead of falling back.
 device: cuda
 
 # --- preprocessing ---------------------------------------------------------

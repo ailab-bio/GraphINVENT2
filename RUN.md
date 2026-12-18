@@ -251,26 +251,76 @@ inside a preprocess run.
 maintainer's earlier pull, kept so a difference is visible rather than mysterious: TPDdb is updated in place,
 so a rebuild moves these numbers and the `MANIFEST.json` is what says which release a corpus came from.
 
+**That run built these six and then FAILED at `battslm`, exit code 1, after 25 minutes**, and because
+`scripts/build-corpora.sbatch` runs under `set -e` the two pre-flights below — B4 and B5, the last two steps
+and the ones every preprocess job depends on — never ran at all. Six good corpora are therefore not a pass:
+run B4 and B5 by hand before submitting any preprocess job built on them.
+
+**Why it failed, and why the answer is not a flag.** The job called `scripts/battslm-create-dataset.py` with
+no arguments, and that builder requires either `--subtract` or `--no-subtract` rather than defaulting. It is
+right to: Batt-P30K is a **subset** of Batt-SLM, 29,513 of 29,519 molecules, so the conditional experiment's
+test molecules have to come out of this corpus or every conditional number is measured against its own
+training set, and 403 of KBS-409's 409 known solvents are in it too, which is the rediscovery half of the
+same problem. Those test molecules do not exist until `battery_conditional/jobs/preprocess_conditional` has
+run, and that job reads `battp30k_dipole.smi`, which the same corpus-build job writes. **So the order spans
+two SLURM jobs and no corpus-build script can hold it:**
+
+```
+battp30k  ->  battery_conditional/jobs/preprocess_conditional  ->  battslm
+```
+
+The call was therefore removed from `build-corpora.sbatch` on 2026-12-18, which now builds seven corpora and
+reaches both pre-flights. Build `battslm` after the conditional split set exists:
+
+```bash
+python scripts/battslm-create-dataset.py \
+    --subtract data/datasets/battp30k/split_scaffold/test.smi <rediscovery set>
+```
+
+**One of those two files does not exist and nothing writes it.** The conditional test split is produced by
+the preprocess job above; the non-fluorinated low-permittivity rediscovery set has to be extracted from
+`data/raw/battslm/KBS-409.csv`, and no script in this repository does that. Until it does, `battslm` can be
+built subtracting the test split alone — which closes the conditional contamination and leaves the
+rediscovery one open — and `PROVENANCE.json` records which files were subtracted, so a later rebuild is
+visible. `--no-subtract` builds the corpus with neither holdout and says so in `PROVENANCE.json`; it is for
+deliberately accepting a contaminated corpus, not for getting the job to finish.
+
+The missing `battslm` corpus also blocks `prior_small/jobs/preprocess_zinc`, which names it in
+`extra_dataset` alongside the glue and surfactant corpora, so it is a prerequisite for D1 and not only for
+the battery program.
+
 | corpus | molecules, 12-17 | was, 12-15 | unparseable | over the cap | outside the element vocabulary |
 |---|---|---|---|---|---|
 | `zinc250k` | **249,455** | 249,455 | 0 | 0 | — |
 | `tpddb_protac_combined` | **1,326,499** | 1,326,504 | 2 | 8 | 10 |
 | `tpddb_protac` (real only) | **23,280** | 23,276 | 1 | **4** | 10 |
 | `tpddb_glue` | **5,495** | 5,523 | 0 | 0 | 6 |
-| `tpddb_protac_cond` | **23,280** | — | 1 | 4 | 10 |
-| `tpddb_glue_cond` | **5,495** | — | 0 | 0 | 6 |
+| `tpddb_protac_cond` | **8,358** | — | 1 | 4 | 10 |
+| `tpddb_glue_cond` | **2,262** | — | 0 | 0 | 6 |
 
 ZINC250k reproduces exactly, which is the control: its source is a fixed file and a different number there
 would mean the builder, not the data, had changed. The four corpora built from TPDdb all moved.
+
+**The two `_cond` rows carried 23,280 and 5,495 until 2026-12-18 and those are the wrong numbers**: they are
+the curation counts, which the conditional builders share with the corpora above them, and not what either
+builder wrote. A panel keeps only the molecules annotated against **exactly one** of its three classes, so
+there is a second funnel after curation — 23,280 curated to 8,358 written, with none dropped for multi-class
+annotation, and 5,495 to 2,262 with 731 dropped for it. The three rejection columns belong to the first
+funnel and are reproduced here because that step is identical. Class sizes are under B5.
 
 The **4** PROTACs over the cap are real published degraders at 151–193 heavy atoms, and the same four across
 both protac corpora. Excluding them is a stated cost of the cap, not an extraction artifact.
 
 **The element-vocabulary exclusions are the new number here** — 10 degraders and 6 glues — and nothing had
 measured them before, because the earlier table did not have the column. They are molecules carrying an
-element the node vocabulary does not encode, dropped by the builder with the count in `PROVENANCE.json` rather
-than failing a preprocess run hours later. Read `PROVENANCE.json` before quoting the figure: whether those are
-boron- or silicon-bearing degraders worth encoding, or extraction noise, is not decidable from the count.
+element the node vocabulary does not encode, dropped by the builder with the count rather than failing a
+preprocess run hours later. **The builder names the elements, so the figure no longer needs interpreting, and
+the two corpora differ in kind.** The 6 glues are genuinely organometallic — `Fe 1, Ni 2, Si 3` — and whether
+a silicon- or iron-bearing glue is worth encoding is a real question about the vocabulary. The 10 degraders
+are `H 10`: explicit hydrogens that survived into the SMILES, which is an extraction artifact rather than
+chemistry the vocabulary is missing, and the same 10 molecules are rejected from all three protac corpora. So
+one of these counts is a possible gap and the other is a curation nuisance, and they should not be quoted as
+one number.
 
 ### B4: the kekulization pre-flight
 
@@ -293,8 +343,10 @@ a laptop. Preprocessing parses the same corpus, so read that before submitting t
 script prints a running count every 5,000 molecules, so a slow corpus looks different from a hung one, and
 `--corpus <path>...` checks the organic corpora in a minute and leaves the cages to their own run.
 
-**Expect 0 failures.** Measured 2026-12-16: ZINC250k 249,455 of 249,455 and `tpddb_glue` 5,523 of 5,523. The
-degrader corpora and the cages are unmeasured, and this is the step that measures them. If a corpus reports
+**Expect 0 failures.** Measured 2026-12-16: ZINC250k 249,455 of 249,455 and `tpddb_glue` 5,523 of 5,523. **The
+glue figure is against the 12-15 snapshot, which no longer exists** — that corpus is 5,495 molecules since the
+12-17 rebuild, so it needs re-measuring like the rest; ZINC250k's source is a fixed file and its figure stands.
+The degrader corpora and the cages are unmeasured, and this is the step that measures them. If a corpus reports
 failures, drop those molecules and rebuild — a molecule RDKit cannot kekulize is almost always a valence-broken
 extraction artifact. Setting `use_aromatic_bonds: true` for one dataset is the other option and a poor one: it
 widens `n_edge_features` to 5 and makes that dataset's checkpoints incompatible with every other's, which
@@ -385,6 +437,18 @@ own gate.
 all ~1.32M molecules with PROTAC-Splitter to group them by warhead scaffold, at 0.143 s each across 8
 interpreters, and the cache starts cold. Days, not hours. `protac_conditional` uses `split_type: scaffold` and
 is unaffected, as are the three non-bifunctional programs.
+
+**Its walltime was 34 h and is 72 h since 2026-12-18 — the cluster ceiling, with no headroom.** The 34 h
+derived the preprocessing alone, 1,326,499 molecules × 60 ms × 1.5, and never added the decomposition that
+the same comment calls the larger cost. The two run in sequence, so the job is 34.6 h if the interpreter pool
+reaches its measured 4.2× and 74.8 h if it reaches none of it; 34 h could not finish at either end, and the
+fast end is the worse failure — dying with the preprocessing nearly done and the HDF5 not yet moved into
+place. **A kill at the wall is survivable and that is why this is not blocked on measuring the pool.**
+`tools/splitter-cache/` is written as decomposition proceeds and keyed by splitter model, so a resubmission
+keeps every molecule already decomposed and pays the preprocessing alone. The 4.2× is the figure for the
+`adaptive` splitter at 2.045 s per molecule, where a ~21 s interpreter startup is a hundredth of one
+inference; at the primary xgboost model's 0.143 s that startup is a far larger share, so 4.2× bounds the
+speedup rather than estimating it.
 
 `scratch_control` waits on no prior, so submitting it alongside the preprocess jobs saves a day. For battery
 and surfactant it *is* the published procedure, so the funnel is reported from it and the transfer comparison
