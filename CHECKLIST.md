@@ -14,106 +14,130 @@ bound into the images**: every job below is a render inside the image followed b
 
 ---
 
-## When you come back — seven jobs are in flight (submitted 2026-12-18)
+## Resume here (2026-12-21) — the long pole is DONE
 
-Everything in the previous resume block was submitted, and the surfactant corpus was copied across.
-Start here.
+`preprocess_combined` **completed in 32 h 5 m** (within the 72 h wall), writing `train.h5` at 5.6 GB,
+`valid.h5` at 737 MB and `test.h5` at 1.02 GB, with a 419 MB splitter cache beside it. Two of the three
+prior preprocess jobs completed. The surrogates, the GPU tutorial job and the config check all passed.
+
+| job | outcome |
+|---|---|
+| `preprocess_combined` | **COMPLETED**, 1-08:05:03 |
+| `prior_small/preprocess_zinc` | COMPLETED, 37 m |
+| `protac_prior/preprocess_zinc` | COMPLETED, 1 h 22 m |
+| `cage_prior/preprocess_zinc` | **OUT_OF_MEMORY** after 12 m — see below |
+| `tutorial_unconditional/debug` | COMPLETED — checklist step 9 is done |
+| `fit-surrogates` | COMPLETED, 10 m 32 s |
+| `preflight` | TIMEOUT at its wall inside `cage_organic`, as expected |
 
 ```bash
 cd "$GI2_ROOT" && gi2
-squeue -u "$USER"
-sacct -S 2026-12-18 --format=JobID%14,JobName%22,State,ExitCode,Elapsed,End
-```
 
-`sacct` rather than `squeue` is the point: a job that finished — well or badly — has left the queue, so an
-empty `squeue` tells you nothing on its own.
+# 0. GATE. Ten seconds, and it is what stops a 72-hour job being wasted: confirm
+#    the two usable split sets were built AFTER use_chirality went true.
+grep -E "use_chirality|^chirality" \
+    data/datasets/zinc250k_n75/split_scaffold/preprocessing.yaml \
+    data/datasets/zinc250k_n150/split_scaffold/preprocessing.yaml \
+    data/datasets/tpddb_protac_combined/split_warhead_scaffold/preprocessing.yaml
 
-### The one that matters: `preprocess_combined`
-
-Days of PROTAC-Splitter decomposition over 1.32M molecules, then preprocessing, in a 72-hour request.
-Estimated 35–75 hours end to end, so it may have hit the wall.
-
-```bash
-ls -la tools/splitter-cache/
-ls -la data/datasets/tpddb_protac_combined/split_warhead_scaffold/
-```
-
-| what you see | what it means | what to do |
-|---|---|---|
-| `COMPLETED`, and a `.h5` in the split directory | done | go to D's training jobs and E3 |
-| `TIMEOUT`, **and** a splitter cache file exists | expected, and fine — the cache is the expensive artifact and it was written as soon as decomposition finished | resubmit; it finishes in about 22 hours from the warm cache |
-| `TIMEOUT`, and **no** cache file | decomposition itself exceeded 72 hours, which the serial estimate of 52.7 h says should not happen | **do not just resubmit** — the cache is written once at the end of the whole decomposition, so a second run would lose everything again. Ask for the per-chunk checkpointing first |
-| `FAILED` early | read `experiments/protac_transfer/jobs/preprocess_combined/logs/slurm-<jobid>.err` | — |
-
-### The three prior preprocess jobs
-
-`prior_small`, `protac_prior` and `cage_prior`, five hours each, writing `zinc250k_n75`, `zinc250k_n150` and
-`zinc250k_n440`. **The walltimes were derived before `use_chirality` went true and they still hold**: storage
-is sparse, so a row grew 8.6% (2.55 → 2.77 KB at cap 75), not the 115% the dense row grew.
-
-```bash
-for d in zinc250k_n75 zinc250k_n150 zinc250k_n440; do
-    echo "== $d"; ls -la "data/datasets/$d/split_scaffold/" 2>/dev/null | tail -4
-done
-grep -h "chirality\|atom_types\|formal_charge" data/datasets/zinc250k_n75/split_scaffold/preprocessing.yaml
-```
-
-**Check that `preprocessing.yaml` records `chirality: [None, R, S]` and `use_chirality: true`.** If it does
-not, that job resolved its config before the pull and its HDF5 is at the old width — delete the split
-directory and resubmit.
-
-For `prior_small` specifically, confirm it scanned the surfactant corpus: `atom_types` should be
-`[Br, C, Cl, F, I, N, O, P, S]` and `formal_charge` `[-1, 0, 1]`. Those are the same with or without it —
-the corpus adds nothing — so the way to tell it was read is the printed scan in the job log, not the
-vocabulary.
-
-**Then the 72-hour prior that three programs wait on**, which needs nothing else:
-
-```bash
+# 1. THE 72-HOUR PRIOR. Glue, battery, surfactant and the benchmark all wait on
+#    this one checkpoint. Highest value of anything left.
 sbatch experiments/prior_small/jobs/prior_zinc/run.sbatch
+
+# 2. The PROTAC prior, 48 h.
+sbatch experiments/protac_prior/jobs/prior_zinc/run.sbatch
+
+# 3. The from-scratch control, 47 h. It needs NO prior -- only the combined
+#    corpus, which is now preprocessed -- so it runs in parallel with 2 rather
+#    than after it, and it is what makes transfer_arm a result rather than a
+#    number.
+sbatch experiments/protac_transfer/jobs/scratch_control/run.sbatch
+
+# 4. Read what the finished jobs said.
+tail -40 logs/preflight-<jobid>.out          # config check + kekulization, before its wall
+tail -25 logs/surrogates-<jobid>.out         # the C3 kill point
 ```
 
-### The surrogate fits
+**Check `projinfo` before submitting all three.** Those are 72 + 48 + 47 = **167 GPU-hours** against a
+monthly allocation granted separately from the CPU one. If it is tight, step 1 goes first and alone.
+
+### While the GPU jobs pend — six CPU preprocess jobs (E2)
+
+The `gpu` partition queues for hours and the `cpu` one admits in seconds, so this is where the idle
+allocation goes. All six are `gpus: 0`, all six have their corpus on disk, and every one of them unblocks a
+transfer or conditional arm:
 
 ```bash
-tail -25 logs/surrogates-<jobid>.out
+sbatch experiments/mg_transfer/jobs/preprocess_glue/run.sbatch                      # 1 h
+sbatch experiments/protac_conditional/jobs/preprocess_conditional/run.sbatch        # 1 h
+sbatch experiments/mg_conditional/jobs/preprocess_conditional/run.sbatch            # 1 h
+sbatch experiments/battery_conditional/jobs/preprocess_conditional/run.sbatch       # 2 h
+sbatch experiments/surfactant_transfer/jobs/preprocess_surfactant/run.sbatch        # 2 h
+sbatch experiments/battery_transfer/jobs/preprocess_battslm/run.sbatch              # 4 h
 ```
 
-All three green, and **no `SKIPPING PARP1 dmax` line** — AutoTPD+ supplies 12 Dmax rows for it, so that
-skip firing would mean the merge did not happen. Then the C3 kill point the job prints at the end: the
-**within-target** R² in `experiments/surrogate_protac_optimization/PERFORMANCE.md`, never the pooled
-column. Every figure recorded in `CLAUDE.md` for that table is from a pre-merge, drop-censored,
-average-everything fit, so **replace the table wholesale rather than comparing against it**.
+`surfactant_transfer/preprocess_surfactant` is newly possible at all — that corpus arrived on 2026-12-18.
 
-Expect the label counts to be much larger: SMARCA2 pDC50 243 → 388, AR 414 → 604, KRAS 154 → 233.
+**`cage_transfer/jobs/preprocess_cages` is deliberately NOT in that list.** Two reasons: `cage_prior`'s
+preprocess just died of OOM at the same 440 cap, and `cage_organic` is the corpus whose parse has beaten
+every wall it has been given. There is a third worth checking before it is ever run — the corpus on disk is
+`cage_organic.smi`, a SMILES file, while `CLAUDE.md` requires the cage corpora to be connection tables
+because a dative bond has no standard SMILES syntax. Resolve that before spending a node on it.
 
-### The pre-flights
+### Then, once step 1 finishes
+
+`prior_small`'s checkpoint unblocks the glue, battery and surfactant transfer arms, and
+`benchmark_sample_efficiency` shares it. Once step 2 finishes, `protac_transfer/jobs/transfer_arm` can run
+against the control from step 3.
+
+### The large prior — the one gap in the three
+
+**Two of the three ZINC250k priors are in the works and the large one is not.** `prior_small` (cap 75) and
+`protac_prior` (cap 150) both preprocessed cleanly and their training jobs are queued. `cage_prior` (cap 440)
+died in preprocessing, so it has nothing to train from.
+
+**Diagnosed and fixed 2026-12-21.** `batch_size` on a preprocess job is how many MOLECULES are expanded at
+once, and each becomes one dense subgraph per construction step — 49.2 of them on average for ZINC250k:
+
+| cap | dense per 1000-molecule block | what happened |
+|---|---|---|
+| 75 | 5.6 GB | COMPLETED, 37 m |
+| 150 | 13.2 GB | COMPLETED, 1 h 22 m |
+| **440** | **62.1 GB** | **OUT_OF_MEMORY** after 12 m |
+
+`batch_size` is now **100** on both cap-440 preprocess jobs, bringing this one to 6.2 GB — the same
+footprint as the cap-75 job that worked. Resubmit it, and the third prior follows:
 
 ```bash
-tail -40 logs/preflight-<jobid>.out
+apptainer exec -B "$GI2_ROOT" "$GI2_SIF_CPU" \
+    python scripts/render-sbatch.py experiments/cage_prior/jobs/preprocess_zinc
+grep -n "batch_size" experiments/cage_prior/jobs/preprocess_zinc/config.yaml   # 100
+sbatch experiments/cage_prior/jobs/preprocess_zinc/run.sbatch
+
+# then, when it reports COMPLETED and split_scaffold/ holds three .h5 files:
+sbatch experiments/cage_prior/jobs/prior_zinc/run.sbatch
 ```
 
-`check-experiments.py` first (seconds), then kekulization, then the stereochemistry report. The job will
-again spend its wall in `cage_organic` and be killed there — expected, and it costs nothing, because the
-cages are last and every organic corpus is reported before them.
+**The real fix is a derivation, not a number.** `block_size` already learned this for the loader — it sizes
+its block from the row size against a byte budget — and preprocessing's own blocking is still a flat count at
+every cap. Until that changes, **any preprocess job above cap 150 needs `batch_size` set by hand**, and there
+is nothing in the code to remind the next person.
 
-### The GPU tutorial job
+### The cage CORPUS, which is a separate problem from the cage prior
 
-```bash
-ls experiments/tutorial_unconditional/jobs/debug/checkpoints/
-tail -5 experiments/tutorial_unconditional/jobs/debug/logs/slurm-<jobid>.out
-```
+Fixing the OOM unblocks `cage_prior`, whose corpus is ZINC250k — the cap is set for the corpus it will later
+be fine-tuned onto, not for what it trains on. **`cage_transfer` is still blocked, and not on memory.**
 
-A `model_restart_*.pth` and no traceback. This is checklist step 9 and it tests the rendered submission
-path, not the stack — the self-test already covered that.
+`cage_transfer/jobs/preprocess_cages` has `batch_size: 100` now too, but 100 is an upper bound carried over
+rather than a measured value: its corpus is 180-heavy-atom cages, not 23-atom ZINC molecules, so each
+molecule expands to several times as many subgraphs. Measure before trusting it.
 
-### Two housekeeping things
-
-`git status --short data/surrogates/` will be dirty again: the fits rewrite those tables and they are still
-tracked. `git checkout -- data/surrogates/` before pulling. The `.gitignore` rule that would end this is
-written and inert; finishing it is a decision recorded in that file.
-
-And `rm -f selftest-*.out selftest-*.err` at the repo root if any remain.
+Two things to settle before that job is ever submitted. `cage_organic`'s parse has beaten every wall it has
+been given — 6,018 stereochemistry-bearing structures, unfinished after 35 minutes on a laptop and after
+two hours on a node. And the corpus on disk is `cage_organic.smi`, a SMILES file, while `CLAUDE.md` requires
+the cage corpora to be connection tables, because a dative bond has no standard SMILES syntax and
+`MolToSmiles` on a metal complex drops the coordination without failing. A `.smi` cage corpus may therefore
+be the wrong artifact entirely, whatever its size.
 
 ---
 

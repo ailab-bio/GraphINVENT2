@@ -12,7 +12,25 @@ dataset_dir: zinc250k_n440
 max_n_nodes: 440
 train_frac: 0.8
 valid_frac: 0.1
-batch_size: 1000
+# 100, NOT 1000, AND THIS IS A MEMORY BOUND RATHER THAN A PREFERENCE.
+# `batch_size` on a preprocess job is how many MOLECULES are expanded at once,
+# and each expands to one subgraph per construction step -- 49.2 of them on
+# average for ZINC250k -- every one of which is built dense before it is stored
+# sparsely. At this cap a dense subgraph is 1.3 MB, so 1000 molecules is ~49,200
+# subgraphs and 62 GB, against roughly a 768 GB node's eighth that `-c 16` gets.
+# Measured, 2026-12-18: this job died `OUT_OF_MEMORY` after 12 minutes at 1000,
+# while the same corpus at cap 75 took 5.6 GB and finished in 37 minutes and at
+# cap 150 took 13.2 GB and finished in 1 h 22 m. 100 brings this job to 6.2 GB,
+# the same footprint as the cap-75 one that worked.
+#
+# THE REAL FIX IS A DERIVATION, NOT A NUMBER, and it is the one `block_size`
+# already got: the loader sizes its block from the row size against a byte
+# budget and caps it, precisely because "the old default of 100,000 rows ... would
+# have been 123 GB at cage size, which is an OOM kill partway through an
+# allocation" (CLAUDE.md, Sparse graph storage). Preprocessing's own blocking
+# never learned the same lesson and is still a flat count at every cap. Until it
+# does, any preprocess job above cap 150 needs this set by hand.
+batch_size: 100
 # WALLTIME DERIVED, NOT MEASURED. Procedure, the 1.5x margin and the
 # CPU-extrapolation caveat: RUN.md, "The walltime estimation procedure".
 # Derivation:
