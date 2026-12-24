@@ -594,7 +594,7 @@ median of 60 and a 99th percentile of 176, while the 23 cages run 172 to 384 —
 1.20%, reached the cage corpus's 172-atom minimum**. A model learns from a corpus above all when to
 stop, and that prior learned to terminate at about 59 atoms. Nothing about COD makes large
 macrocycles more common, so the replacement prior should be measured the same way before it is
-trained, and `cage_prior` should report its heavy-atom distribution against the cage corpus's. The
+trained, and `prior_large` should report its heavy-atom distribution against the cage corpus's. The
 three consequences recorded in 2026-12-12 stand: the failure mode to watch is a model generating
 60-atom macrocycles rather than bad cages; restricting the prior to its large tail was not an option
 at 60 molecules; and whether the prior is worth training at all is an open question rather than a
@@ -787,7 +787,7 @@ demonstration of the transfer claim. **The active holdout now applies to this co
 before: the synthetic library carries no target annotations and so needed no filtering as a prior
 corpus, while the combined corpus contains the annotated real degraders. And the `warhead_scaffold`
 decomposition cost — tens of hours over 1.3M molecules, cached under `tools/splitter-cache/` — moved
-from `protac_prior` to `protac_transfer` with the library.
+from `prior_medium` to `protac_transfer` with the library.
 
 One honesty requirement survives the merge. The synthetic rows are built by recombining the parts of
 492 decomposed TPDdb degraders, and all 492 of those parents are in the same corpus now, where they
@@ -1497,7 +1497,7 @@ It is also **not only a metric change**: `split_type: warhead_scaffold` decompos
 to group it by warhead scaffold, so the splits themselves move, and the on-disk cache is keyed by
 model and therefore starts cold. **Four of the five** PROTAC experiments use that split type and are
 affected — `protac_transfer`, `protac_conditional`, `protac_goal_directed` and `protac_selectivity`;
-MG and battery are not, being non-bifunctional. The fifth is `protac_prior`, which declares `scaffold`
+MG and battery are not, being non-bifunctional. The fifth is `prior_medium`, which declares `scaffold`
 and is **correct** to: since 2026-12-15 it trains on ZINC250k, which is not bifunctional, so there is no
 warhead to group by. This paragraph said all five until 2026-12-17, carried over from when that prior
 trained on the recombined library.
@@ -2074,7 +2074,7 @@ is untouched.
 **The three features this section used to list as unbuilt are built.** The
 categorical conditional metrics with their two baselines, the whole-sample
 component metrics in their two-denominator form, and per-job figures for all
-five job types now have callers, tests and output.
+six job types now have callers, tests and output.
 
 **Every key this document specified as of 2026-10-19 is emitted by a code
 path**, including `eval_oracle_top10_mean` and `top100_outside_domain_rate`,

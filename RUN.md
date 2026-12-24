@@ -110,3 +110,17 @@ No `.pickle`, `.pkl`, `.h5`, or `.sif` is committed to git.
 | `sbatch` rejected account/partition | GPU jobs need `$ARR_GPU` + `-p gpu`; CPU jobs need `$ARR_CPU` + `-p cpu`. Re-render `run.sbatch`. |
 | `ValueError: dataset_dir ... atom_types mismatch` | Downstream split was preprocessed before the unified organic vocabulary. Re-run its `preprocess_*` job. |
 | `RuntimeError: CUDA requested ... not available` | GPU job landed without `--nv` or CUDA driver; verify `run.sbatch` has `--nv` and `$GI2_SIF_GPU`. |
+
+---
+
+## 7. What to Do Next on Arrhenius (Exact Sequence)
+
+See [CHECKLIST.md](CHECKLIST.md) for the full command blocks and checks. In order:
+
+1. **No container rebuild needed:** Keep `$GI2_SIF_GPU` and `$GI2_SIF_CPU` as-is (`pyproject.toml`, `uv.lock`, and `tools/install.sh` did not change).
+2. **Cancel old pre-2026-12-24 training jobs** (`squeue -u "$USER"` → `scancel ...`) and optionally archive/delete superseded `zinc250k_n{75,150,440}`, old `protac_prior`/`cage_prior` directories, and pre-2026-12-24 checkpoints/pickles (keep `data/raw/*`, `data/datasets/*/*.smi`, `tools/splitter-cache/`, and `.sif` images).
+3. **Pull & re-render:** `cd "$GI2_ROOT" && gi2 && git checkout -- data/surrogates/ && git pull` then `apptainer exec -B "$GI2_ROOT" "$GI2_SIF_CPU" python scripts/render-sbatch.py --all`.
+4. **Launch Stage 1 (single ZINC250k preprocess + sequential GPU priors):** submit `prior_small/jobs/preprocess_zinc` → `prior_small/jobs/prior_zinc` → `prior_medium/jobs/prior_zinc` → `prior_large/jobs/prior_zinc` chained with `--dependency=afterok`.
+5. **Launch Stage 2 in parallel on CPU:** submit `sbatch -A "$ARR_CPU" scripts/fit-surrogates.sbatch` (all 6 pooled degrader surrogates + ExtraTrees evaluation refits) and the downstream `preprocess_*` jobs (starting `battery_conditional/jobs/preprocess_conditional` first so `battslm` can subtract its test split).
+6. **Before launching `battery_transfer` / `battery_conditional` training:** decide whether to lower `accumulation_steps: 512` (currently yielding only 1–4 optimizer steps/epoch) to `16` to match `prior_small` and `surfactant_transfer`.
+7. **Stage 3:** once Stage 1 & Stage 2 finish (and surrogate within-target kill points are checked in `*.log`), launch `transfer_arm` + `scratch_control`, then `conditional`, then `goal_directed` + `screen-library.py`, then `generate_*` + `aggregate-seeds.py`.

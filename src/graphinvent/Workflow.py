@@ -339,39 +339,11 @@ class Workflow:
                 print("-- Restoring scheduler state from checkpoint.", flush=True)
                 self.scheduler.load_state_dict(_sched_state)
 
-        elif (
-            job_type in ("transfer", "conditional") and self.constants.resume_from
-        ):
-            # Transfer learning or unconditional with resume_from: load a pretrained checkpoint,
-            # then continue with supervised (KL-divergence) training on a new dataset.
-            # Epoch counter resets to 1 for the new training run.
-            print("* Defining model for transfer learning.", flush=True)
-            self.model = self.create_model()
-
-            print("-- Loading pretrained model checkpoint.", flush=True)
-            self.model = util.load_saved_model(
-                model=self.model,
-                path=self.constants.resume_from,
-                conditional_warm_start=getattr(
-                    self.constants, "conditional_warm_start", False
-                ),
-            )
-
-            print("-- Defining optimizer.", flush=True)
-            self.optimizer = torch.optim.Adam(
-                params=self.model.parameters(), lr=self.constants.init_lr
-            )
-
-            self.restart_epoch = 0
-            start_epoch = 1
-            end_epoch = start_epoch + self.constants.epochs
-
-            print("-- Defining scheduler.", flush=True)
-            self.scheduler = self._make_supervised_scheduler()
-
         elif self.constants.restart:
-            # Resume a previously interrupted pretrain or transfer job from
-            # the last saved checkpoint in the same job directory.
+            # Checked BEFORE `resume_from` so a walltime-killed `transfer` or
+            # warm-started `conditional` job resumes from its own latest saved
+            # checkpoint in `checkpoints/` rather than restarting from epoch 1
+            # of the base prior.
             print("* Defining model (resuming from checkpoint).", flush=True)
             self.model = self.create_model()
 
@@ -439,6 +411,36 @@ class Workflow:
                     "(saved by an older version); both restart from scratch.",
                     flush=True,
                 )
+
+        elif (
+            job_type in ("transfer", "conditional") and self.constants.resume_from
+        ):
+            # Transfer learning or warm-started conditional training: load a
+            # pretrained checkpoint, then continue with supervised training on
+            # a new dataset (or larger max_n_nodes). Epoch counter resets to 1.
+            print("* Defining model for transfer learning.", flush=True)
+            self.model = self.create_model()
+
+            print("-- Loading pretrained model checkpoint.", flush=True)
+            self.model = util.load_saved_model(
+                model=self.model,
+                path=self.constants.resume_from,
+                conditional_warm_start=getattr(
+                    self.constants, "conditional_warm_start", False
+                ),
+            )
+
+            print("-- Defining optimizer.", flush=True)
+            self.optimizer = torch.optim.Adam(
+                params=self.model.parameters(), lr=self.constants.init_lr
+            )
+
+            self.restart_epoch = 0
+            start_epoch = 1
+            end_epoch = start_epoch + self.constants.epochs
+
+            print("-- Defining scheduler.", flush=True)
+            self.scheduler = self._make_supervised_scheduler()
 
         else:
             # Pretraining from scratch (random weight initialization).

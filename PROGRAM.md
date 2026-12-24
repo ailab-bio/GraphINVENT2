@@ -192,25 +192,24 @@ minutes rather than hours into a job.
 ## The prior structure
 
 **Decided 2026-12-15: every prior trains on ZINC250k and nothing else. A
-program becomes itself at the transfer step, never at the prior.** Three priors,
-differing only in `max_n_nodes`, because that is a `SHAPE_KEY` and one
-checkpoint cannot serve two caps:
+program becomes itself at the transfer step, never at the prior.** With the
+node-equivariant `ActionProbReadout` and on-the-fly upward zero-padding in
+`HDFDataset` (implemented 2026-12-24), ZINC250k is preprocessed **once** into
+`data/datasets/zinc250k/split_scaffold/` (`max_n_nodes: 75`) over the unified
+organic vocabulary, and the three priors train **sequentially** via
+`job_type: transfer`:
 
-| prior | experiment | `dataset_dir` | `max_n_nodes` | serves | transfers onto |
-|---|---|---|---|---|---|
-| small | `prior_small` | `zinc250k_n75` | **75** | molecular glue, surfactant, battery, the benchmark | `tpddb_glue`; Richard's cleaned SurfPro + SurfPro2; Batt-SLM |
-| medium | `prior_medium` | `zinc250k_n150` | **150** | PROTAC | `tpddb_protac_combined` |
-| large | `prior_large` | `zinc250k_n440` | **440** | coordination cage | `cage_organic`, then `cage_moc` |
+| prior | experiment | `dataset_dir` | `max_n_nodes` | resumes from | serves | transfers onto |
+|---|---|---|---|---|---|---|
+| small | `prior_small` | `zinc250k` | **75** | — (from scratch) | molecular glue, surfactant, battery, the benchmark | `tpddb_glue`; surfactant corpus; Batt-SLM |
+| medium | `prior_medium` | `zinc250k` | **150** | `prior_small` | PROTAC | `tpddb_protac_combined` |
+| large | `prior_large` | `zinc250k` | **440** | `prior_medium` | large-molecule / coordination cage | `cage_organic`, then `cage_moc` |
 
-**Three `dataset_dir`s for one corpus file.** The corpus lives once, at
-`data/datasets/zinc250k/zinc250k.smi`; each prior names it as `smiles_file` and
-writes its splits into its own directory. That is necessary rather than tidy: a
-split set lives at `<dataset_dir>/split_<split_type>/` and `split_dir_for`
-derives it from `dataset_dir` and `split_type` alone, so three caps under one
-`dataset_dir` would each overwrite the last. It is caught rather than silent —
-`max_n_nodes` is in `Workflow.SPLIT_IDENTITY_KEYS`, so the second run raises and
-names the mismatch — and a separate directory per cap is exactly the remedy that
-error recommends. `data/datasets/zinc250k_n75/SOURCES.md` carries this.
+**One preprocessed `zinc250k` split serves all three priors.** `prior_small`'s
+`preprocess_zinc` writes `data/datasets/zinc250k/split_scaffold/` once;
+`prior_medium` and `prior_large` read that same split and zero-pad `nodes`,
+`edges`, and sparse `action_probs` indices upward on the fly during mini-batch
+densification.
 
 **`extra_dataset` is a list as of 2026-12-15**, and `prior_small` is why. A
 prior and its task corpus must share one feature vocabulary or the checkpoint

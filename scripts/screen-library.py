@@ -66,23 +66,87 @@ def read_library(path: Path) -> list:
 
 
 def build_oracle(params: dict):
-    """The optimization job's scoring function, as a single callable."""
+    """The optimization job's complete scoring function, including built-ins."""
     from oracles import CachedOracle, OracleFactory
+    from rdkit import Chem
+    from rdkit.Chem import QED, Crippen
+
+    class _BuiltinScreenOracle:
+        supports_uncertainty = False
+
+        def __init__(self, name: str, fn):
+            self.name = name
+            self._fn = fn
+
+        def __call__(self, smiles_list: list) -> list:
+            return self._fn(smiles_list)
+
+    def _qed(smiles_list: list) -> list:
+        out = []
+        for smi in smiles_list:
+            mol = Chem.MolFromSmiles(smi) if smi else None
+            try:
+                out.append(float(QED.qed(mol)) if mol is not None else 0.0)
+            except (ValueError, RuntimeError):
+                out.append(0.0)
+        return out
+
+    def _sa_score(smiles_list: list) -> list:
+        from metrics._properties import sa_score as compute_sa
+
+        out = []
+        for smi in smiles_list:
+            mol = Chem.MolFromSmiles(smi) if smi else None
+            try:
+                sa = float(compute_sa(mol)) if mol is not None else 6.0
+            except (ValueError, RuntimeError):
+                sa = 6.0
+            out.append(max(0.0, min(1.0, (6.0 - sa) / 5.0)))
+        return out
+
+    def _logp_target(target: float, window: float = 5.0):
+        def _fn(smiles_list: list) -> list:
+            out = []
+            for smi in smiles_list:
+                mol = Chem.MolFromSmiles(smi) if smi else None
+                try:
+                    val = Crippen.MolLogP(mol) if mol is not None else target - window
+                except (ValueError, RuntimeError):
+                    val = target - window
+                out.append(max(0.0, 1.0 - abs(val - target) / window))
+            return out
+
+        return _fn
 
     specs = params.get("oracles") or {}
     components = list(params.get("score_components") or [])
-    named = [c for c in components if c in specs]
-    if not named:
+    if not components:
+        raise SystemExit("This job declares no score_components.")
+
+    cached = {}
+    missing = []
+    for name in components:
+        if name in specs:
+            cached[name] = CachedOracle(OracleFactory.create(name, specs[name]))
+        elif name == "QED":
+            cached[name] = CachedOracle(_BuiltinScreenOracle("QED", _qed))
+        elif name == "sa_score":
+            cached[name] = CachedOracle(_BuiltinScreenOracle("sa_score", _sa_score))
+        elif name.startswith("logp_target="):
+            target = float(name.split("=", 1)[1])
+            cached[name] = CachedOracle(
+                _BuiltinScreenOracle(name, _logp_target(target))
+            )
+        else:
+            missing.append(name)
+    if missing:
         raise SystemExit(
-            f"This job's score_components are {components} and none of them is "
-            "declared in its `oracles` block.\nA screening baseline has to "
-            "spend the same oracle the optimization job spends, and a built-in "
-            "component is evaluated inline rather than through the cache, so "
-            "there is no budget to match. Declare the objective as an oracle."
+            f"Score component(s) {missing} are neither declared in `oracles` "
+            "nor supported built-ins (QED, sa_score, logp_target=<float>).\n"
+            "Silently dropping a component would score the virtual screening "
+            "baseline on a different objective from the RL agent."
         )
-    cached = {
-        name: CachedOracle(OracleFactory.create(name, specs[name])) for name in named
-    }
+    named = components
 
     # `score_type` is a behavior-selecting key, so it is validated here against
     # what this script implements rather than assumed. It was never read at

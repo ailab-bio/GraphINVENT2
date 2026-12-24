@@ -30,26 +30,19 @@ base-to-task ratio fell from 61:1 to 10.7:1.
 
 ## Order
 
-1. `jobs/preprocess_zinc`: build the HDF5 and the splits into
-   `data/datasets/zinc250k_n150/split_scaffold/`. Nothing else can run until
-   this finishes.
-2. `jobs/prior_zinc`: train the prior. The long pole of this experiment.
-3. `jobs/generate_prior`, `jobs/generate_prior_seed2`, `jobs/generate_prior_seed3`.
-   10,000 molecules each from the final checkpoint.
+No separate preprocessing is needed here: `prior_small/jobs/preprocess_zinc`
+preprocesses ZINC250k once into `data/datasets/zinc250k/split_scaffold/`
+(cap 75, unified organic vocabulary), and `prior_medium` zero-pads it from
+75 to 150 on the fly.
 
-Steps 1 and 2 are strictly sequential. The three sampling jobs are independent
-of each other and can run concurrently once step 2 has written its checkpoint.
+1. Wait for `prior_small/jobs/prior_zinc` to write `model_restart_40.pth`.
+2. `jobs/prior_zinc`: `job_type: transfer` resuming from `prior_small` (10
+   epochs, `max_n_nodes: 150`).
+3. `jobs/generate_prior`, `jobs/generate_prior_seed2`, `jobs/generate_prior_seed3`:
+   10,000 molecules each from `model_restart_10.pth`.
 
-**`preprocess_zinc` names the combined PROTAC corpus in `extra_dataset`**, so
-the prior and the task model share one feature vocabulary. Build that corpus
-first — see `protac_transfer/instructions.md` — or this job scans a file that
-does not exist and raises.
-
-**This is one of three priors on the same corpus**, differing only in
-`max_n_nodes`: `prior_small` at 75, this one at 150, `prior_large` at 400. They
-write to three separate `dataset_dir`s because `max_n_nodes` is a
-`SPLIT_IDENTITY_KEY`; `data/datasets/zinc250k_n150/SOURCES.md` records why.
-Running two of them against one directory raises rather than corrupting it.
+The three sampling jobs are independent of each other and can run concurrently
+once step 2 has written its checkpoint.
 
 ## Core metrics come from
 

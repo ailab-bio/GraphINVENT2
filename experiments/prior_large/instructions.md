@@ -22,19 +22,19 @@ cage size.
 
 ## Job order
 
-1. `preprocess_zinc` — writes `data/datasets/zinc250k_n440/split_scaffold/`.
-   Its `extra_dataset` scans `cage_organic` too, which is **load-bearing rather
-   than routine**: the cage corpus carries metal atom types and dative bonds
-   that ZINC250k does not, and without that scan the prior has no metals in its
-   vocabulary and its checkpoint cannot load into the cage model at all.
-2. `prior_zinc` — the long pole.
-3. `generate_prior` — 10,000 molecules from the final checkpoint.
+No separate preprocessing is needed here: `prior_small/jobs/preprocess_zinc`
+preprocesses ZINC250k once into `data/datasets/zinc250k/split_scaffold/`
+(cap 75, unified organic vocabulary), and `prior_large` zero-pads it from
+75 to 440 on the fly.
 
-**This is one of three priors on the same corpus**, differing only in
-`max_n_nodes`: `prior_small` at 75, `prior_medium` at 150, this one at 440. They
-write to three separate `dataset_dir`s because `max_n_nodes` is a
-`SPLIT_IDENTITY_KEY`; `data/datasets/zinc250k_n440/SOURCES.md` records why.
-Running two of them against one directory raises rather than corrupting it.
+1. Wait for `prior_medium/jobs/prior_zinc` to write `model_restart_10.pth`.
+2. `prior_zinc`: `job_type: transfer` resuming from `prior_medium` (10 epochs,
+   `max_n_nodes: 440`).
+3. `generate_prior` — 10,000 molecules from `model_restart_10.pth`.
+
+Note: `prior_large` trains on the unified organic vocabulary (`zinc250k` +
+`tpddb_glue` + `battslm` + `surfactant` + `tpddb_protac` + `cage_organic`).
+Metal atom types enter when the `cage_moc` metal-organic corpus is built.
 
 ## Core metrics come from
 

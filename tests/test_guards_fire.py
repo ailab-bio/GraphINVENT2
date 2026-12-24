@@ -846,6 +846,37 @@ def test_surfactant_amphiphilicity_and_calls_to_threshold():
     assert compute_calls_to_threshold(log, 0.99) is None
 
 
+def test_screen_library_supports_builtin_continuous_components():
+    """
+    `screen-library.py` must include built-in continuous components (`sa_score`,
+    `logp_target=...`, `QED`) rather than silently dropping them and scoring a
+    different objective than the RL agent.
+    """
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "_screen_library",
+        Path(__file__).resolve().parent.parent / "scripts" / "screen-library.py",
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    score_fn, cached = mod.build_oracle(
+        {
+            "score_components": ["sa_score", "logp_target=3.5"],
+            "score_type": "continuous",
+            "score_thresholds": [0.0, 0.0],
+            "oracles": {},
+        }
+    )
+    scores = score_fn(["CCCCCCCCCCCCO", "C" * 30])
+    assert set(cached) == {"sa_score", "logp_target=3.5"}
+    # C12OH sits near logP ~4.0 and has low SA, while a C30 wax sits far above
+    # logP 8.5 and must be zeroed out by logp_target=3.5.
+    assert scores[0] > 0.3
+    assert scores[1] == pytest.approx(0.0)
+
+
 def test_off_the_cluster_cuda_still_falls_back_rather_than_following_gpus(
     monkeypatch,
 ):
