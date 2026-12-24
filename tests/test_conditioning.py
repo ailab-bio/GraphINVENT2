@@ -23,7 +23,7 @@ if str(_GRAPHINVENT) not in sys.path:
 MAX_N_NODES = 6
 
 
-def _constants(condition_dim: int):
+def _constants(condition_dim: int, max_n_nodes: int = MAX_N_NODES):
     atom_types = ["C", "N", "O"]
     formal_charge = [0]
     imp_H = [0, 1, 2, 3]
@@ -36,7 +36,7 @@ def _constants(condition_dim: int):
     n_node_features = n_atom_types + n_formal_charge + n_imp_H
 
     dim_f_add = [
-        MAX_N_NODES,
+        max_n_nodes,
         n_atom_types,
         n_formal_charge,
         n_imp_H,
@@ -55,7 +55,7 @@ def _constants(condition_dim: int):
         "n_edge_features": n_edge_features,
         "bondtype_to_int": bondtype_to_int,
         "int_to_bondtype": {v: k for k, v in bondtype_to_int.items()},
-        "max_n_nodes": MAX_N_NODES,
+        "max_n_nodes": max_n_nodes,
         "use_aromatic_bonds": False,
         "use_canon": True,
         "use_chirality": False,
@@ -63,7 +63,7 @@ def _constants(condition_dim: int):
         "ignore_H": False,
         "decoding_route": "bfs",
         "dim_f_add": dim_f_add,
-        "dim_f_conn": [MAX_N_NODES, n_edge_features],
+        "dim_f_conn": [max_n_nodes, n_edge_features],
         "len_f_add_per_node": int(np.prod(dim_f_add[1:])),
         "len_f_conn_per_node": n_edge_features,
         "device": "cpu",
@@ -95,11 +95,11 @@ def _constants(condition_dim: int):
     return namedtuple("CONSTANTS", values)(**values)
 
 
-def _model(condition_dim: int):
+def _model(condition_dim: int, max_n_nodes: int = MAX_N_NODES):
     from gnn.mpnn import GGNN
 
     torch.manual_seed(0)
-    model = GGNN(constants=_constants(condition_dim))
+    model = GGNN(constants=_constants(condition_dim, max_n_nodes=max_n_nodes))
     model.eval()  # dropout is zero, but eval removes any doubt about the diff
     return model
 
@@ -469,3 +469,70 @@ def test_condition_dropout_zeroes_a_tenth_of_the_batch_and_is_seeded():
     off.constants = types.SimpleNamespace(condition_dropout=0.0, seed=1)
     off._condition_rng = None
     assert torch.equal(conditions, off._drop_conditions(conditions))
+
+
+class TestNodeEquivariantReadout:
+    """
+    `ActionProbReadout` shares weights across node slots and masks padding
+    slots, so no parameter shape depends on `max_n_nodes`. A checkpoint trained
+    at a small cap loads directly into a model at a larger cap and produces the
+    identical action distribution over valid slots.
+    """
+
+    def test_checkpoint_transfers_across_max_n_nodes_with_identical_probs(self):
+        small = _model(condition_dim=0, max_n_nodes=6)
+        large = _model(condition_dim=0, max_n_nodes=24)
+        large.load_state_dict(small.state_dict(), strict=True)
+        large.eval()
+
+        nodes_small, edges_small = _but_1_en_3_yne_batch(small.constants)
+        nodes_large = torch.zeros(1, 24, large.constants.n_node_features)
+        edges_large = torch.zeros(1, 24, 24, large.constants.n_edge_features)
+        nodes_large[:, :6, :] = nodes_small
+        edges_large[:, :6, :6, :] = edges_small
+
+        with torch.no_grad():
+            probs_small = torch.softmax(small(nodes_small, edges_small), dim=1)
+            probs_large = torch.softmax(large(nodes_large, edges_large), dim=1)
+
+        add_per_node = small.constants.len_f_add_per_node
+        conn_per_node = small.constants.len_f_conn_per_node
+
+        add_small = probs_small[:, : 6 * add_per_node].reshape(1, 6, add_per_node)
+        add_large = probs_large[:, : 24 * add_per_node].reshape(1, 24, add_per_node)
+        conn_small = probs_small[
+            :, 6 * add_per_node : 6 * add_per_node + 6 * conn_per_node
+        ].reshape(1, 6, conn_per_node)
+        conn_large = probs_large[
+            :, 24 * add_per_node : 24 * add_per_node + 24 * conn_per_node
+        ].reshape(1, 24, conn_per_node)
+
+        # Real nodes (0..3) and termination probability must match identically.
+        assert torch.allclose(add_small[:, :4], add_large[:, :4], atol=1e-6)
+        assert torch.allclose(conn_small[:, :4], conn_large[:, :4], atol=1e-6)
+        assert torch.allclose(probs_small[:, -1], probs_large[:, -1], atol=1e-6)
+
+        # Padding slots must receive zero probability mass.
+        assert torch.all(add_large[:, 4:] == 0.0)
+        assert torch.all(conn_large[:, 4:] == 0.0)
+
+    def test_empty_graph_masks_all_slots_except_slot_zero(self):
+        """
+        On an empty graph every node input is zero; masking slots 1..N-1
+        ensures first-atom placement always targets slot 0 regardless of cap.
+        """
+        model = _model(condition_dim=0, max_n_nodes=12)
+        nodes = torch.zeros(1, 12, model.constants.n_node_features)
+        edges = torch.zeros(1, 12, 12, model.constants.n_edge_features)
+
+        with torch.no_grad():
+            probs = torch.softmax(model(nodes, edges), dim=1)
+
+        add_per_node = model.constants.len_f_add_per_node
+        conn_per_node = model.constants.len_f_conn_per_node
+        add_probs = probs[:, : 12 * add_per_node].reshape(1, 12, add_per_node)
+        conn_probs = probs[:, 12 * add_per_node : -1].reshape(1, 12, conn_per_node)
+
+        assert add_probs[:, 0].sum().item() > 0.0
+        assert torch.all(add_probs[:, 1:] == 0.0)
+        assert torch.all(conn_probs == 0.0)

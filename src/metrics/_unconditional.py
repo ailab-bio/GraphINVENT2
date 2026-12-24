@@ -4,7 +4,7 @@ The Frechet ChemNet Distance helper.
 This module used to carry a second implementation of the core metric table --
 `evaluate_unconditional`, with its own validity, uniqueness, novelty, internal
 diversity and SA score, plus `_conditional` and `_goal_directed` layered on
-top. CLAUDE.md requires exactly one implementation of each metric, and
+top. AGENTS.md requires exactly one implementation of each metric, and
 `src/metrics/_core.py` is it, so those three are gone. They were exported and
 uncalled, and they had drifted: no `isomeric` parameter, so they still carried
 the novelty-pinning bug that `_core` fixed, a diversity subsample of 1,000
@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import numpy as np
 
-# CLAUDE.md reports fcd as the headline unconditional number. These two bound
+# AGENTS.md reports fcd as the headline unconditional number. These two bound
 # when it is meaningful: see _compute_fcd for why.
 FCD_MIN_MOLECULES = 1000
 FCD_COMPARABLE_MOLECULES = 10000

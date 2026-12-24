@@ -23,6 +23,12 @@ oracles:
   pdc50_activity:
     assay_context:
       poi: ar
+  dmax_activity:
+    assay_context:
+      poi: ar
+  degrader_activity:
+    assay_context:
+      poi: ar
 
 # The set the optimization surrogate was fitted on, for
 # `top100_outside_domain_rate`.
@@ -33,6 +39,7 @@ surrogate_training_set: data/surrogates/ar_pdc50.tsv
 # `eval_oracle_top10_mean` records a categorized null until C2 of RUN.md is
 # run -- the same state every other campaign here is in.
 evaluation_oracle:
-  path: experiments/surrogate_protac_evaluation/ar_pdc50.pickle
+  assay_context:
+    poi: ar
 
 seed: 2

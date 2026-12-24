@@ -575,6 +575,198 @@ def write_selectivity_table(args, target_map, main_rows) -> int:
     return 0
 
 
+def write_activity_table(args, rows, by_id, pooled, counts, excluded_kinds) -> int:
+    """
+    Build binary degradation activity labels (`1` = active, `0` = inactive)
+    from merged TPDdb + AutoTPD+ DC50 and Dmax records, including censored
+    bounds and letter grades.
+
+    Thresholds:
+      * DC50 <= 1 uM (pDC50 >= 6.0) -> active (exact, `<`, `<=`);
+        DC50 > 1 uM (pDC50 < 6.0, or `>`/`>=` at >= 1 uM) -> inactive;
+        letter grades A/B -> active, D -> inactive (C skipped as borderline).
+      * Dmax >= 50% (0.50) -> active (exact, `>`, `>=`);
+        Dmax < 50% (or `<`/`<=` at <= 50%) -> inactive.
+    Ambiguous censored readings (e.g., `DC50 > 10 nM`, `Dmax < 80%`) are
+    skipped rather than guessed. When both DC50 and Dmax votes exist for one
+    (smiles, cell_line, ligase, poi) group, both must pass for active (`1`);
+    any strict-majority inactive endpoint classifies the group as inactive.
+    """
+    from rdkit import Chem
+
+    def _classify_dc50(raw_str: str, op: str):
+        if GRADE.match(raw_str):
+            g = GRADE.match(raw_str).group(1).upper()
+            if g in ("A", "B"):
+                return 1
+            if g == "D":
+                return 0
+            counts["dropped: borderline grade C"] += 1
+            return None
+        m = NUMERIC.match(raw_str)
+        if not m:
+            counts["dropped: unparseable DC50"] += 1
+            return None
+        molar = float(m.group(1)) * UNITS[m.group(2).lower().replace("u", "µ")]
+        if molar <= 0:
+            return None
+        pdc50 = -math.log10(molar)
+        if op in ("", "<", "<="):
+            if pdc50 >= 6.0:
+                return 1
+            if op == "":
+                return 0
+            counts["dropped: ambiguous censored DC50"] += 1
+            return None
+        # op in (">", ">=", "≥")
+        if pdc50 <= 6.0:
+            return 0
+        counts["dropped: ambiguous censored DC50"] += 1
+        return None
+
+    def _classify_dmax(raw_str: str, op: str):
+        m = PERCENT.match(raw_str)
+        if not m:
+            counts["dropped: unparseable Dmax"] += 1
+            return None
+        pct = float(m.group(1))
+        if pct < 0 or pct > DMAX_CEILING:
+            counts["dropped: out-of-range Dmax"] += 1
+            return None
+        frac = pct / 100.0
+        if op in ("", ">", ">=", "≥"):
+            if frac >= 0.50:
+                return 1
+            if op == "":
+                return 0
+            counts["dropped: ambiguous censored Dmax"] += 1
+            return None
+        # op in ("<", "<=", "≤")
+        if frac <= 0.50:
+            return 0
+        counts["dropped: ambiguous censored Dmax"] += 1
+        return None
+
+    dc50_votes = defaultdict(list)
+    dmax_votes = defaultdict(list)
+    all_keys = set()
+
+    for r in rows:
+        atype = (r.get("Activity Type") or "").strip()
+        is_dc50 = bool(DC50_TYPE.match(atype))
+        is_dmax = bool(DMAX_TYPE.match(atype))
+        if not (is_dc50 or is_dmax):
+            continue
+        raw = (r.get("Activity") or "").strip()
+        op = ""
+        hit = CENSORED.search(raw)
+        if hit:
+            op = hit.group(0)
+            raw = CENSORED.sub("", raw).strip()
+        vote = _classify_dc50(raw, op) if is_dc50 else _classify_dmax(raw, op)
+        if vote is None:
+            continue
+
+        tpd = (r.get("TPD ID") or "").strip()
+        parent = by_id.get(tpd, {})
+        smiles_raw = (r.get("__smiles__") or parent.get("SMILES") or "").strip()
+        mol = Chem.MolFromSmiles(smiles_raw) if smiles_raw else None
+        if mol is None:
+            counts["dropped: no parseable parent SMILES"] += 1
+            continue
+        key = (
+            Chem.MolToSmiles(mol),
+            (r.get("Cell Line") or "").strip().lower() or "unspecified",
+            (r.get("__ligase__") or parent.get("Ligase") or "").strip().lower()
+            or "unspecified",
+            r["__poi__"],
+            r["__poi_raw__"],
+        )
+        all_keys.add(key)
+        if is_dc50:
+            dc50_votes[key].append(vote)
+        else:
+            dmax_votes[key].append(vote)
+
+    def _majority(votes: list[int]):
+        if not votes:
+            return None
+        ones = sum(votes)
+        zeros = len(votes) - ones
+        if ones > zeros:
+            return 1
+        if zeros > ones:
+            return 0
+        return None
+
+    written = 0
+    positives = 0
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with args.output.open("w") as handle:
+        handle.write(
+            "smiles\tactivity\tcell_line\tligase\tpoi\tpoi_raw\tn_votes\tsource_endpoints\n"
+        )
+        for key in sorted(all_keys):
+            v_dc = _majority(dc50_votes.get(key, []))
+            v_dm = _majority(dmax_votes.get(key, []))
+            if dc50_votes.get(key) and v_dc is None:
+                counts["dropped: tied DC50 votes"] += 1
+                continue
+            if dmax_votes.get(key) and v_dm is None:
+                counts["dropped: tied Dmax votes"] += 1
+                continue
+            if v_dc is not None and v_dm is not None:
+                label = 1 if (v_dc == 1 and v_dm == 1) else 0
+                src_ep = "dc50+dmax"
+            elif v_dc is not None:
+                label = v_dc
+                src_ep = "dc50"
+            elif v_dm is not None:
+                label = v_dm
+                src_ep = "dmax"
+            else:
+                continue
+            smiles, cell, ligase, poi, poi_raw = key
+            n_votes = len(dc50_votes.get(key, [])) + len(dmax_votes.get(key, []))
+            handle.write(
+                f"{smiles}\t{label}\t{cell}\t{ligase}\t{poi}\t{poi_raw}\t"
+                f"{n_votes}\t{src_ep}\n"
+            )
+            written += 1
+            positives += label
+
+    counts["rows written"] = written
+    counts["active (1)"] = positives
+    counts["inactive (0)"] = written - positives
+    print(f"* {'all targets (pooled)' if pooled else args.target} [activity]", flush=True)
+    print(f"    rows written                           {written}", flush=True)
+    print(f"    active (1)                             {positives}", flush=True)
+    print(f"    inactive (0)                           {written - positives}", flush=True)
+    print(f"  activity labels -> {args.output}", flush=True)
+    if written == 0:
+        print("FATAL: no usable activity records found.", file=sys.stderr)
+        return 1
+
+    provenance = args.output.with_name(args.output.stem + "_PROVENANCE.json")
+    provenance.write_text(
+        json.dumps(
+            {
+                "target": "all (pooled)" if pooled else args.target,
+                "modality": args.modality,
+                "endpoint": "binary degradation activity (1=active, 0=inactive)",
+                "rule": "DC50 <= 1 uM (pDC50 >= 6.0) or grade A/B, and Dmax >= 50%; "
+                "when both endpoints exist for one (compound, cell_line, ligase, poi) "
+                "group, both must pass for 1.",
+                "counts": dict(counts),
+            },
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n"
+    )
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -595,7 +787,7 @@ def main() -> int:
         "pooled multi-target table. The pooled table is what POI-grouped "
         "cross-validation needs: with one target per file there is no unseen "
         "target to hold out, and it is also the table the pooled-ensemble "
-        "oracle design in CLAUDE.md is fitted on.",
+        "oracle design in AGENTS.md is fitted on.",
     )
     ap.add_argument(
         "--target-map",
@@ -607,18 +799,17 @@ def main() -> int:
     ap.add_argument("--output", type=Path, required=True)
     ap.add_argument(
         "--endpoint",
-        choices=("pdc50", "dmax", "selectivity"),
+        choices=("pdc50", "dmax", "activity", "selectivity"),
         default="pdc50",
         help=(
             "pdc50 is -log10(DC50 in molar), the potency. dmax is the maximum "
-            "fraction of the protein degraded, in [0, 1]. They are different "
-            "questions: a degrader can be potent and only ever remove half the "
-            "protein, and an optimization that reads one as the other will "
-            "chase the wrong molecule. selectivity is neither: it is a binary "
-            "ANNOTATION label read off the main table rather than a "
-            "measurement read off the activity table, 1 when the only protein "
-            "a molecule is annotated against is --target. See the module "
-            "docstring for why that is a weaker thing than it sounds."
+            "fraction of the protein degraded, in [0, 1]. activity is a binary "
+            "degradation classification label (1 = active degrader: DC50 <= 1 uM "
+            "and/or Dmax >= 50%%, including censored and graded records; 0 = "
+            "inactive), used as a continuous-probability activity gate in RL. "
+            "selectivity is a binary ANNOTATION label read off the main table "
+            "rather than a measurement read off the activity table, 1 when the "
+            "only protein a molecule is annotated against is --target."
         ),
     )
     ap.add_argument(
@@ -685,7 +876,7 @@ def main() -> int:
     # on the raw string first and canonicalizing afterward meant `--target AR`
     # kept the rows spelled exactly `AR` and dropped `AR L702H`, `AR T878A` and
     # `AR-V7`, which this map resolves to AR -- so the per-target tables and the
-    # pooled table disagreed, and CLAUDE.md's "AR merges its aliases and
+    # pooled table disagreed, and AGENTS.md's "AR merges its aliases and
     # mutants" was false of the code that built AR's labels. An out-of-date map
     # fails here rather than producing a `poi` column that silently splits one
     # protein across two groups.
@@ -766,6 +957,9 @@ def main() -> int:
             flush=True,
         )
         rows = selected_rows
+
+    if args.endpoint == "activity":
+        return write_activity_table(args, rows, by_id, pooled, counts, excluded_kinds)
     # DC50, DC50_1, DC50_2 and DC50(SMARCA2) are all DC50 measurements,
     # suffixed by replicate or assay. DIC50 is a different endpoint and Dmax
     # a different quantity, so neither is pooled in.

@@ -1,8 +1,8 @@
 # AR POTENCY CAMPAIGN, added 2026-11-15.
 #
-# One of the three targets CLAUDE.md's design names for this program
+# One of the three targets AGENTS.md's design names for this program
 # (SMARCA2, AR, KRAS). It had no `rl_*` job until now: the experiment shipped
-# with `rl_smarca2` alone, which CLAUDE.md's Status section records as the gap
+# with `rl_smarca2` alone, which AGENTS.md's Status section records as the gap
 # between the fourteen-experiment design and the code.
 #
 # Identical to rl_smarca2 except for the three target-specific keys at the
@@ -23,7 +23,7 @@
 # degradation, and read `top100_outside_domain_rate` and the fold spread
 # before reading `top10_mean_at_10k`.
 #
-# It is in the panel because CLAUDE.md's design names SMARCA2, AR and KRAS
+# It is in the panel because AGENTS.md's design names SMARCA2, AR and KRAS
 # as the three PROTAC targets, chosen to span data volumes rather than to
 # maximize them. AR is the high-volume, low-signal end of that span and a
 # negative result here is a result.
@@ -43,11 +43,12 @@ job_type: goal_directed
 pretrained_model_path: experiments/protac_transfer/jobs/transfer_arm/checkpoints/model_restart_20.pth
 # The RL schedule uses its own keys. Setting `epochs` or `sample_every` here is
 # rejected: a learning step is not an epoch.
-# sigma 20 for an activity objective, per CLAUDE.md's fixed RL settings.
+# sigma 20 for an activity objective, per AGENTS.md's fixed RL settings.
 sigma: 20
 # The pooled oracle; the target it scores against is set by
 # `assay_context.poi` in experiment.yaml, not by the component name.
-score_components: ["pdc50_activity"]
+score_components: ["pdc50_activity", "dmax_activity", "degrader_activity"]
+score_thresholds: [0.0, 0.0, 0.0]
 # The oracle block is inherited from experiment.yaml and is not restated here.
 # It used to be, with `path` overridden to
 # data/surrogates/protac_pdc50_smarca2_oracle.pickle, which does not exist --
@@ -96,6 +97,12 @@ oracles:
   pdc50_activity:
     assay_context:
       poi: ar
+  dmax_activity:
+    assay_context:
+      poi: ar
+  degrader_activity:
+    assay_context:
+      poi: ar
 
 # The set the optimization surrogate was fitted on, for
 # `top100_outside_domain_rate`.
@@ -106,7 +113,8 @@ surrogate_training_set: data/surrogates/ar_pdc50.tsv
 # `eval_oracle_top10_mean` records a categorized null until C2 of RUN.md is
 # run -- the same state every other campaign here is in.
 evaluation_oracle:
-  path: experiments/surrogate_protac_evaluation/ar_pdc50.pickle
+  assay_context:
+    poi: ar
 
 # SEED 3 OF 3. The seed controls the optimization TRAJECTORY, not a
 # resampling of a finished checkpoint, so the three seeds are three separate

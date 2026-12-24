@@ -44,6 +44,7 @@ MUST_NOT_INHERIT = {
     ),
     "generate": ("n_samples", "property_window", "triage_stack"),
     "unconditional": ("epochs", "property_window", "triage_stack"),
+    "transfer": ("epochs", "property_window", "triage_stack", "resume_from"),
     "conditional": ("epochs", "property_window", "triage_stack"),
     "preprocess": ("split_type", "max_n_nodes"),
 }

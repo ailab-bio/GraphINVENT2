@@ -48,7 +48,7 @@ Metal centers across the set: Fe, Co, Ni, Zn (Ahmad 2024, Listing 1).
 ## Heavy-atom counts, as the thesis printed them
 
 Transcribed verbatim from Table 2, errors included, because they are what the
-`max_n_nodes: 400` decision in `CLAUDE.md` was taken against and a corrected
+`max_n_nodes: 400` decision in `AGENTS.md` was taken against and a corrected
 table would hide that the source is inconsistent.
 
 | ID | Heavy atoms | | ID | Heavy atoms |

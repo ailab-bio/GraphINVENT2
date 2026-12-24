@@ -1,6 +1,6 @@
 # THE PANEL JOB: the one that produces the macro-averaged categorical metrics.
 #
-# Every categorical key in CLAUDE.md is defined as the macro-average across the
+# Every categorical key in AGENTS.md is defined as the macro-average across the
 # panel, and this experiment had only per-class jobs, each pinning one class.
 # A single-class job's macro-average is that one class, so
 # `class_selectivity_margin` was emitted under the panel's name carrying one
@@ -25,7 +25,7 @@ sample_conditions: all_classes
 slurm:
   time: "01:00:00"
   gpus: 1
-# THE POST-HOC BASELINE, which CLAUDE.md calls "the one that can falsify the
+# THE POST-HOC BASELINE, which AGENTS.md calls "the one that can falsify the
 # claim": the unconditional sample reranked per class by similarity to that
 # class's training molecules, cut to the same N. If an unconditional model plus
 # one line of reranking reaches the same class_selectivity_margin, the

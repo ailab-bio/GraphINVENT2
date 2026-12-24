@@ -1,11 +1,11 @@
 # THE TRANSFER ARM. Fine-tunes the shared small prior onto the in-house
 # surfactant corpus, and the checkpoint surfactant_goal_directed starts from.
 #
-# This header described "the surfactant prior" and cited CLAUDE.md's rule that
+# This header described "the surfactant prior" and cited AGENTS.md's rule that
 # the program priors are never shared; both were superseded on 2026-12-15, when
 # every prior moved onto ZINC250k and this program began resuming from
 # prior_small, which molecular glues and battery solvents also use.
-job_type: unconditional
+job_type: transfer
 resume_from: experiments/prior_small/jobs/prior_zinc/checkpoints/model_restart_40.pth
 control_job_dir: experiments/surfactant_transfer/jobs/scratch_control
 dataset_dir: surfactant

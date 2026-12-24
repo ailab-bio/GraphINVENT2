@@ -1,4 +1,4 @@
-job_type: unconditional
+job_type: transfer
 resume_from: experiments/prior_small/jobs/prior_zinc/checkpoints/model_restart_40.pth
 control_job_dir: experiments/battery_transfer/jobs/scratch_control
 dataset_dir: battslm

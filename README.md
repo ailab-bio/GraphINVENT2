@@ -16,7 +16,7 @@ The rest answer different questions, and you need none of them to run a job:
 
 | | |
 |---|---|
-| **[CLAUDE.md](CLAUDE.md)** | the specification. What the system is, what it guarantees, what every job type and every metric means |
+| **[AGENTS.md](AGENTS.md)** | the specification. What the system is, what it guarantees, what every job type and every metric means |
 | **[PROGRAM.md](PROGRAM.md)** | the index. One table across all five programs: prior, fine-tuning set, RL and conditional objective, evaluation, and which filters each one applies. Also the authority on the three-prior structure and the edge vocabulary |
 | **[GLOSSARY.md](GLOSSARY.md)** | the vocabulary. Every domain term, from PROTAC and E3 ligase to dative bond and triage stack |
 | **[manuscript/experiment-plan.md](manuscript/experiment-plan.md)** | the science. What we are running and why |
@@ -37,11 +37,11 @@ one checkpoint cannot serve two size regimes.
 
 | Program | Task molecules | Prior | Optimized toward | Triage stack | State |
 |---|---|---|---|---|---|
-| PROTAC | bifunctional degraders, 150 heavy atoms | `protac_prior` | predicted pDC50, per target | `bifunctional` | five campaigns, oracle fitted |
+| PROTAC | bifunctional degraders, 150 heavy atoms | `prior_medium` | predicted pDC50, per target | `bifunctional` | five campaigns, oracle fitted |
 | molecular glue | glues, 75 | `prior_small` | GSPT1-selectivity classifier | `drug_like` | one campaign, oracle fitted |
 | battery | electrolyte solvents, 75 | `prior_small` | permittivity, donor number | `battery_solvent` | **no oracle**: the labels are not in the public release |
 | surfactant | amphiphiles, 75 | `prior_small` | in-house pCMC model | `surfactant` | **no corpus and no model**: both pending |
-| coordination cage | organic and M₄L₆ cages, 440 | `cage_prior` | — | `coordination_cage` | **no optimization stage**: prior and transfer only |
+| coordination cage | organic and M₄L₆ cages, 440 | `prior_large` | — | `coordination_cage` | **no optimization stage**: prior and transfer only |
 
 **The edge vocabulary is the same four features for every program** — SINGLE, DOUBLE, TRIPLE,
 DATIVE — and that is what lets one prior serve the cage program at all: `use_dative_bonds` sets the
@@ -50,7 +50,7 @@ Aromatic rings are stored in their Kekulé form.
 
 **Read the State column before quoting a number.** Bold there marks what is missing, and three of the
 five programs are missing something that stops a number coming out at all. Only PROTAC and molecular
-glue have an oracle on disk, and `CLAUDE.md` § Status is the authority on what exists versus what is
+glue have an oracle on disk, and `AGENTS.md` § Status is the authority on what exists versus what is
 specified — this table is an index, not a claim that any of it has run.
 
 Each program's `instructions.md` states what it claims, in what order its jobs run, and what it looks
@@ -184,7 +184,7 @@ python manuscript/check-manuscript.py       # the manuscript's mechanical checks
 ## Results
 
 Metrics go to `results/metrics.json` as `{schema_version, run, metrics, unavailable}`, with the
-`metrics` block flat and keyed exactly as `CLAUDE.md` tabulates. A null always carries a reason and a
+`metrics` block flat and keyed exactly as `AGENTS.md` tabulates. A null always carries a reason and a
 category, so a missing number can be told from an undefined one. `results/report.html` renders the
 same file and opens offline.
 

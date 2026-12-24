@@ -213,15 +213,11 @@ class SklearnOracle(BaseOracle):
             self._use_fingerprint = bool(spec.get("use_fingerprint", True))
             self._categorical_vocab = spec.get("categorical_vocab") or None
             self._categorical_values = spec.get("categorical_defaults") or None
-            # The width the trainer actually fitted. It has always been
-            # recorded here and was the one key never read, so the last way the
-            # two featurizations could drift -- this module's `_featurize` and
-            # `scripts/train-surrogate.py`'s `featurize` are separate
-            # implementations by design, since one builds the categorical
-            # vocabulary from data and the other consumes it -- showed up as
-            # uniformly poor predictions rather than as an error. A same-width
-            # column reordering still would; this catches every other case.
-            self._n_features = spec.get("n_features")
+            # The width the trainer actually fitted. Check both inside
+            # `featurization` and at the top level of the pickle dict (older
+            # `train-surrogate.py` wrote it at the top level only, leaving
+            # `_check_width` inert).
+            self._n_features = spec.get("n_features", loaded.get("n_features"))
             # The assay context at scoring time.
             #
             # One pooled ensemble per endpoint serves every target, and what
@@ -271,7 +267,7 @@ class SklearnOracle(BaseOracle):
             # The cross-validation fold models, when the fit was run with
             # --cv grouped. These are the reward-hacking detector: models
             # fitted on different data disagree where the data runs out, which
-            # is the signal CLAUDE.md specifies. The spread across one
+            # is the signal AGENTS.md specifies. The spread across one
             # forest's trees is not that signal -- every tree saw the same
             # rows, so its spread measures the bootstrap of a fixed dataset
             # and is roughly flat wherever the model is confident for the

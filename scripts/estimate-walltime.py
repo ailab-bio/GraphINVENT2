@@ -182,7 +182,12 @@ def estimate(job: Path) -> dict:
     n_molecules = molecules_in(dataset, split_dir, train_frac)
     from_corpus = not (split_dir / "train.smi").exists()
 
-    needs_dataset = job_type in ("preprocess", "unconditional", "conditional")
+    needs_dataset = job_type in (
+        "preprocess",
+        "unconditional",
+        "transfer",
+        "conditional",
+    )
     if needs_dataset and n_molecules is None:
         return {
             "missing": f"neither train.smi nor {dataset.name}.smi exists under "
@@ -202,7 +207,7 @@ def estimate(job: Path) -> dict:
         note.append(
             f"{n_molecules:,} molecules ({source}) x {preprocess_s * 1000:.0f} ms"
         )
-    elif job_type in ("unconditional", "conditional"):
+    elif job_type in ("unconditional", "transfer", "conditional"):
         subgraphs = n_molecules * per_molecule_subgraphs
         epochs = int(params.get("epochs") or 0)
         seconds = epochs * subgraphs * epoch_s
@@ -259,6 +264,7 @@ def estimate(job: Path) -> dict:
         "generate",
         "goal_directed",
         "conditional",
+        "transfer",
         "unconditional",
     ):
         decomposition = COMPONENT_SAMPLE_SIZE * SPLITTER_S_PER_MOLECULE

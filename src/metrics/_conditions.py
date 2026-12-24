@@ -2,7 +2,7 @@
 Conditional generation metrics, continuous and categorical.
 
 Every function here takes the conditional sample and the unconditional
-baseline sample, because CLAUDE.md requires each conditional number to be
+baseline sample, because AGENTS.md requires each conditional number to be
 reported next to the baseline: the same model trained without conditioning and
 sampled the same way. A conditional number with no baseline cannot be read,
 since nothing separates the conditioning from the base rate of the corpus. The
@@ -15,7 +15,7 @@ import numpy as np
 
 from ._core import MissingInput, ecfp4
 
-# CLAUDE.md: condition_coverage_<property> is a per-decile success rate across
+# AGENTS.md: condition_coverage_<property> is a per-decile success rate across
 # the training property distribution, reported as ten numbers.
 N_DECILES = 10
 
@@ -274,7 +274,7 @@ def knn_purity(
     Parameters
     ----------
     reference_pool
-        (smiles, label) pairs from the test split, which is what CLAUDE.md
+        (smiles, label) pairs from the test split, which is what AGENTS.md
         means by the held-out reference pool. Its size is returned as
         `knn_reference_pool_size`, because a purity at k = 20 computed against
         a pool of 25 molecules is not measuring what the name suggests and a
@@ -372,7 +372,7 @@ def delta_nll(
 # Categorical labels: the whole block, with its baselines
 # ---------------------------------------------------------------------------
 #
-# CLAUDE.md reports the headline as a macro-average across the classes in the
+# AGENTS.md reports the headline as a macro-average across the classes in the
 # panel, with the per-class breakdown kept flat under a `_<class>` suffix and
 # written in full to `results/condition_per_class.json`. Macro rather than
 # micro, because a panel is almost never balanced: the classes differ by an
@@ -451,7 +451,7 @@ def categorical_block(
     # With `use_chirality: false` the reference set is flattened while those
     # strings are not, and on TPD-DB 64% of PROTACs carry stereochemistry, so
     # `baseline_lookup_novelty` read near 1.0 -- the retrieval ceiling
-    # reporting itself as novel, where CLAUDE.md's value for it is 0.0, and it
+    # reporting itself as novel, where AGENTS.md's value for it is 0.0, and it
     # is the one number that arm exists to supply.
     canonical = canonical_smiles(generated_smiles, isomeric=isomeric)
     generated_smiles = [smi for smi in canonical if smi]

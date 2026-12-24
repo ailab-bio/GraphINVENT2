@@ -23,7 +23,10 @@
 # data/datasets/zinc250k/. This dataset_dir holds only the split set, because
 # max_n_nodes is a SPLIT_IDENTITY_KEY and three caps cannot share one split
 # directory; data/datasets/zinc250k_n440/SOURCES.md records why.
-dataset_dir: zinc250k_n440
+# The LARGE prior: ZINC250k at max_n_nodes 440, transferred sequentially from
+# prior_medium. Reuses the single preprocessed data/datasets/zinc250k/ split and
+# zero-pads tensors from 75 -> 440 on the fly during mini-batch densification.
+dataset_dir: zinc250k
 
 # 440, NOT the 99th percentile, and set by the TASK corpus rather than by this
 # one. ZINC250k's largest molecule is 38 heavy atoms, so this cap excludes
@@ -31,7 +34,7 @@ dataset_dir: zinc250k_n440
 # `cage_organic`, whose maximum is 436, and a model capped below a task
 # molecule's size cannot represent it at all.
 #
-# CLAUDE.md derives max_n_nodes as the 99th percentile heavy-atom count, which
+# AGENTS.md derives max_n_nodes as the 99th percentile heavy-atom count, which
 # on the cage corpus is 340 and would silently drop the 60 largest cages. That
 # rule exists because the dense storage format made cost grow with the DECLARED
 # maximum rather than with the molecule, so a long tail was expensive. Sparse
@@ -89,7 +92,7 @@ split_type: scaffold
 #
 # The 1st to 99th percentile over a seeded 20,000-molecule subsample of
 # data/datasets/zinc250k/zinc250k.smi; 92.7% of the subsample clears all six
-# jointly. Shared with prior_small and protac_prior, which train on the same
+# jointly. Shared with prior_small and prior_medium, which train on the same
 # corpus at different caps. Derived 2026-11-15.
 property_window:
   mol_weight: [186.3, 482.4]

@@ -4,7 +4,7 @@ Measure how separable the molecular glue conditional panel's classes are.
 
 This is the evidence for a settled decision, which is why it is a committed
 script rather than a number in a document. `mg_conditional`'s panel carries VAV1
-at 204 molecules, below the 300-molecule floor CLAUDE.md states for a
+at 204 molecules, below the 300-molecule floor AGENTS.md states for a
 conditional class, and the class is kept anyway on the grounds that it is the
 panel's POSITIVE CONTROL: its job is to fail loudly if the conditioning
 mechanism is broken, which needs chemical separability rather than molecule

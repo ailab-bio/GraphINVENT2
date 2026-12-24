@@ -22,7 +22,7 @@
 # The script is written and runnable so the counts reproduce in one command,
 # and so it works unchanged the day a larger glue activity set exists. It is
 # deliberately not named in any goal-directed config.
-# PANEL updated 2026-10-26 to the settled GSPT1/VAV1/CK1a trio from CLAUDE.md;
+# PANEL updated 2026-10-26 to the settled GSPT1/VAV1/CK1a trio from AGENTS.md;
 # it looped over GSPT1/IKZF1/IKZF3/RBM39, which were chosen on molecule count.
 # All three settled targets sit below the ~100-compound floor, which is why
 # these fits are reported with their denominators and named in no reward.
@@ -61,6 +61,7 @@ for PAIR in "GSPT1:gspt1" "VAV1:vav1" "CSNK1A1:ck1a"; do
     python scripts/train-surrogate.py \
         --input "data/surrogates/glue_${LOWER}_${ENDPOINT}.tsv" \
         --smiles-column smiles --label-column "$ENDPOINT" \
+        --radius 2 --n-bits 2048 \
         --split scaffold --test-fraction 0.2 --seed 1 \
         --count-fingerprint --categorical cell_line --categorical ligase \
         --output "$HERE/${LOWER}_${ENDPOINT}.pickle" \
@@ -70,7 +71,7 @@ done
 
 # THE POOLED ENSEMBLES, which are the reward.
 #
-# CLAUDE.md specifies one pooled ensemble per endpoint per program, fitted
+# AGENTS.md specifies one pooled ensemble per endpoint per program, fitted
 # across every target at once, with the target selected at scoring time by the
 # POI one-hot in the input rather than baked into the artifact. For glues this
 # is not a refinement but the only way the fit exists at all: the three panel
@@ -92,19 +93,30 @@ done
 # Cell line is augmented with an `unspecified` reading for the same reason as
 # the degraders: a generated molecule has never been in an assay, and without
 # it inference would score every molecule as though run in the modal cell line.
+# THREE POOLED MOLECULAR GLUE SURROGATES: pDC50, Dmax, and activity.
+# All three use Morgan radius 2, length 2048 count fingerprints + physicochemical
+# descriptors + one-hot embeddings for poi, ligase, and cell_line (augmented with
+# `unspecified` cell_line and ligase for assay-free generation scoring).
 mkdir -p "$HERE/pooled"   # not in a clone: only the committed .log files make one
-for ENDPOINT in pdc50 dmax; do
+for ENDPOINT in pdc50 dmax activity; do
   python scripts/tpddb-activity-labels.py --modality glue \
       --target all --endpoint "$ENDPOINT" \
       --output "data/surrogates/glue_pooled_${ENDPOINT}.tsv"
 
+  THRESH_FLAG=()
+  if [ "$ENDPOINT" = "activity" ]; then
+    THRESH_FLAG=(--threshold 0.5)
+  fi
+
   python scripts/train-surrogate.py \
       --input "data/surrogates/glue_pooled_${ENDPOINT}.tsv" \
       --smiles-column smiles --label-column "$ENDPOINT" \
+      "${THRESH_FLAG[@]}" \
+      --radius 2 --n-bits 2048 \
       --split scaffold --test-fraction 0.2 --seed 1 \
       --count-fingerprint \
       --categorical cell_line --categorical ligase --categorical poi \
-      --augment-unspecified cell_line \
+      --augment-unspecified cell_line --augment-unspecified ligase \
       --cv grouped --group-by scaffold --folds 5 \
       --output "$HERE/pooled/${ENDPOINT}.pickle" \
       | tee "$HERE/pooled/${ENDPOINT}.log"
@@ -113,10 +125,12 @@ for ENDPOINT in pdc50 dmax; do
   python scripts/train-surrogate.py \
       --input "data/surrogates/glue_pooled_${ENDPOINT}.tsv" \
       --smiles-column smiles --label-column "$ENDPOINT" \
+      "${THRESH_FLAG[@]}" \
+      --radius 2 --n-bits 2048 \
       --split scaffold --test-fraction 0.2 --seed 1 \
       --count-fingerprint \
       --categorical cell_line --categorical ligase --categorical poi \
-      --augment-unspecified cell_line \
+      --augment-unspecified cell_line --augment-unspecified ligase \
       --cv grouped --group-by poi --folds 5 --no-store-folds \
       --output "$HERE/pooled/${ENDPOINT}_poi_grouped.pickle" \
       | tee "$HERE/pooled/${ENDPOINT}_poi_grouped.log"

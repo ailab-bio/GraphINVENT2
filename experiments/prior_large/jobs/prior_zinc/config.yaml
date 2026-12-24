@@ -1,0 +1,15 @@
+# The large prior (max_n_nodes 440), transferred sequentially from prior_medium
+# using the single preprocessed ZINC250k split zero-padded on the fly (75 -> 440).
+job_type: transfer
+resume_from: experiments/prior_medium/jobs/prior_zinc/checkpoints/model_restart_10.pth
+dataset_dir: zinc250k
+max_n_nodes: 440
+epochs: 10
+batch_size: 500
+accumulation_steps: 16
+sample_every: 5
+n_samples: 10000
+device: cuda
+slurm:
+  time: "24:00:00"
+  gpus: 1

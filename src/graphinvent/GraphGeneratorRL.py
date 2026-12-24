@@ -130,8 +130,6 @@ class GraphGeneratorRL(GraphGenerator):
             n_generated_so_far (int) : Number molecules built (may be >
                                        `self.batch_size` due to buffer).
         """
-        softmax = torch.nn.Softmax(dim=1)
-
         # keep track of a few things...
         n_generated_so_far = 0
         t_bar = tqdm(total=self.batch_size)
@@ -142,24 +140,32 @@ class GraphGeneratorRL(GraphGenerator):
         # action or an invalid action is sampled, until `self.batch_size` number
         # of graphs have been generated
         while n_generated_so_far < self.batch_size:
-            # predict the action probabilities for this batch of graphs
+            # Predict log-probabilities directly with log_softmax rather than
+            # taking log(softmax(logits).clamp(min=1e-6)): clamping truncates
+            # low-probability actions at -13.8 and zeros out their gradients.
             if self.condition_vector is not None:
                 cond = self.condition_vector.expand(self.nodes.shape[0], -1)
-                agent_action_probs = softmax(
-                    self.agent_model(self.nodes, self.edges, condition_vector=cond)
+                agent_log_probs = torch.nn.functional.log_softmax(
+                    self.agent_model(self.nodes, self.edges, condition_vector=cond),
+                    dim=1,
                 )
-                prior_action_probs = softmax(
-                    self.prior_model(self.nodes, self.edges, condition_vector=cond)
+                prior_log_probs = torch.nn.functional.log_softmax(
+                    self.prior_model(self.nodes, self.edges, condition_vector=cond),
+                    dim=1,
                 )
             else:
-                agent_action_probs = softmax(self.agent_model(self.nodes, self.edges))
-                prior_action_probs = softmax(self.prior_model(self.nodes, self.edges))
+                agent_log_probs = torch.nn.functional.log_softmax(
+                    self.agent_model(self.nodes, self.edges), dim=1
+                )
+                prior_log_probs = torch.nn.functional.log_softmax(
+                    self.prior_model(self.nodes, self.edges), dim=1
+                )
 
             # sample the actions from the predicted action probabilities
-            add, conn, term, invalid, agent_likelihoods, prior_likelihoods = (
+            add, conn, term, invalid, agent_log_likelihoods, prior_log_likelihoods = (
                 self.get_actions(
-                    agent_action_probs=agent_action_probs,
-                    prior_action_probs=prior_action_probs,
+                    agent_log_probs=agent_log_probs,
+                    prior_log_probs=prior_log_probs,
                 )
             )
 
@@ -170,8 +176,8 @@ class GraphGeneratorRL(GraphGenerator):
             n_generated_so_far = self.copy_terminated_graphs(
                 termination_idc,
                 n_generated_so_far,
-                agent_likelihoods,
-                prior_likelihoods,
+                agent_log_likelihoods,
+                prior_log_likelihoods,
             )
 
             # apply actions to all graphs (note: applies dummy actions to
@@ -179,8 +185,8 @@ class GraphGeneratorRL(GraphGenerator):
             self.apply_actions(
                 add,
                 conn,
-                agent_likelihoods_sampled=agent_likelihoods,
-                prior_likelihoods_sampled=prior_likelihoods,
+                agent_likelihoods_sampled=agent_log_likelihoods,
+                prior_likelihoods_sampled=prior_log_likelihoods,
             )
 
             # after actions are applied, reset graphs which were set to
@@ -325,35 +331,33 @@ class GraphGeneratorRL(GraphGenerator):
             terminate_idc, n_graphs_generated
         )
 
-        # Padding columns are exactly 0; map them to 1 so log() gives 0 and they
-        # contribute nothing.  Slicing by the global round instead (as this used
-        # to) clamped a restarted slot's leading zeros to 1e-6, adding a spurious
-        # -13.8 per padded column to every reported log-likelihood.
-        def _safe_log(x: torch.Tensor) -> torch.Tensor:
-            return torch.log(torch.where(x == 0, torch.ones_like(x), x.clamp(min=1e-6)))
-
-        self.generated_agent_loglikelihoods[begin_idx:end_idx] = _safe_log(
+        # `self.agent_likelihoods` and `self.prior_likelihoods` already store
+        # exact per-action log-probabilities from `log_softmax`, with zero in
+        # unused padding columns (log(1) = 0), so they copy straight through
+        # without clamping or gradient truncation.
+        self.generated_agent_loglikelihoods[begin_idx:end_idx] = (
             self.agent_likelihoods[terminate_idc]
         )
-        self.generated_prior_loglikelihoods[begin_idx:end_idx] = _safe_log(
+        self.generated_prior_loglikelihoods[begin_idx:end_idx] = (
             self.prior_likelihoods[terminate_idc]
         )
 
         return end_idx
 
     def get_actions(
-        self, agent_action_probs: torch.Tensor, prior_action_probs: torch.Tensor
+        self, agent_log_probs: torch.Tensor, prior_log_probs: torch.Tensor
     ) -> Tuple[torch.Tensor, ...]:
         """
-        Samples the input batch of action probabilities for a batch of actions to apply to the
-        graphs, and separates the action indices.  The action is sampled from the
-        AGENT's distribution; the prior's probability for that same action is
-        read off alongside it.
+        Samples the input batch of action log-probabilities for a batch of
+        actions to apply to the graphs, and separates the action indices.
+        The action is sampled from the AGENT's distribution; both the agent's
+        and the prior's exact log-probabilities for that action are read off
+        directly from ``log_softmax``.
 
         Args:
         ----
-            agent_action_probs (torch.Tensor) : action probabilities for a batch of graphs (agent).
-            prior_action_probs (torch.Tensor) : action probabilities for a batch of graphs (prior).
+            agent_log_probs (torch.Tensor) : log-probabilities for a batch of graphs (agent).
+            prior_log_probs (torch.Tensor) : log-probabilities for a batch of graphs (prior).
 
         Returns:
         -------
@@ -362,16 +366,14 @@ class GraphGeneratorRL(GraphGenerator):
             f_term_idc (torch.Tensor)  : Indices corresponding to "terminate" action.
             invalid_idc (torch.Tensor) : Indices corresponding graphs which sampled
                                          an invalid action.
-            agent_likelihoods (torch.Tensor) : Likelihoods per action corresponding
-                                               to graphs in batch (agent).
-            prior_likelihoods (torch.Tensor) : Likelihoods per action corresponding
-                                               to graphs in batch (prior).
+            agent_log_likelihoods (torch.Tensor) : Log-likelihoods per action (agent).
+            prior_log_likelihoods (torch.Tensor) : Log-likelihoods per action (prior).
         """
-        action_dist = torch.distributions.Multinomial(1, probs=agent_action_probs)
+        action_dist = torch.distributions.Multinomial(1, probs=agent_log_probs.exp())
         action_probs_one_hot = action_dist.sample()
 
-        agent_likelihoods = agent_action_probs[action_probs_one_hot == 1]
-        prior_likelihoods = prior_action_probs[action_probs_one_hot == 1]
+        agent_log_likelihoods = agent_log_probs[action_probs_one_hot == 1]
+        prior_log_likelihoods = prior_log_probs[action_probs_one_hot == 1]
 
         f_add_idc, f_conn_idc, f_term_idc, invalid_idc = self._action_indices(
             action_probs_one_hot
@@ -382,6 +384,6 @@ class GraphGeneratorRL(GraphGenerator):
             f_conn_idc,
             f_term_idc,
             invalid_idc,
-            agent_likelihoods,
-            prior_likelihoods,
+            agent_log_likelihoods,
+            prior_log_likelihoods,
         )

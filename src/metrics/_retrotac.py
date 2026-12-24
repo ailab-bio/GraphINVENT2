@@ -103,7 +103,7 @@ RETROTAC_HF_REVISION = "d4bed92aa9a73ee41af49da9f9bce4d1e026a079"
 #     model produced it. A `.log` or PERFORMANCE.md carrying one is a record of
 #     the old model, not a claim about the new one.
 # A different predictor has a different spread, so nothing above transfers by
-# assumption. CLAUDE.md § "Goal-directed only" carries the calibration rule.
+# assumption. AGENTS.md § "Goal-directed only" carries the calibration rule.
 # ---------------------------------------------------------------------------
 
 # Any model weight this tool downloads lands under tools/, never in a library's

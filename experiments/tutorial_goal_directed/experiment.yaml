@@ -11,7 +11,7 @@ seed: 1
 # Names the split directory every job here reads; see Data splits.
 split_type: scaffold
 
-# Set here because CLAUDE.md names these two among the three values set per
+# Set here because AGENTS.md names these two among the three values set per
 # experiment and never inherited. They used to come from a global default of
 # 0.5 in config/defaults.yaml, which meant this tutorial reported
 # success_rate 0.4 against a threshold nobody had chosen, with

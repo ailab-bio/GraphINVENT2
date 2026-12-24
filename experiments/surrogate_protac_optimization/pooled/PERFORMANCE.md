@@ -3,7 +3,7 @@
 Fitted 2026-10-27 by `experiments/surrogate_protac_optimization/fit.sh`. Every
 number here comes from the `.log` beside it.
 
-**This is the reward.** `CLAUDE.md` specifies one pooled ensemble per endpoint
+**This is the reward.** `AGENTS.md` specifies one pooled ensemble per endpoint
 per program, fitted across every target at once over a Morgan2 count
 fingerprint plus one-hot POI, E3 ligase and cell line. The target is not baked
 into the artifact: it is the POI one-hot in the input, set per campaign by
@@ -81,7 +81,7 @@ the 0.705 ceiling that is 70% of the achievable variance.
 
 **median -0.493 over 18 targets, 13 of them no better than their own mean.**
 
-Dmax is fitted and is deliberately **not** a score component. `CLAUDE.md` says
+Dmax is fitted and is deliberately **not** a score component. `AGENTS.md` says
 the two endpoints combine "equally weighted" but names no function, and the
 within-target column argues against doing it blind: almost all of the healthy
 overall number is between-target variance, and inside a campaign the POI is

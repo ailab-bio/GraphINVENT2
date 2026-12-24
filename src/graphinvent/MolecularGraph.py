@@ -221,42 +221,8 @@ class MolecularGraph:
         return molecule
 
     def _apply_chirality(self, molecule: rdkit.Chem.Mol) -> None:
-        """
-        Restores R/S stereochemistry recorded by `features_to_atom`.
-
-        A CIP code is a property *of the whole molecule*, not of an atom in
-        isolation -- it depends on the neighbor ordering -- so it cannot be
-        written directly onto an atom.  Instead each stereocenter is given a
-        tetrahedral tag, RDKit is asked to recompute the CIP codes, and any
-        center that came out with the wrong handedness is flipped.
-        """
-        from rdkit.Chem import ChiralType
-
-        centers = {
-            idx: code
-            for idx, code in self._desired_cip.items()
-            if code in ("R", "S") and idx < molecule.GetNumAtoms()
-        }
-        if not centers:
-            return
-
-        try:
-            rdkit.Chem.SanitizeMol(molecule)
-        except (ValueError, RuntimeError):
-            return  # too malformed for stereochemistry to be meaningful
-
-        for idx in centers:
-            molecule.GetAtomWithIdx(idx).SetChiralTag(ChiralType.CHI_TETRAHEDRAL_CW)
-        rdkit.Chem.AssignStereochemistry(molecule, cleanIt=True, force=True)
-
-        flipped = False
-        for idx, code in centers.items():
-            atom = molecule.GetAtomWithIdx(idx)
-            if atom.GetPropsAsDict().get("_CIPCode") != code:
-                atom.SetChiralTag(ChiralType.CHI_TETRAHEDRAL_CCW)
-                flipped = True
-        if flipped:
-            rdkit.Chem.AssignStereochemistry(molecule, cleanIt=True, force=True)
+        """Restores R/S stereochemistry recorded by `features_to_atom`."""
+        util.apply_chirality(molecule, self._desired_cip)
 
     def features_to_atom(self, node_idx: int) -> rdkit.Chem.Atom:
         """

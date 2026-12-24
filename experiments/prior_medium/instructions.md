@@ -46,7 +46,7 @@ first — see `protac_transfer/instructions.md` — or this job scans a file tha
 does not exist and raises.
 
 **This is one of three priors on the same corpus**, differing only in
-`max_n_nodes`: `prior_small` at 75, this one at 150, `cage_prior` at 400. They
+`max_n_nodes`: `prior_small` at 75, this one at 150, `prior_large` at 400. They
 write to three separate `dataset_dir`s because `max_n_nodes` is a
 `SPLIT_IDENTITY_KEY`; `data/datasets/zinc250k_n150/SOURCES.md` records why.
 Running two of them against one directory raises rather than corrupting it.

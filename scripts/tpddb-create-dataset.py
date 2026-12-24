@@ -54,7 +54,7 @@ from rdkit.Chem import Crippen, Descriptors
 
 # The curated raw-string -> canonical-symbol resolver, loaded from the sibling
 # script that owns it. Conditional classes and surrogate labels have to name the
-# same molecules -- `CLAUDE.md` asserts that a target's "conditional class and
+# same molecules -- `AGENTS.md` asserts that a target's "conditional class and
 # its label set now mean the same thing" -- and they only do if both resolve
 # through this one map. Matching the raw `Target Symbol` string instead dropped
 # every alias spelling: measured on the committed PROTAC main table for the

@@ -43,7 +43,7 @@ A learning step is not an epoch. The two paths want different values, and sharin
 supervised defaults silently changed every optimization run. The defaults come from Atance et al. 2022:
 `rl_steps: 200`, `rl_best_agent_every: 5`, `rl_eval_every: 5`, with `rl_batch_size` set per experiment.
 
-The other RL settings are fixed by CLAUDE.md and are not yours to tune: the best-agent loss with `alpha = 0.5`,
+The other RL settings are fixed by AGENTS.md and are not yours to tune: the best-agent loss with `alpha = 0.5`,
 `sigma = 10` for property-shaping objectives and `20` for activity objectives, and a score of zero for invalid,
 improperly terminated and duplicate molecules.
 
@@ -167,7 +167,7 @@ A post-training `oracle_eval.csv`, one row per milestone checkpoint, used to be 
 2026-10-29. Nothing read it, four of its eleven columns were structurally empty, and producing it generated
 `eval_sample_size` molecules per milestone *after* the budget was exhausted — 20,000 sequential decodes at the
 default settings, for a file no script consumed. Its validity and uniqueness were also a second implementation
-of two core metrics, which `CLAUDE.md` allows exactly one of. To evaluate a milestone checkpoint, point a
+of two core metrics, which `AGENTS.md` allows exactly one of. To evaluate a milestone checkpoint, point a
 `generate` job at it; that is the seam that produces a `metrics.json` comparable with every other job's.
 
 One caution remains on this path: the scheduler is sized from an estimate of how many steps the budget allows,

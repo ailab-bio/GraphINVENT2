@@ -36,13 +36,13 @@ TODO.md
 CHANGES.md
 # RUN.md was listed here and is TRACKED, so the rule was inert and the two
 # disagreed about intent. It ships: it is the runbook a newcomer follows, and
-# CLAUDE.md points at it for operations. Removed 2026-12-15.
+# AGENTS.md points at it for operations. Removed 2026-12-15.
 #
 # `manuscript/` is ignored DELIBERATELY and in full, confirmed 2026-12-15: the
 # paper is not part of the code and is not shared through this repository. The
 # consequence is that nothing filed under it reaches a clone -- including
 # anything put in `manuscript/evidence/` -- so a measurement a reader might need
-# to reproduce belongs in `scripts/`, not there. CLAUDE.md's "Evidence outlives
+# to reproduce belongs in `scripts/`, not there. AGENTS.md's "Evidence outlives
 # the session" constraint used to say the opposite and was corrected to match.
 manuscript/*
 
@@ -129,7 +129,7 @@ data/pre-training/*.csv
 # fit run dirtied the working tree and the next `git pull` aborted on files
 # nobody had edited. It did, on the cluster, on that date.
 #
-# This follows the rule CLAUDE.md states for pickles and applies here for the
+# This follows the rule AGENTS.md states for pickles and applies here for the
 # same reason: the committed artifact of record is the SCRIPT that regenerates
 # the table plus the raw snapshot's manifest, not the table. The merge with
 # AutoTPD+ makes the point sharper, since every one of these files changed

@@ -1,4 +1,4 @@
-# The sampling job that ends this experiment. CLAUDE.md: every experiment
+# The sampling job that ends this experiment. AGENTS.md: every experiment
 # ends with 10,000 molecules over three seeds, from the final checkpoint,
 # and the reported metrics are computed on that sample. A prior is a trained
 # model like any other, so it is evaluated like one; without this the

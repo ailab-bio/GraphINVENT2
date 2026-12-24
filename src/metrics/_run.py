@@ -18,7 +18,7 @@ from pathlib import Path
 from . import _budget, _core, _efficiency, _html, _json
 from ._core import MissingInput
 
-# CLAUDE.md: class_match_rate is the fraction above a stated threshold of the
+# AGENTS.md: class_match_rate is the fraction above a stated threshold of the
 # maximum ECFP4 Tanimoto to the requested class's training molecules. 0.4 is
 # the conventional "same chemical series" floor for ECFP4 and is where a
 # warhead analog sits while an unrelated molecule does not; it is a constant
@@ -254,7 +254,7 @@ def evaluate_generation(
     metrics.json and report.html for a `generate` job.
 
     FCD belongs here and not only in the budget-capped checkpoint evaluation:
-    CLAUDE.md calls it the headline number for unconditional generation, and
+    AGENTS.md calls it the headline number for unconditional generation, and
     the test split is its reference set.
     """
     metrics: dict = {}
@@ -340,7 +340,7 @@ def evaluate_generation(
         metrics["fcd_n_generated"] = 0
         metrics["fcd_n_reference"] = 0
         # `not_configured`, not `not_applicable_to_job_type`: FCD is applicable
-        # to a generate job -- it is CLAUDE.md's headline unconditional number
+        # to a generate job -- it is AGENTS.md's headline unconditional number
         # -- and the reason it is missing is that nobody pointed the job at a
         # test split.
         unavailable["fcd"] = f"not_configured: no test split at {constants.test_set}"
@@ -351,7 +351,7 @@ def evaluate_generation(
     # Conditional metrics: only when this checkpoint was conditioned and the
     # job said what to ask of it. Which set is defined depends on what the
     # condition is. `condition_classes` declares the condition to be a class
-    # label, and CLAUDE.md gives the continuous metrics no definition in that
+    # label, and AGENTS.md gives the continuous metrics no definition in that
     # case: a success rate within a tolerance of 1.0 on a one-hot column
     # measures whether the model echoed its own input.
     conditions_for_report: list = []
@@ -532,7 +532,7 @@ def _condition_metrics(
         # unique valid molecules while its baseline was over the raw sample --
         # duplicates and unparseable lines included. A mode-collapsed
         # unconditional baseline was then weighted by its own duplicates, and
-        # the conditional-minus-baseline gap, which CLAUDE.md calls the entire
+        # the conditional-minus-baseline gap, which AGENTS.md calls the entire
         # claim, carried a bias nothing recorded.
         baseline_smiles = list(
             dict.fromkeys(
@@ -547,7 +547,7 @@ def _condition_metrics(
     results: dict = {}
     # In generation order, not sorted, because each molecule's requested value
     # is looked up by its position. Deduplicated while keeping the first
-    # occurrence: CLAUDE.md denominates every other property rate over unique
+    # occurrence: AGENTS.md denominates every other property rate over unique
     # valid molecules, and counting duplicates would let a model lift the rate
     # by repeating one on-target molecule.
     ordered = [
@@ -742,7 +742,7 @@ def _categorical_condition_metrics(
     The categorical conditional block: the macro-averaged metrics, the
     per-class breakdown, and both baselines.
 
-    CLAUDE.md's continuous metrics have no definition for a class label, so
+    AGENTS.md's continuous metrics have no definition for a class label, so
     this replaces them rather than running alongside: a success rate within a
     tolerance of 1.0 on a one-hot column measures whether the model echoed its
     own input, not whether it generated that class's chemistry.
@@ -954,7 +954,7 @@ def _categorical_condition_metrics(
                     requested_class=name,
                 )
                 warhead_rows[name] = row
-                # The row's keys are already CLAUDE.md's names, so the class
+                # The row's keys are already AGENTS.md's names, so the class
                 # suffix is all that is added. Prefixing them a second time
                 # produced warhead_warhead_usable_rate_<class>.
                 for key, value in row.items():
@@ -1006,7 +1006,7 @@ def _categorical_condition_metrics(
             # decomposed -- in a field whose only purpose is to let a reader
             # denominate the rates beside it.
         except MissingInput as error:
-            reason = " ".join(str(error).split())
+            reason = _forwarded(error, "optional_tool_missing")
             for name in class_names:
                 for key in (
                     "split_success_rate",
@@ -1167,7 +1167,7 @@ def evaluate_goal_directed(
     block are not emitted here, and that is deliberate. `generated_smiles` is
     the optimization trajectory -- every learning step's batch, so at the shipped
     settings roughly 51,200 molecules drawn from 200 different policies -- while
-    `CLAUDE.md` takes generation-quality metrics from "a fresh sample from the
+    `AGENTS.md` takes generation-quality metrics from "a fresh sample from the
     best agent, because that is the model you would deploy", says training jobs
     do not compute the core metric table, and says no experiment reports metrics
     from a trajectory. Because the `metrics` block is flat and the key names are
@@ -1185,7 +1185,7 @@ def evaluate_goal_directed(
     unavailable: dict = {}
 
     # Unique valid molecules with their best score, which is the denominator
-    # CLAUDE.md gives success_rate.
+    # AGENTS.md gives success_rate.
     best_by_smiles: dict = {}
     for smi, score in zip(
         _core.canonical_smiles(generated_smiles, isomeric=_isomeric(constants)), scores
@@ -1209,7 +1209,7 @@ def evaluate_goal_directed(
         )
     )
     metrics["success_threshold"] = threshold
-    # The words behind the threshold. CLAUDE.md requires it as a supporting
+    # The words behind the threshold. AGENTS.md requires it as a supporting
     # field, five job configs set it, and nothing carried it into metrics.json,
     # so a table showed a success rate with no statement of what was counted.
     definition = getattr(constants, "success_definition", None)
@@ -1254,8 +1254,23 @@ def evaluate_goal_directed(
     try:
         metrics.update(_budget.compute_at_budget_metrics(optimization_log))
         metrics["auc_top10"] = _budget.compute_auc_top10(
-            optimization_log, finish=not stalled_under_budget
+            optimization_log, finish=not stalled_under_budget, budget=10000
         )
+        # Reported alongside `auc_top10` because Saturn's published PMO figures
+        # use a 1,000-call budget; integrated over the same trajectory.
+        max_calls = max((calls for calls, _ in optimization_log), default=0)
+        metrics["auc_top10_at_1k"] = _budget.compute_auc_top10(
+            optimization_log,
+            finish=not (stalled_under_budget and max_calls < 1000),
+            budget=1000,
+        )
+        calls_hit = _budget.compute_calls_to_threshold(optimization_log, threshold)
+        metrics["calls_to_threshold"] = calls_hit
+        if calls_hit is None:
+            unavailable["calls_to_threshold"] = (
+                "undefined_for_this_run: top-10 mean score did not reach "
+                f"success_threshold ({threshold}) within the oracle budget"
+            )
     except MissingInput as error:
         reason = _forwarded(error, "not_configured")
         for label in _budget.BUDGETS:
@@ -1266,10 +1281,12 @@ def evaluate_goal_directed(
             ):
                 metrics[key] = None
                 unavailable[key] = reason
-        metrics["auc_top10"] = None
-        unavailable["auc_top10"] = reason
+        for key in ("auc_top10", "auc_top10_at_1k", "calls_to_threshold"):
+            metrics[key] = None
+            unavailable[key] = reason
 
     _screening_baseline(constants, metrics, unavailable)
+    _external_baseline(constants, metrics, unavailable)
 
     # The surrogate pair and the applicability-domain check.
     _surrogate_pair_metrics(constants, scored, metrics, unavailable)
@@ -1547,7 +1564,7 @@ COMPONENT_KEYS = (
     "warhead_sa_score_median",
 )
 
-# The core table's keys, for the `_filtered` twin of each. CLAUDE.md requires
+# The core table's keys, for the `_filtered` twin of each. AGENTS.md requires
 # every sample metric to be reported twice, before and after triage, and every
 # null to carry a reason -- so when triage cannot run, these have to be
 # categorized nulls. They used to be simply ABSENT: each of `_filtered_metrics`'
@@ -1586,7 +1603,7 @@ def _forwarded(error: Exception, category: str) -> str:
     report at all. Confirmed on the nine committed
     `battery_conditional/jobs/generate_*` configs, none of which declares
     `baseline_results_dir`, and reachable on every absent-PROTAC-Splitter and
-    absent-RetroTAC path -- the one CLAUDE.md's arrival checklist promises will
+    absent-RetroTAC path -- the one AGENTS.md's arrival checklist promises will
     "record an explicit null with the reason and the job still completes".
 
     The category is passed in because `MissingInput` covers both an absent
@@ -1669,7 +1686,7 @@ def _filtered_metrics(
                 if record["status"] == "ok":
                     warhead_by_smiles[record["molecule"]] = record["warhead"]
         except MissingInput as error:
-            reason = " ".join(str(error).split())
+            reason = _forwarded(error, "optional_tool_missing")
             _null_group(
                 metrics,
                 unavailable,
@@ -1719,11 +1736,15 @@ def _filtered_metrics(
         )
         return
 
-    # The denominator is `n_samples`, so `validity_filtered` reads as the
-    # fraction of the sample that both parsed and survived triage -- except on
-    # the bifunctional stack, where triage ran over the component subsample and
-    # the only honest denominator is the set that entered. `triage_n_entered`
-    # carries it in both cases.
+    # Consistent denominator across all triage stacks: `validity_filtered` is
+    # the fraction of sampled molecules that are unique, valid, and survive
+    # triage. On non-bifunctional stacks `triage_input` IS `unique_valid`, so
+    # `len(kept) / n_samples` computes that directly. On the bifunctional stack
+    # triage runs over the seeded subsample `triage_input` of `unique_valid`, so
+    # multiplying by `len(unique_valid) / n_samples` gives the unbiased
+    # estimator `(len(kept) / len(triage_input)) * (len(unique_valid) / n_samples)`
+    # = `triage_pass_rate * validity * uniqueness` rather than returning
+    # `triage_pass_rate` under the `validity_filtered` key.
     core = _core.compute_core_metrics(
         kept,
         n_sampled=len(triage_input) if bifunctional else constants.n_samples,
@@ -1732,6 +1753,12 @@ def _filtered_metrics(
         property_window=getattr(constants, "property_window", None),
         seed=int(getattr(constants, "seed", 0) or 0),
     )
+    if bifunctional and constants.n_samples > 0:
+        scale = len(unique_valid) / constants.n_samples
+        if core.get("validity") is not None:
+            core["validity"] = core["validity"] * scale
+        if core.get("valid_unique_novel") is not None:
+            core["valid_unique_novel"] = core["valid_unique_novel"] * scale
     for key, reason in core.pop("_filter_unavailable", {}).items():
         unavailable[f"{key}_filtered"] = reason
     for key, value in core.items():
@@ -1753,7 +1780,7 @@ def _filtered_metrics(
                 metrics,
                 unavailable,
                 (f"{key}_filtered" for key in COMPONENT_KEYS),
-                " ".join(str(error).split()),
+                _forwarded(error, "optional_tool_missing"),
             )
             return
         for key, reason in component.pop("_warhead_unavailable", {}).items():
@@ -1772,7 +1799,7 @@ def _training_warheads(constants) -> list:
     `warhead_scaffold` split has already decomposed every training molecule, so
     the splitter cache serves this and it costs nothing.
 
-    The WHOLE training split, not a subsample of it. `CLAUDE.md` subsamples the
+    The WHOLE training split, not a subsample of it. `AGENTS.md` subsamples the
     generated sample, because decomposition costs seconds per molecule; it does
     not subsample a novelty reference, and novelty is defined against the
     training split itself. Capping this at `COMPONENT_SAMPLE_SIZE` left about
@@ -1794,7 +1821,7 @@ def _component_metrics(constants, generated_smiles, metrics, unavailable) -> Non
     `split_success_rate`, `warhead_usable_rate`, `warhead_*` and
     `e3_recognizable_rate` over the whole sample, for bifunctional datasets.
 
-    Gated on `bifunctional`, which is what gates every metric in CLAUDE.md's
+    Gated on `bifunctional`, which is what gates every metric in AGENTS.md's
     component section. On a drug-like dataset the keys are absent rather than
     null: a warhead is not defined for a molecule that has no components, and a
     null would read as a decomposition that failed.
@@ -1970,7 +1997,7 @@ def _screening_baseline(constants, metrics: dict, unavailable: dict) -> None:
             "report the comparison as unavailable rather than wrong."
         ) from error
 
-    # CLAUDE.md: "that job's `screening_baseline_results` key points at the file
+    # AGENTS.md: "that job's `screening_baseline_results` key points at the file
     # and the metrics layer computes the `vs_*` keys from it". This read them
     # out of the file instead, so the two sides of the subtraction below came
     # from different code. Computed here now, from the scores the screen
@@ -2014,12 +2041,12 @@ def _success_threshold(constants) -> float:
     """
     The score at or above which a molecule counts as a success.
 
-    CLAUDE.md defines `success_rate` against `success_threshold`, so that is
+    AGENTS.md defines `success_rate` against `success_threshold`, so that is
     the key read here. It used to read `score_thresholds[0]`, which is the RL
     reward-shaping threshold and a different quantity that merely happens to
     share the default value of 0.5.
 
-    It is not inherited and has no default. `CLAUDE.md` sets
+    It is not inherited and has no default. `AGENTS.md` sets
     `success_threshold` per experiment "because a number nobody chose is worse
     than no number", and every score component is a desirability in [0, 1], so
     the 0.0 this used to fall back to made `success_rate` exactly 1.0 for every
@@ -2073,26 +2100,141 @@ def _blocked(
         )
 
 
+def _external_baseline(constants, metrics: dict, unavailable: dict) -> None:
+    """
+    `r4_baseline_top10_at_*` / `r4_delta_top10_at_*` (REINVENT4) and
+    `s_baseline_top10_at_*` / `s_delta_top10_at_*` (Saturn).
+
+    Emitted only when the job configures `reinvent_baseline_results` /
+    `saturn_baseline_results` or lives under `benchmark_sample_efficiency`,
+    where external optimizer arms belong. Program experiments carry virtual
+    screening alone, so these keys are not emitted on them.
+    """
+    import json
+
+    is_benchmark = "benchmark_sample_efficiency" in str(
+        getattr(constants, "job_dir", "")
+    )
+    for prefix, key_name, tool_label in (
+        ("r4", "reinvent_baseline_results", "REINVENT4"),
+        ("s", "saturn_baseline_results", "Saturn"),
+    ):
+        path_str = getattr(constants, key_name, None)
+        if not path_str:
+            if not is_benchmark:
+                continue
+            reason = (
+                f"not_configured: set `{key_name}` to the {tool_label} "
+                "baseline JSON to populate external optimizer comparisons"
+            )
+            for label in _budget.BUDGETS:
+                for k in (
+                    f"{prefix}_baseline_top10_at_{label}",
+                    f"{prefix}_delta_top10_at_{label}",
+                ):
+                    metrics[k] = None
+                    unavailable[k] = reason
+            continue
+        path = Path(path_str)
+        if not path.exists():
+            reason = (
+                f"optional_tool_missing: {tool_label} baseline file not found "
+                f"at {path}"
+            )
+            for label in _budget.BUDGETS:
+                for k in (
+                    f"{prefix}_baseline_top10_at_{label}",
+                    f"{prefix}_delta_top10_at_{label}",
+                ):
+                    metrics[k] = None
+                    unavailable[k] = reason
+            continue
+        payload = json.loads(path.read_text())
+        for label in _budget.BUDGETS:
+            bkey = f"{prefix}_baseline_top10_at_{label}"
+            dkey = f"{prefix}_delta_top10_at_{label}"
+            entry = payload.get(bkey) or payload.get(f"top10_mean_at_{label}")
+            val = entry.get("mean") if isinstance(entry, dict) else entry
+            metrics[bkey] = val
+            ours = metrics.get(f"top10_mean_at_{label}")
+            if val is None or ours is None:
+                metrics[dkey] = None
+                unavailable[dkey] = (
+                    f"insufficient_sample: needs both GraphINVENT2 and "
+                    f"{tool_label} top-10 mean at {label}"
+                )
+                if val is None:
+                    unavailable[bkey] = (
+                        f"insufficient_sample: {tool_label} baseline reports no "
+                        f"top-10 mean at {label}"
+                    )
+            else:
+                metrics[dkey] = float(ours) - float(val)
+
+
 def _surrogate_pair_metrics(
     constants, scored: list, metrics: dict, unavailable: dict
 ) -> None:
     """
-    `eval_oracle_top10_mean` and `top100_outside_domain_rate`.
+    `eval_oracle_top10_mean`, `top100_outside_domain_rate`, and
+    `top100_surrogate_uncertainty_mean`.
 
-    These are the two halves of the exploitation check. The evaluation
-    surrogate rescores the top ten with a model that saw strictly more data
-    than the one that rewarded them, and the applicability-domain rate catches
-    the same failure from a direction neither surrogate shares, since both have
-    the same blind spots.
-
-    Both record a categorized null naming the key that would supply them when
-    the experiment has not declared one. That is not the same as a metric that
-    came out empty, and the envelope keeps them apart.
+    These are the exploitation detectors: rescoring the top-10 with an
+    independent evaluation oracle, checking Tanimoto applicability domain of
+    the top-100 against the optimization surrogate's training set, and measuring
+    cross-validation fold-model disagreement (`predict_with_uncertainty`) over
+    the top-100 molecules.
     """
     from ._baselines import applicability_domain_metrics, evaluation_surrogate_metrics
 
     top100 = [smi for smi, _ in _budget.top100(scored)]
     top10 = top100[:10]
+
+    # Fold-disagreement uncertainty over top-100 from the optimization oracles
+    # themselves (training-set-independent reward-hacking detector).
+    oracle_specs = getattr(constants, "oracles", None) or {}
+    if not oracle_specs or not top100:
+        metrics["top100_surrogate_uncertainty_mean"] = None
+        unavailable["top100_surrogate_uncertainty_mean"] = (
+            "not_configured: no optimization oracle with uncertainty support is "
+            "declared in `oracles:`"
+            if not oracle_specs
+            else "insufficient_sample: no scored molecules in top-100"
+        )
+    else:
+        try:
+            from oracles import OracleFactory
+
+            per_comp_means: dict[str, float] = {}
+            for comp_name, spec in oracle_specs.items():
+                oracle = OracleFactory.create(comp_name, spec)
+                if getattr(oracle, "supports_uncertainty", False):
+                    _, stds = oracle.predict_with_uncertainty(top100)
+                    valid_stds = [float(s) for s in stds if s is not None]
+                    if valid_stds:
+                        per_comp_means[comp_name] = float(
+                            sum(valid_stds) / len(valid_stds)
+                        )
+            if per_comp_means:
+                metrics["top100_surrogate_uncertainty_mean"] = float(
+                    sum(per_comp_means.values()) / len(per_comp_means)
+                )
+                if len(per_comp_means) > 1:
+                    for comp_name, val in per_comp_means.items():
+                        metrics[f"top100_uncertainty_{comp_name}"] = val
+            else:
+                metrics["top100_surrogate_uncertainty_mean"] = None
+                unavailable["top100_surrogate_uncertainty_mean"] = (
+                    "not_configured: none of the declared `oracles:` support "
+                    "predictive uncertainty (`predict_with_uncertainty`)"
+                )
+        except (MissingInput, FileNotFoundError, ImportError) as error:
+            metrics["top100_surrogate_uncertainty_mean"] = None
+            unavailable["top100_surrogate_uncertainty_mean"] = (
+                f"optional_tool_missing: could not load optimization oracle(s) "
+                f"for uncertainty ({type(error).__name__}: "
+                f"{' '.join(str(error).split())[:120]})"
+            )
 
     oracle_spec = getattr(constants, "evaluation_oracle", None)
     if not oracle_spec:

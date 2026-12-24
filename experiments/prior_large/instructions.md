@@ -1,4 +1,4 @@
-# cage_prior — the large prior
+# prior_large — the large prior
 
 *Restructured December 15th, 2026.*
 
@@ -31,7 +31,7 @@ cage size.
 3. `generate_prior` — 10,000 molecules from the final checkpoint.
 
 **This is one of three priors on the same corpus**, differing only in
-`max_n_nodes`: `prior_small` at 75, `protac_prior` at 150, this one at 440. They
+`max_n_nodes`: `prior_small` at 75, `prior_medium` at 150, this one at 440. They
 write to three separate `dataset_dir`s because `max_n_nodes` is a
 `SPLIT_IDENTITY_KEY`; `data/datasets/zinc250k_n440/SOURCES.md` records why.
 Running two of them against one directory raises rather than corrupting it.

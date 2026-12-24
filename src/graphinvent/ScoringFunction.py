@@ -7,6 +7,7 @@ reward per generated molecule.  Two kinds of component exist.
 Built-ins, computed directly from the molecule:
 
   QED                    -- Quantitative Estimate of Drug-likeness (RDKit)
+  sa_score               -- Continuous synthetic accessibility ramp (SA 1->1, SA 6->0)
   target_size=<int>      -- Windowed score peaking at a heavy-atom count
   logp_target=<float>    -- Windowed score peaking at a Crippen logP
   <name>_activity        -- A pickled QSAR model listed in `qsar_models`
@@ -59,7 +60,7 @@ def _ensure_src_on_path() -> None:
 
     `main.py` runs as a script from ``src/graphinvent/``, so ``src`` is not on
     the path, and the editable install does not work from a path containing
-    spaces (see CLAUDE.md).
+    spaces (see AGENTS.md).
     """
     import sys
     from pathlib import Path
@@ -131,7 +132,7 @@ class ScoringFunction:
         # arbitrary callable); `score_components` references them by name.
         self._oracles: dict = {}
         # The composite-score log, which is what the budget curves integrate.
-        # Keyed on unique molecules, because CLAUDE.md defines an oracle call
+        # Keyed on unique molecules, because AGENTS.md defines an oracle call
         # as one unique molecule submitted and cache hits as free.
         self._composite_seen: set = set()
         self._composite_log: list = []
@@ -234,7 +235,7 @@ class ScoringFunction:
         """
         Wrap the built-in property components in cached oracles.
 
-        CLAUDE.md defines an oracle call as one unique molecule submitted to
+        AGENTS.md defines an oracle call as one unique molecule submitted to
         the oracle, and when a job is scored on QED then QED *is* the oracle.
         Computing it inline meant it was never counted: `oracle_calls` fell back
         to the number of molecules scored, `optimization_log` stayed empty, and
@@ -280,12 +281,30 @@ class ScoringFunction:
 
             return scorer
 
+        def sa_score_scorer(smiles_list: list) -> list:
+            from metrics._properties import sa_score as compute_sa
+
+            scores = []
+            for smi in smiles_list:
+                mol = Chem.MolFromSmiles(smi) if smi else None
+                try:
+                    sa = float(compute_sa(mol)) if mol is not None else 6.0
+                except (ValueError, RuntimeError):
+                    sa = 6.0
+                # Continuous linear ramp: SA 1.0 -> 1.0, SA 6.0 -> 0.0.
+                scores.append(max(0.0, min(1.0, (6.0 - sa) / 5.0)))
+            return scores
+
         for component in self.score_components:
             if component in self._oracles:
                 continue
             if component == "QED":
                 self._oracles[component] = CachedOracle(
                     _BuiltinOracle("QED", qed_scorer)
+                )
+            elif component == "sa_score":
+                self._oracles[component] = CachedOracle(
+                    _BuiltinOracle("sa_score", sa_score_scorer)
                 )
             elif component.startswith("logp_target="):
                 target = float(component.split("=", 1)[1])
@@ -311,14 +330,15 @@ class ScoringFunction:
             raise ValueError(
                 f"Score component(s) {unresolved} are neither built-in nor "
                 f"declared in the 'oracles' config block (declared: {declared}). "
-                "Built-ins are: QED, target_size=<int>, logp_target=<float>, "
-                "and <name>_activity with a matching entry in 'qsar_models'."
+                "Built-ins are: QED, sa_score, target_size=<int>, "
+                "logp_target=<float>, and <name>_activity with a matching "
+                "entry in 'qsar_models'."
             )
 
     def _is_builtin(self, component: str) -> bool:
         """Whether a component is computed directly rather than by an oracle."""
         return (
-            component == "QED"
+            component in ("QED", "sa_score")
             or component.startswith("target_size=")
             or component.startswith("logp_target=")
             or ("activity" in component and component in self.qsar_models)
@@ -371,7 +391,7 @@ class ScoringFunction:
         unique molecules scored under metering stands in. That used to be
         `n_molecules_scored`, which counts graphs and so counted duplicates and
         reporting samples both -- neither of which is an oracle call by
-        CLAUDE.md's definition, and the second of which is not optimization
+        AGENTS.md's definition, and the second of which is not optimization
         spend at all.
         """
         if self._oracles:
@@ -417,7 +437,7 @@ class ScoringFunction:
         battery campaign's S7 is a geometric mean of six components, so a curve
         over one of them describes nothing.
 
-        The count is unique molecules scored, which is CLAUDE.md's definition of
+        The count is unique molecules scored, which is AGENTS.md's definition of
         an oracle call. It is maintained here rather than taken from an oracle
         so that it exists for a built-in component too, where there is no
         external oracle to ask.

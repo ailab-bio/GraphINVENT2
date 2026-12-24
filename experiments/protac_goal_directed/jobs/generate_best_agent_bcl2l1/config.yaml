@@ -23,6 +23,12 @@ oracles:
   pdc50_activity:
     assay_context:
       poi: bcl2l1
+  dmax_activity:
+    assay_context:
+      poi: bcl2l1
+  degrader_activity:
+    assay_context:
+      poi: bcl2l1
 
 # The set the optimization surrogate was fitted on, for
 # `top100_outside_domain_rate`. Built by
@@ -35,4 +41,5 @@ surrogate_training_set: data/surrogates/bcl2l1_pdc50.tsv
 # `eval_oracle_top10_mean` records a categorized null until C2 of RUN.md is
 # run -- the same state the SMARCA2 job is in.
 evaluation_oracle:
-  path: experiments/surrogate_protac_evaluation/bcl2l1_pdc50.pickle
+  assay_context:
+    poi: bcl2l1

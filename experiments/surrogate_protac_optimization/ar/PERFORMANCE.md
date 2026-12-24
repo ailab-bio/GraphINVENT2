@@ -2,9 +2,9 @@
 
 Fitted 2026-10-26 by `experiments/surrogate_protac_optimization/fit.sh`. Every number below comes from the `.log` beside this file for that endpoint; nothing is copied from another run.
 
-**pdc50 is a failed fit and must not be used as a reward.** `CLAUDE.md`: a fit that fails to beat its baseline is reported as a failed fit rather than used as a reward. A fold that does not beat its baseline is not averaged away into a healthy-looking mean; it is a region of this target's chemistry where the model knows nothing, and a reward built on it optimizes noise there.
+**pdc50 is a failed fit and must not be used as a reward.** `AGENTS.md`: a fit that fails to beat its baseline is reported as a failed fit rather than used as a reward. A fold that does not beat its baseline is not averaged away into a healthy-looking mean; it is a region of this target's chemistry where the model knows nothing, and a reward built on it optimizes noise there.
 
-The shipped `model` in each pickle is refitted on **every** row, so the error estimate comes from the grouped folds and not from the single split. The fold models travel in the pickle as the ensemble-disagreement reward-hacking detector `CLAUDE.md` specifies.
+The shipped `model` in each pickle is refitted on **every** row, so the error estimate comes from the grouped folds and not from the single split. The fold models travel in the pickle as the ensemble-disagreement reward-hacking detector `AGENTS.md` specifies.
 
 The bootstrap below resamples whole **compounds**, not residual pairs: one compound supplies several rows across cell lines, and resampling rows treats correlated measurements as independent and gives an interval that is too narrow.
 

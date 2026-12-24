@@ -28,11 +28,11 @@ TOOLS = Path(
     os.environ.get("GRAPHINVENT_TOOLS") or Path(__file__).resolve().parents[2] / "tools"
 )
 
-# Morgan radius 2, 2048 bits: ECFP4, as CLAUDE.md's definitions specify.
+# Morgan radius 2, 2048 bits: ECFP4, as AGENTS.md's definitions specify.
 ECFP4_RADIUS = 2
 ECFP4_BITS = 2048
 
-# CLAUDE.md: near_duplicate_rate counts a generated molecule as a near duplicate
+# AGENTS.md: near_duplicate_rate counts a generated molecule as a near duplicate
 # when its maximum ECFP4 Tanimoto to any training molecule exceeds this.
 NEAR_DUPLICATE_THRESHOLD = 0.9
 
@@ -82,7 +82,7 @@ def morgan(mol, radius: int = ECFP4_RADIUS, bits: int = ECFP4_BITS):
 
 def ecfp4(mol):
     """ECFP4 fingerprint: Morgan at radius 2 over 2048 bits, which is the
-    fingerprint CLAUDE.md names for every similarity metric."""
+    fingerprint AGENTS.md names for every similarity metric."""
     return morgan(mol)
 
 
@@ -112,6 +112,17 @@ def canonical_smiles(smiles_or_mols: list, *, isomeric: bool = True) -> list:
         if mol is None:
             out.append(None)
             continue
+        # When `isomeric` is True, keep tetrahedral atom chirality (which the
+        # graph encodes under `use_chirality: true`) but strip E/Z double-bond
+        # stereo (which the graph cannot represent). Leaving `/` and `\` on
+        # reference SMILES while generated molecules never carry them would
+        # falsely inflate novelty on every E/Z-bearing training compound.
+        if isomeric:
+            if not isinstance(item, str):
+                mol = Chem.Mol(mol)
+            for bond in mol.GetBonds():
+                if bond.GetStereo() != Chem.BondStereo.STEREONONE:
+                    bond.SetStereo(Chem.BondStereo.STEREONONE)
         # No try/except around MolToSmiles. A molecule that parsed and
         # sanitized has a SMILES, so a failure here is a bug in this code or in
         # RDKit, not an invalid generation -- and swallowing it turned that bug
@@ -222,7 +233,7 @@ def compute_core_metrics(
     seed: int = 0,
 ) -> dict:
     """
-    The core metric table from CLAUDE.md, for one sample of generated molecules.
+    The core metric table from AGENTS.md, for one sample of generated molecules.
 
     Parameters
     ----------
@@ -244,7 +255,7 @@ def compute_core_metrics(
 
     Returns
     -------
-    dict of the CLAUDE.md core keys, plus `n_sampled` and the funnel counts so
+    dict of the AGENTS.md core keys, plus `n_sampled` and the funnel counts so
     a reader can reconstruct every denominator.
     """
     smiles_or_none = canonical_smiles(generated, isomeric=isomeric)
@@ -354,7 +365,7 @@ def compute_core_metrics(
             unique_valid_smiles, max_mols=subsample, seed=seed
         )
         results["internal_diversity"] = diversity["internal_diversity"]
-        # Supporting fields: `CLAUDE.md` requires the subsample size and seed
+        # Supporting fields: `AGENTS.md` requires the subsample size and seed
         # wherever a metric is subsampled, and this is the one metric in the
         # core table that subsamples.
         results["internal_diversity_sample_size"] = diversity["n_molecules"]

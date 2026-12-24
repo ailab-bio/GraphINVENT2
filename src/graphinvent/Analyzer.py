@@ -161,7 +161,7 @@ class Analyzer:
             tb_writer=self.tb_writer, score=model_scores["UC-JSD"]
         )
 
-        # Returned, not just logged: metrics.json needs these under CLAUDE.md's
+        # Returned, not just logged: metrics.json needs these under AGENTS.md's
         # names, and recomputing them there would be a second implementation.
         nll_test = None
         if getattr(self, "test_dataloader", None) is not None:
@@ -339,7 +339,7 @@ class Analyzer:
                         comp_tensor.float().mean().item()
                     )
 
-        # The per-step series goes to TensorBoard, which CLAUDE.md names as the
+        # The per-step series goes to TensorBoard, which AGENTS.md names as the
         # place to watch a run, rather than to logs/generation.log, which is
         # gone. Every scalar in prop_dict is written, not the five
         # properties_to_csv used to forward: internal_diversity, novelty and
@@ -656,6 +656,9 @@ class Analyzer:
 
             for idx, molecular_graph in enumerate(molecular_graphs):
                 mol = molecular_graph.get_molecule()
+                if mol is None:
+                    n_invalid += 1
+                    continue
                 # determine if valid
                 try:
                     rdkit.Chem.SanitizeMol(mol)
@@ -893,11 +896,10 @@ class Analyzer:
 
         # `batch` contains constants.n_samples subgraphs during validation
         for idx, batch in enumerate(dataloader):
-            # for really large dataloaders (like that of the training set), the
-            # line below ensures that the validation NLL is only calculated
-            # until the number of structures analyzed is roughly equivalent to
-            # the number of structures generated, purely for speed
-            if idx * constants.batch_size > n_samples:
+            # Stop once we have evaluated at least `n_samples` subgraphs AND
+            # observed at least one completed molecule (terminal row), so a
+            # small slice never returns NaN purely by shuffle luck.
+            if idx * constants.batch_size > n_samples and n_structures[0] > 0:
                 break
 
             if constants.device != "cpu":
@@ -1026,11 +1028,14 @@ class Analyzer:
 
         for idx, graph in enumerate(molecules):
             mol = graph.get_molecule()
-            try:
-                rdkit.Chem.SanitizeMol(mol)
-                n_valid_pt += int(termination[idx])
-            except (ValueError, RuntimeError):
+            if mol is None:
                 n_invalid += 1
+            else:
+                try:
+                    rdkit.Chem.SanitizeMol(mol)
+                    n_valid_pt += int(termination[idx])
+                except (ValueError, RuntimeError):
+                    n_invalid += 1
 
             nn = graph.n_nodes
             total_nodes += nn
@@ -1170,7 +1175,7 @@ class Analyzer:
         The reference corpora `novelty` is measured against, as one set.
 
         Every training split in the checkpoint's lineage, which is what
-        CLAUDE.md defines novelty over and what `constants.novelty_reference_sets`
+        AGENTS.md defines novelty over and what `constants.novelty_reference_sets`
         resolves. This read `constants.training_set` -- one split -- while
         `src/metrics/_run.py` read the resolved lineage, so the novelty a
         maintainer watched in TensorBoard during a campaign was measured
@@ -1236,14 +1241,14 @@ class Analyzer:
         # src/metrics/: success_rate compared with a strict `>` where the
         # config key reads as "at least", internal diversity subsampled to
         # 1,000 against the specified 10,000, and SA score averaged over valid
-        # rather than unique valid molecules. CLAUDE.md requires exactly one
+        # rather than unique valid molecules. AGENTS.md requires exactly one
         # implementation, so the numbers come from src/metrics/_core.py.
         #
         # Four keys this function used to return are gone rather than ported:
         # success_rate, rediscovery_rate, sa_score_std and
         # internal_diversity_successful. The first is defined in
         # src/metrics/_budget.py and reported in metrics.json, which is where
-        # CLAUDE.md puts it; the other three are not in the specification at
+        # AGENTS.md puts it; the other three are not in the specification at
         # all. Reporting them from here was the duplication.
         core = compute_core_metrics(
             all_smiles,
@@ -1313,7 +1318,7 @@ class Analyzer:
         # only there: a `generate` job, or the budget-capped checkpoint
         # evaluation that sets `include_expensive`. It used to be loaded
         # unconditionally, which made every goal_directed learning step read it
-        # during training. CLAUDE.md holds the split back until the model is
+        # during training. AGENTS.md holds the split back until the model is
         # fixed, because a number computed during training is a choice made
         # during development, and the split stops being held out once read.
         final_evaluation = include_expensive or constants.job_type == "generate"

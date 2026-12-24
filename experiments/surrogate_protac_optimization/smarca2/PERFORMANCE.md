@@ -135,7 +135,7 @@ worse than predicting the training mean, so the pooled surrogate has no
 demonstrated ability to score a target it has not seen. Consequences, because
 this one bears on an experiment that is designed and not yet run:
 
-- `CLAUDE.md` gives POI-grouped CV as the estimate that lets
+- `AGENTS.md` gives POI-grouped CV as the estimate that lets
   `<program>_conditional_esm2` interpret its held-out-target results. The
   estimate now exists and it says the oracle cannot score an unseen target, so
   a held-out-target result cannot be scored through this surrogate. That has to
@@ -194,7 +194,7 @@ baseline, because near analogues sit on both sides of it.
 `experiments/protac_goal_directed/experiment.yaml` names it. Its shipped
 estimator is **refitted on all 241 rows**: with grouped CV in place the
 held-out estimate comes from the folds, so there is nothing left for the
-single split's 20% to do but be withheld from the reward, and `CLAUDE.md`
+single split's 20% to do but be withheld from the reward, and `AGENTS.md`
 specifies an oracle "fitted on all available data". Before 2026-10-26 it was
 fitted on the 194 training rows alone while each fold model saw 80% of all 241,
 so the reward came from a narrower fit than the disagreement reported beside
@@ -210,7 +210,7 @@ was computed against a pickle nobody could regenerate. A large gap between the
 two on optimized molecules, when they agree on held-out real molecules, is
 evidence of exploitation rather than success.
 
-`CLAUDE.md` replaces this pair with **one pooled ensemble** whose fold
+`AGENTS.md` replaces this pair with **one pooled ensemble** whose fold
 disagreement is the detector, which removes the gap there is to read. Half of
 that is now in place: the fold models exist and the oracle reports their
 disagreement. The other half — making the pooled fit the reward — is not done,
@@ -239,7 +239,7 @@ rows in 47 groups, the largest holding 104. Two folds come in at -0.044 and
 clustered on compound, so it does not clear the kill criterion there either.
 
 `dmax.pickle` exists because `fit.sh` fits both endpoints, and it is reported
-here rather than used. `CLAUDE.md` says the two endpoints are "combined,
+here rather than used. `AGENTS.md` says the two endpoints are "combined,
 equally weighted" into one composite reward; on this evidence the Dmax half
 would contribute noise, and the combination rule still names no function. The
 configs declare the pDC50 component alone, which is the right thing to have

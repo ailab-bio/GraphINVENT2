@@ -31,7 +31,7 @@ from a single patent. AR appears in the paper as the documented data-poor case.
 ## Jobs
 
 Five target campaigns, each three seeds, each followed by its own sampler.
-SMARCA2, AR and KRAS are the panel CLAUDE.md's design names; BCL2L1 and PARP1
+SMARCA2, AR and KRAS are the panel AGENTS.md's design names; BCL2L1 and PARP1
 were added 2026-11-15. Ordered by within-target R², which is the column that
 governs a fixed-POI campaign:
 
@@ -73,7 +73,7 @@ and not a new fit. A POI the fit never saw is refused rather than defaulted.
 `data/surrogates/target_symbol_map.tsv`. There is no separate BCL-xL campaign to add.
 
 **Read PARP1's n before reading its result.** Twelve labelled compounds is the same regime as
-CK1α's ten, which CLAUDE.md says cannot support a per-target error estimate. Its within-target
+CK1α's ten, which AGENTS.md says cannot support a per-target error estimate. Its within-target
 R² is positive (+0.170, RMSE 0.240 against a label SD of 0.263), so it is not a failed fit, but
 the margin is 0.023 log units. Treat it as exploratory and never quote it beside SMARCA2
 without the n.

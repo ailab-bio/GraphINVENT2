@@ -92,5 +92,5 @@ SD of 3.160 on the pDC50 arm says so.
 ## What would change this
 
 More labeled glue compounds, which is what MolGlue-DB is for and why
-`CLAUDE.md` lists it as blocked. Nothing in the modeling is the limiting
+`AGENTS.md` lists it as blocked. Nothing in the modeling is the limiting
 factor here.

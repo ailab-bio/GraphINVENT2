@@ -357,7 +357,7 @@ def install_stop_on_signal() -> None:
     no final agent, no `metrics.json`, and for a budget-capped campaign no
     record of the spend, since all of those are written after the loop.
 
-    CLAUDE.md's walltimes are CPU extrapolations applied to GPU runs, so being
+    AGENTS.md's walltimes are CPU extrapolations applied to GPU runs, so being
     wrong about one is expected rather than exceptional; this makes being wrong
     cost the time since the last step instead of the whole allocation.
 
@@ -393,6 +393,57 @@ def stop_requested() -> bool:
 def stop_signal_name() -> str:
     """The name of the signal that asked for the stop, for the log line."""
     return signal.Signals(_stop_signal[0]).name if _stop_signal else "none"
+
+
+def apply_chirality(molecule: "rdkit.Chem.Mol", desired_cip: dict) -> None:
+    """
+    Restore R/S stereochemistry recorded while decoding atom features.
+
+    A CIP code depends on the neighbor ordering and on the configurations of
+    coupled stereocenters, so it cannot be written directly onto an isolated
+    atom. Each desired center is initialized to ``CHI_TETRAHEDRAL_CW``, CIP
+    codes are assigned, and mismatched centers are flipped iteratively until
+    every center matches or no further flips occur (handling interdependent
+    stereocenters where flipping one center changes a neighbor's CIP priority).
+
+    Shared by ``MolecularGraph.graph_to_mol`` and ``GraphGenerator.graph_to_graph``
+    so there is one implementation rather than two that can drift.
+    """
+    from rdkit.Chem import ChiralType
+
+    centers = {
+        idx: code
+        for idx, code in desired_cip.items()
+        if code in ("R", "S") and idx < molecule.GetNumAtoms()
+    }
+    if not centers:
+        return
+
+    try:
+        rdkit.Chem.SanitizeMol(molecule)
+    except (ValueError, RuntimeError):
+        return  # too malformed for stereochemistry to be meaningful
+
+    for idx in centers:
+        molecule.GetAtomWithIdx(idx).SetChiralTag(ChiralType.CHI_TETRAHEDRAL_CW)
+    rdkit.Chem.AssignStereochemistry(molecule, cleanIt=True, force=True)
+
+    max_passes = min(len(centers) + 2, 10)
+    for _ in range(max_passes):
+        flipped = False
+        for idx, code in centers.items():
+            atom = molecule.GetAtomWithIdx(idx)
+            if atom.GetPropsAsDict().get("_CIPCode") != code:
+                current = atom.GetChiralTag()
+                atom.SetChiralTag(
+                    ChiralType.CHI_TETRAHEDRAL_CCW
+                    if current == ChiralType.CHI_TETRAHEDRAL_CW
+                    else ChiralType.CHI_TETRAHEDRAL_CW
+                )
+                flipped = True
+        if not flipped:
+            break
+        rdkit.Chem.AssignStereochemistry(molecule, cleanIt=True, force=True)
 
 
 def orient_dative_bond(
@@ -478,7 +529,7 @@ def _build_run_info(device: str | None = None) -> dict:
     `device` is the device the job was *configured* to use. It is recorded
     separately from the hardware description because the two differ: a job
     pinned to `device: cpu` on a GPU node would otherwise be recorded against
-    the GPU's name, and CLAUDE.md requires the device attribution beside
+    the GPU's name, and AGENTS.md requires the device attribution beside
     `train_wall_clock_s` to be trustworthy.
     """
     hardware = "cpu"
@@ -520,7 +571,7 @@ def _split_notes() -> dict:
     No `try`/`except` around the import. `LAST_SPLIT_NOTES` is a plain module
     global, so there is nothing here that legitimately fails -- and this is the
     only path by which `n_without_warhead_scaffold` reaches
-    `preprocessing.yaml`. CLAUDE.md states the no-shared-warhead guarantee
+    `preprocessing.yaml`. AGENTS.md states the no-shared-warhead guarantee
     "over the molecules that yielded one", so swallowing an import error left
     the recorded split asserting that guarantee with its denominator missing.
     """
@@ -758,7 +809,12 @@ def write_training_status(
                     f"avg_valid_loss, model_score\n"
                 )
     else:  # append to existing file
-        if constants.job_type in ("unconditional", "conditional", "goal_directed"):
+        if constants.job_type in (
+            "unconditional",
+            "transfer",
+            "conditional",
+            "goal_directed",
+        ):
             if score is None:
                 with open(convergence_path, "a") as output_file:
                     if is_rl:

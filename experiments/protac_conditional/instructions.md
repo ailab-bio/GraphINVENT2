@@ -9,7 +9,7 @@ the requested target, beyond what a nearest-neighbor retrieval lookup achieves.
 
 ## The panel: SMARCA2, AR, KRAS
 
-CLAUDE.md's settled trio, and the same three the goal-directed campaigns and the pooled pDC50 surrogate use, so a
+AGENTS.md's settled trio, and the same three the goal-directed campaigns and the pooled pDC50 surrogate use, so a
 conditional class and a reward target name the same molecules. Measured on the rebuilt corpus of 2026-12-13,
 unique flat canonical molecules per class:
 
@@ -55,7 +55,7 @@ chemotypes, which a model cannot pass by memorizing one warhead family. Report t
 
 `generate_panel` (plus `_seed2`, `_seed3`) is the job that produces this experiment's reported numbers.
 It samples with `sample_conditions: all_classes`, which cycles the one-hot across batches, and so is the
-only job that can produce the macro-averaged categorical metrics CLAUDE.md defines. The per-class
+only job that can produce the macro-averaged categorical metrics AGENTS.md defines. The per-class
 `generate_<class>` jobs remain for their `_<class>` breakdown; `categorical_block` refuses to emit a bare
 macro-average name from a job that sampled one class, because a one-class value under the panel's name is
 not the panel's number.

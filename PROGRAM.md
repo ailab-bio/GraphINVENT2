@@ -3,8 +3,8 @@
 One table per question, across all five programs plus the benchmark: what each
 one trains on, what it optimizes, and what number is the result.
 
-This is a **reference index**, not a specification. `CLAUDE.md` is the
-specification and wins on any disagreement; `CLAUDE.md` § Status is the
+This is a **reference index**, not a specification. `AGENTS.md` is the
+specification and wins on any disagreement; `AGENTS.md` § Status is the
 authority on what exists versus what is merely designed. Several rows below
 describe experiments whose corpus or oracle is not on disk, and those rows say
 so.
@@ -89,7 +89,7 @@ fabricated number is worse than an absent one.
 
 | | PROTAC | molecular glue | battery | surfactant | coordination cage |
 |---|---|---|---|---|---|
-| **prior** | `protac_prior` — `zinc250k` @ **150** | `prior_small` — `zinc250k` @ 75 | `prior_small` (shared) | `prior_small` (shared) | `cage_prior` — `zinc250k` @ 440 |
+| **prior** | `prior_medium` — `zinc250k` @ **150** | `prior_small` — `zinc250k` @ 75 | `prior_small` (shared) | `prior_small` (shared) | `prior_large` — `zinc250k` @ 440 |
 | **fine-tuning set** | `tpddb_protac_combined` — **1,326,504** molecules: 23,276 real degraders **plus** 1,303,228 enumerated recombinations, merged and deduplicated | `tpddb_glue`, **5,523** | `battslm`, 115,714 | Richard's cleaned SurfPro + SurfPro2 *(pending)* | `cage_organic` 6,018, then `cage_moc` *(pending)* |
 | **base : task ratio** | **0.19 : 1** — the task corpus is now larger than the prior's | 45.2 : 1 | 2.2 : 1 | unknown | 41.5 : 1 |
 | **`max_n_nodes`** | **150** | 75 | **75** (was 16; set by the shared prior) | **75** (same) | 440 |
@@ -106,7 +106,7 @@ tasks — `drd2`, `jnk3`, `gsk3b`, `sitagliptin_mpo`, `deco_hop` — from
 
 **Every program now has a transfer experiment**, which is new as of 2026-12-15:
 battery and surfactant gained one because their corpus stopped being their
-prior's, and cage's `cage_prior` corpus became `cage_transfer`. In all five the
+prior's, and cage's `prior_large` corpus became `cage_transfer`. In all five the
 two arms are `transfer_arm` and `scratch_control`, and both are always run
 because the comparison between them is the claim. For battery and surfactant
 the `scratch_control` is *literally the job the prior used to be*, so the
@@ -199,8 +199,8 @@ checkpoint cannot serve two caps:
 | prior | experiment | `dataset_dir` | `max_n_nodes` | serves | transfers onto |
 |---|---|---|---|---|---|
 | small | `prior_small` | `zinc250k_n75` | **75** | molecular glue, surfactant, battery, the benchmark | `tpddb_glue`; Richard's cleaned SurfPro + SurfPro2; Batt-SLM |
-| medium | `protac_prior` | `zinc250k_n150` | **150** | PROTAC | `tpddb_protac_combined` |
-| large | `cage_prior` | `zinc250k_n440` | **440** | coordination cage | `cage_organic`, then `cage_moc` |
+| medium | `prior_medium` | `zinc250k_n150` | **150** | PROTAC | `tpddb_protac_combined` |
+| large | `prior_large` | `zinc250k_n440` | **440** | coordination cage | `cage_organic`, then `cage_moc` |
 
 **Three `dataset_dir`s for one corpus file.** The corpus lives once, at
 `data/datasets/zinc250k/zinc250k.smi`; each prior names it as `smiles_file` and
@@ -225,9 +225,9 @@ or without it. The list is still right for the first reason -- one derived
 vocabulary across the prior and every task corpus -- and the scan is what
 establishes which elements and charges are in it rather than assuming. Whether
 the surfactant corpus widens that vocabulary, and so whether D1 is blocked on it,
-is an open question; `CLAUDE.md` § "The surfactant program" carries it.
+is an open question; `AGENTS.md` § "The surfactant program" carries it.
 
-This replaces five per-program priors. `CLAUDE.md` § "The prior structure"
+This replaces five per-program priors. `AGENTS.md` § "The prior structure"
 carries the same decision — that section was titled "The five program priors are
 never shared with each other" and said the opposite of this one until
 2026-12-15. It also supersedes the claim that battery and surfactant have no
@@ -292,7 +292,7 @@ trains on ZINC250k alone and Batt-SLM and the surfactants enter only at transfer
    — and *what they are duplicates of is not separated by this build*. They are
    either repeats within the library's own train/validation/test members or
    genuine real-synthetic overlap, and the two have different meanings:
-   `CLAUDE.md` has long asserted the corpora are "disjoint at the molecule
+   `AGENTS.md` has long asserted the corpora are "disjoint at the molecule
    level" because the generator drops any recombination identical to a real
    degrader, and that assertion is **untested against this release**.
    Distinguishing them costs one more full canonicalization pass over the
@@ -304,7 +304,7 @@ trains on ZINC250k alone and Batt-SLM and the surfactants enter only at transfer
    decomposes the whole corpus to group it, and the corpus is now 1.3M molecules
    rather than 23,276 — tens of hours even through the interpreter pool, cached
    under `tools/splitter-cache/` and keyed by splitter model. That cost used to
-   belong to `protac_prior` and has moved to `protac_transfer` with the library.
+   belong to `prior_medium` and has moved to `protac_transfer` with the library.
 
 3. **Battery's reproduction fidelity is preserved as the control, not lost.**
    The source work trains its prior directly on Batt-SLM with no transfer stage
@@ -337,14 +337,14 @@ configuration defect. 192 tests pass and `check-manuscript.py` passes 32 of 32.
 What changed on disk:
 
 - `mg_prior` → **`prior_small`**, the only prior renamed, because it is the only
-  one serving more than its own program. `protac_prior` and `cage_prior` keep
+  one serving more than its own program. `prior_medium` and `prior_large` keep
   their names: each serves exactly one program, so the name is still accurate.
-- `protac_prior` and `cage_prior` repointed from `protac_enumerated` and
+- `prior_medium` and `prior_large` repointed from `protac_enumerated` and
   `cage_organic` to `zinc250k_n150` and `zinc250k_n440`. Both switched to
   `bifunctional: false`, `triage_stack: drug_like` and a ZINC `property_window`,
-  because their corpus is now drug-like — `protac_prior` also moved from
+  because their corpus is now drug-like — `prior_medium` also moved from
   `warhead_scaffold` to `scaffold`, since ZINC250k has no warheads to decompose.
-- `cage_prior`'s corpus and both of its arms became **`cage_transfer`**; the job
+- `prior_large`'s corpus and both of its arms became **`cage_transfer`**; the job
   that was `prior_cages` is now its `scratch_control`.
 - `battery_prior` and `surfactant_prior` became **`battery_transfer`** and
   **`surfactant_transfer`** the same way, each gaining a `transfer_arm` beside

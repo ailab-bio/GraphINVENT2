@@ -71,3 +71,8 @@ slurm:
 # it is inside this one.
 extra_dataset:
   - data/datasets/zinc250k/zinc250k.smi
+  - data/datasets/tpddb_protac/tpddb_protac.smi
+  - data/datasets/tpddb_glue/tpddb_glue.smi
+  - data/datasets/battslm/battslm.smi
+  - data/datasets/surfactant/surfactant.smi
+  - data/datasets/cage_organic/cage_organic.smi

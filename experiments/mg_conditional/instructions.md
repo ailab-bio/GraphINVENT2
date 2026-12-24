@@ -9,7 +9,7 @@ in on purpose.
 
 ## The panel: GSPT1, VAV1, CK1-alpha, and two of the three are thin
 
-CLAUDE.md's settled trio, replacing the IKZF / GSPT1 / RBM39 panel on 2026-12-13 so that a conditional class and
+AGENTS.md's settled trio, replacing the IKZF / GSPT1 / RBM39 panel on 2026-12-13 so that a conditional class and
 a surrogate label set name the same target. The column is `is_csnk1a1` and not `is_ck1a`, because that is the
 canonical symbol `data/surrogates/target_symbol_map.tsv` resolves CK1-alpha onto. Measured on the rebuilt corpus,
 unique flat canonical molecules per class:
@@ -67,7 +67,7 @@ all** with either, which is what makes it the control.
    exists so that a per-class conditional *result* rests on enough molecules. The control's job is the opposite:
    to fail loudly if the mechanism is broken. That needs separability, not count, and VAV1 is the most separable
    class in the panel on both measures above. Note also that the floor itself is a stated convention in
-   `CLAUDE.md` and is nowhere derived, so it is not a threshold an exception violates so much as a default.
+   `AGENTS.md` and is nowhere derived, so it is not a threshold an exception violates so much as a default.
 2. **Dropping it would cost the panel its only control.** All three classes are cereblon — 2,426, 997 and 203
    annotated records, no other ligase for any of them — so a replacement control cannot come from a different
    recruitment mechanism, the way the superseded RBM39 class did. It would have to come from chemistry, and VAV1

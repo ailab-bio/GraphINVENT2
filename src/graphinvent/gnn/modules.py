@@ -146,7 +146,7 @@ class ActionProbReadout(torch.nn.Module):
     The action probabilities encodes, for each graph, the probability of every possible next
     construction step:
 
-      f_add[v, atom_type, charge, n_imp_H, bond_type]
+      f_add[v, atom_type, charge, n_imp_H, (chirality,) bond_type]
           Probability of adding a new atom of a given type and bonding it to
           existing node v.
 
@@ -157,30 +157,40 @@ class ActionProbReadout(torch.nn.Module):
       f_term  (scalar)
           Probability of terminating the graph (declaring it complete).
 
-    The readout uses a two-tier MLP architecture:
-      Tier 1 (per-node):  fAddNet1 and fConnNet1 map each node's hidden state
-                          to preliminary per-node action probabilities components.
-      Tier 2 (per-graph): fAddNet2, fConnNet2, fTermNet2 refine the flattened
-                          tier-1 outputs by also conditioning on the global
-                          graph embedding from `AttentionReadout`.
+    The readout is **node-equivariant** across atom slots:
+      Tier 1 (per-node):  ``fAddNet1`` and ``fConnNet1`` transform each node's
+                          hidden state into a per-node representation.
+      Tier 2 (per-node, graph-conditioned): ``fAddNet2`` and ``fConnNet2`` score
+                          each node independently from ``[tier1_v, graph_emb]``
+                          with weights shared across all node positions, and
+                          ``fTermNet2`` predicts the termination logit from
+                          ``graph_emb`` alone.
+
+    Sharing weights across node slots removes the ``O(max_n_nodes * |A|)``
+    parameter blow-up of the original flattened readout, avoids suppressing
+    unused high-index slots during pretraining on smaller molecules, and allows
+    the same checkpoint weights to transfer directly across datasets with
+    different ``max_n_nodes``.  Masking padding slots to ``big_negative`` makes
+    the softmax distribution over valid actions invariant to ``max_n_nodes``.
 
     No activation is applied to the final output; callers are responsible for
     applying softmax (during training/loss) or sampling (during generation).
 
     Args:
-        f_add_elems:   Number of elements in f_add per node
-                       (= atom_types × charges × imp_H × bond_types).
-        f_conn_elems:  Number of elements in f_conn per node (= bond_types).
-        f_term_elems:  Always 1.
-        mlp1_depth:    Depth of tier-1 MLPs.
+        f_add_elems:      Number of elements in f_add per node
+                          (= atom_types × charges × imp_H [× chirality] × bond_types).
+        f_conn_elems:     Number of elements in f_conn per node (= bond_types).
+        f_term_elems:     Always 1.
+        mlp1_depth:       Depth of tier-1 MLPs.
         mlp1_dropout_p:   Dropout for tier-1 MLPs.
         mlp1_hidden_dim:  Width of tier-1 MLPs.
-        mlp2_depth:    Depth of tier-2 MLPs.
+        mlp2_depth:       Depth of tier-2 MLPs.
         mlp2_dropout_p:   Dropout for tier-2 MLPs.
         mlp2_hidden_dim:  Width of tier-2 MLPs.
         graph_emb_size:   Dimension of the graph-level embedding.
-        max_n_nodes:      Maximum number of nodes in any graph.
         node_emb_size:    Dimension of each node's hidden state.
+        big_negative:     Large negative constant used to mask padding slots
+                          before softmax.
     """
 
     def __init__(
@@ -195,36 +205,41 @@ class ActionProbReadout(torch.nn.Module):
         mlp2_dropout_p: float,
         mlp2_hidden_dim: int,
         graph_emb_size: int,
-        max_n_nodes: int,
         node_emb_size: int,
+        big_negative: float = -1e6,
     ) -> None:
         super().__init__()
 
-        # Tier 1 — per-node preliminary distributions
+        self.big_negative = big_negative
+
+        # Tier 1 — per-node representation
         self.fAddNet1 = MLP(
             in_features=node_emb_size,
             hidden_layer_sizes=[mlp1_hidden_dim] * mlp1_depth,
-            out_features=f_add_elems,
+            out_features=mlp1_hidden_dim,
             dropout_p=mlp1_dropout_p,
         )
         self.fConnNet1 = MLP(
             in_features=node_emb_size,
             hidden_layer_sizes=[mlp1_hidden_dim] * mlp1_depth,
-            out_features=f_conn_elems,
+            out_features=mlp1_hidden_dim,
             dropout_p=mlp1_dropout_p,
         )
 
-        # Tier 2 — graph-conditioned final distributions
+        # Tier 2 — node-equivariant, graph-conditioned action logits.
+        # `graph_embedding_batch` is concatenated LAST so that in a conditional
+        # warm start the trailing `condition_embedding_dim` columns of
+        # `seq.0.weight` remain the condition pathway.
         self.fAddNet2 = MLP(
-            in_features=(max_n_nodes * f_add_elems + graph_emb_size),
+            in_features=mlp1_hidden_dim + graph_emb_size,
             hidden_layer_sizes=[mlp2_hidden_dim] * mlp2_depth,
-            out_features=f_add_elems * max_n_nodes,
+            out_features=f_add_elems,
             dropout_p=mlp2_dropout_p,
         )
         self.fConnNet2 = MLP(
-            in_features=(max_n_nodes * f_conn_elems + graph_emb_size),
+            in_features=mlp1_hidden_dim + graph_emb_size,
             hidden_layer_sizes=[mlp2_hidden_dim] * mlp2_depth,
-            out_features=f_conn_elems * max_n_nodes,
+            out_features=f_conn_elems,
             dropout_p=mlp2_dropout_p,
         )
         self.fTermNet2 = MLP(
@@ -235,31 +250,52 @@ class ActionProbReadout(torch.nn.Module):
         )
 
     def forward(
-        self, node_level_output: torch.Tensor, graph_embedding_batch: torch.Tensor
+        self,
+        node_level_output: torch.Tensor,
+        graph_embedding_batch: torch.Tensor,
+        node_mask: torch.Tensor,
     ) -> torch.Tensor:
         """
         Args:
-            node_level_output:    Hidden states for all nodes in the batch.
-                                  Shape: (batch, max_n_nodes, hidden_node_features)
+            node_level_output:     Hidden states for all nodes in the batch.
+                                   Shape: (batch, max_n_nodes, hidden_node_features)
             graph_embedding_batch: Graph-level embeddings from AttentionReadout.
-                                  Shape: (batch, graph_emb_size)
+                                   Shape: (batch, graph_emb_size)
+            node_mask:             Boolean mask; True for real nodes, False for padding.
+                                   Shape: (batch, max_n_nodes)
 
         Returns:
             Flat, unnormalised action probabilities logits.
-            Shape: (batch, len_f_add + len_f_conn + 1)
+            Shape: (batch, max_n_nodes * f_add_elems + max_n_nodes * f_conn_elems + 1)
         """
-        # Tier-1: per-node preliminary f_add and f_conn
-        f_add_1 = self.fAddNet1(node_level_output)
-        f_conn_1 = self.fConnNet1(node_level_output)
+        batch_sz, max_n_nodes, _ = node_level_output.shape
 
-        # Flatten (batch, nodes, features) → (batch, nodes * features)
-        f_add_1 = f_add_1.view(f_add_1.size(0), f_add_1.size(1) * f_add_1.size(2))
-        f_conn_1 = f_conn_1.view(f_conn_1.size(0), f_conn_1.size(1) * f_conn_1.size(2))
+        # Tier-1: per-node representations (SELU separates the bare output
+        # linear layer of tier 1 from the input linear layer of tier 2).
+        f_add_1 = torch.nn.functional.selu(self.fAddNet1(node_level_output))
+        f_conn_1 = torch.nn.functional.selu(self.fConnNet1(node_level_output))
 
-        # Tier-2: condition on graph embedding to produce final action probabilities components
-        f_add_2 = self.fAddNet2(torch.cat((f_add_1, graph_embedding_batch), dim=1))
-        f_conn_2 = self.fConnNet2(torch.cat((f_conn_1, graph_embedding_batch), dim=1))
+        # Broadcast graph embedding to every node slot and score per node.
+        graph_emb_expanded = graph_embedding_batch.unsqueeze(1).expand(
+            batch_sz, max_n_nodes, -1
+        )
+        f_add_2 = self.fAddNet2(torch.cat((f_add_1, graph_emb_expanded), dim=-1))
+        f_conn_2 = self.fConnNet2(torch.cat((f_conn_1, graph_emb_expanded), dim=-1))
         f_term_2 = self.fTermNet2(graph_embedding_batch)
 
+        # Mask padding slots so the softmax distribution over valid actions is
+        # invariant to `max_n_nodes`. On an empty graph (n_nodes == 0), slot 0
+        # is the unique add target by construction (first atom placement).
+        valid_add = node_mask.clone()
+        empty = ~node_mask.any(dim=1)
+        if empty.any():
+            valid_add[empty, 0] = True
+        f_add_2 = f_add_2.masked_fill(~valid_add.unsqueeze(-1), self.big_negative)
+        f_conn_2 = f_conn_2.masked_fill(~node_mask.unsqueeze(-1), self.big_negative)
+
+        # Flatten (batch, max_n_nodes, elems) → (batch, max_n_nodes * elems)
+        f_add_flat = f_add_2.reshape(batch_sz, -1)
+        f_conn_flat = f_conn_2.reshape(batch_sz, -1)
+
         # Concatenate: [f_add | f_conn | f_term]
-        return torch.cat((f_add_2, f_conn_2, f_term_2), dim=1)
+        return torch.cat((f_add_flat, f_conn_flat, f_term_2), dim=1)

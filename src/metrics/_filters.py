@@ -1,7 +1,7 @@
 """
 Structural-alert and property-window filters.
 
-`filter_pass_rate` is MCF and PAINS only, which is what CLAUDE.md defines.
+`filter_pass_rate` is MCF and PAINS only, which is what AGENTS.md defines.
 MOSES's own `get_all_metrics` filter additionally requires every atom to be in
 an allowed element set and the molecule to be a single fragment; we deliberately
 do not include those two, so our number is not MOSES's number and should not be
@@ -118,7 +118,7 @@ def passes_ro5(mol) -> bool:
 def compute_filter_metrics(unique_valid_smiles: list) -> tuple:
     """
     `filter_pass_rate` and `Ro5_pass_rate` over the unique valid molecules,
-    which is the denominator CLAUDE.md gives both.
+    which is the denominator AGENTS.md gives both.
 
     Returns (metrics, unavailable) so the caller can record why a metric is
     null rather than guessing.
@@ -252,7 +252,7 @@ TRIAGE_STAGES = {
     # of the real Batt-SLM corpus: median SA 3.44, and `sa_score < 4.5` passes
     # 91.87%, so it rejects 8.13% of molecules that were actually selected as
     # solvents. That is close to the 93.93% it passes on drug-like ZINC, which
-    # is the matched-permissiveness figure CLAUDE.md quotes.
+    # is the matched-permissiveness figure AGENTS.md quotes.
     #
     # It runs SECOND rather than in the published position after permittivity,
     # because permittivity is not computable here and a stack stops at its first
@@ -296,29 +296,49 @@ TRIAGE_STAGES = {
     ),
 }
 
-# The one surfactant stage that cannot be computed, and why. It is raised rather
-# than skipped, for the reason the battery blockers are: a surfactant
-# `_filtered` number must be a categorized null and never a number produced by
-# the drug-like stack.
-#
-# amphiphilicity is the DEFINING property of a surfactant and the repository has
-# no criterion for it. Writing one means fixing two numbers -- how long an
-# apolar chain has to be, and which head groups count -- and both are the
-# maintainer's scientific choice rather than something to infer. The shape of
-# what is needed: a minimum contiguous apolar chain length, and a list of polar
-# head-group SMARTS covering at least the anionic (sulfate, sulfonate,
-# carboxylate, phosphate), cationic (quaternary ammonium) and nonionic
-# (oligo-ethoxylate, polyol) families, since the in-house corpus is expected to
-# span all three. Once those are declared this becomes a few lines here and the
-# entry below is deleted.
-_SURFACTANT_STAGE_BLOCKERS = {
-    "amphiphilicity": (
-        "the gate needs a declared minimum apolar chain length and a declared "
-        "set of polar head-group SMARTS; neither is in this repository, and "
-        "choosing them is a scientific decision rather than an implementation "
-        "detail"
-    ),
-}
+# Surfactant amphiphilicity gate: requires BOTH an apolar tail (at least six
+# contiguous acyclic sp3 carbons, or a C4+ perfluoroalkyl chain) AND a polar
+# headgroup spanning anionic (sulfate, sulfonate, carboxylate, phosphate),
+# cationic (quaternary/protonated ammonium, pyridinium, imidazolium),
+# zwitterionic (betaine/amine oxide), and nonionic (oligo-ethoxylate, polyol,
+# alkanolamide) surfactant families.
+_SURFACTANT_TAIL_SMARTS = (
+    "[CX4;R0][CX4;R0][CX4;R0][CX4;R0][CX4;R0][CX4;R0]",
+    "[CX4;R0](F)(F)[CX4;R0](F)(F)[CX4;R0](F)(F)[CX4;R0](F)(F)",
+)
+_SURFACTANT_HEAD_SMARTS = (
+    # Anionic: sulfate, sulfonate, carboxylate, phosphate/phosphonate
+    "[SX4](=[OX1])(=[OX1])([OX2,OX1-])",
+    "[CX3](=[OX1])[OX2H1,OX1-]",
+    "[PX4](=[OX1])([OX2,OX1-])([OX2,OX1-])",
+    # Cationic / zwitterionic: quaternary or protonated N, amine oxide
+    "[NX4+;!$([N+](=O)[O-])]",
+    "[nX3+]",
+    "[NX4+]([OX1-])",
+    # Nonionic: oligo-ethoxylate, vicinal polyol/sugar, amide/alkanolamide
+    "[OX2][CX4][CX4][OX2]",
+    "[OX2H][CX4][CX4][OX2H]",
+    "[CX3](=[OX1])[NX3]",
+)
+_SURFACTANT_TAIL_PATTERNS = None
+_SURFACTANT_HEAD_PATTERNS = None
+
+
+def _is_amphiphilic(mol) -> bool:
+    """True when `mol` carries both an apolar tail and a polar headgroup."""
+    global _SURFACTANT_TAIL_PATTERNS, _SURFACTANT_HEAD_PATTERNS
+    from rdkit import Chem
+
+    if _SURFACTANT_TAIL_PATTERNS is None:
+        _SURFACTANT_TAIL_PATTERNS = [
+            Chem.MolFromSmarts(s) for s in _SURFACTANT_TAIL_SMARTS
+        ]
+        _SURFACTANT_HEAD_PATTERNS = [
+            Chem.MolFromSmarts(s) for s in _SURFACTANT_HEAD_SMARTS
+        ]
+    has_tail = any(mol.HasSubstructMatch(p) for p in _SURFACTANT_TAIL_PATTERNS if p)
+    has_head = any(mol.HasSubstructMatch(p) for p in _SURFACTANT_HEAD_PATTERNS if p)
+    return has_tail and has_head
 
 # The two battery property stages that cannot be computed, and why. They are
 # raised rather than skipped, so a battery `_filtered` number is a categorized
@@ -403,7 +423,7 @@ class MissingStage(RuntimeError):
     The battery stack scans the whole sample for fluorine and then raises, so
     without this the one battery stage that is implemented reported nothing and
     the scan -- up to 60,000 molecules parsed, at `battery_goal_directed`'s
-    sample size -- was spent for nothing. It is also where CLAUDE.md's "the
+    sample size -- was spent for nothing. It is also where AGENTS.md's "the
     battery triage stack's stage rates are not emitted" was true.
     """
 
@@ -570,10 +590,9 @@ def triage(
             rates,
         )
     elif stack == "surfactant":
-        # The one computable stage, and it is whole-molecule SA score: a
-        # surfactant is a head group on an alkyl chain, so SA behaves here the
-        # way it does on a drug-like molecule and none of the reasons the
-        # bifunctional and cage stacks move the gate apply.
+        # Whole-molecule SA score, then structural amphiphilicity (apolar tail
+        # + polar headgroup). No MCF/PAINS alerts because a surfactant is not a
+        # mammalian drug candidate.
         reached = len(kept)
         survivors = []
         for smi in kept:
@@ -582,18 +601,13 @@ def triage(
                 survivors.append(smi)
         kept = record("synthesizability", survivors, reached)
 
-        blocked = "; ".join(
-            f"{stage}: {reason}"
-            for stage, reason in _SURFACTANT_STAGE_BLOCKERS.items()
-        )
-        raise MissingStage(
-            "the surfactant triage stack stops after synthesizability, because "
-            f"{len(_SURFACTANT_STAGE_BLOCKERS)} of its stages is not "
-            f"implemented -- {blocked}. Every surfactant `_filtered` metric is "
-            "null until it is, rather than a number produced by the drug-like "
-            "stack, which would gate a detergent on MCF and PAINS.",
-            rates,
-        )
+        reached = len(kept)
+        survivors = []
+        for smi in kept:
+            mol = Chem.MolFromSmiles(smi)
+            if mol is not None and _is_amphiphilic(mol):
+                survivors.append(smi)
+        kept = record("amphiphilicity", survivors, reached)
     else:
         reached = len(kept)
         survivors = []

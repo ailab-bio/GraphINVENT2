@@ -37,7 +37,12 @@ import numpy as np
 from rdkit import Chem, RDLogger
 from rdkit.Chem import rdFingerprintGenerator
 from rdkit.Chem.Scaffolds import MurckoScaffold
-from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
+from sklearn.ensemble import (
+    ExtraTreesClassifier,
+    ExtraTreesRegressor,
+    RandomForestClassifier,
+    RandomForestRegressor,
+)
 from sklearn.metrics import (
     mean_absolute_error,
     r2_score,
@@ -690,6 +695,7 @@ def run_grouped_cv(
     is_classification: bool,
     model_cls,
     r2_ceiling,
+    eval_mask=None,
 ):
     """
     Grouped k-fold, reported with what it estimates and kept as an ensemble.
@@ -766,23 +772,39 @@ def run_grouped_cv(
                 f"split, so it holds out nothing: {sorted(leaked)[:5]}. That is "
                 "a bug in the grouping, not a result."
             )
+        # When `--augment-unspecified` duplicated training rows, evaluate the
+        # held-out fold on ONE row per original measurement -- the `unspecified`
+        # inference view -- so metrics reflect actual RL inference without
+        # double-counting molecules or mixing cell-line-known rows into the score.
+        eval_test_idx = (
+            np.asarray([i for i in test_idx if eval_mask[i]], dtype=int)
+            if eval_mask is not None
+            else test_idx
+        )
+        eval_train_idx = (
+            np.asarray([i for i in train_idx if eval_mask[i]], dtype=int)
+            if eval_mask is not None
+            else train_idx
+        )
         if is_classification:
-            probabilities = fold.predict_proba(features[test_idx])[:, 1]
+            probabilities = fold.predict_proba(features[eval_test_idx])[:, 1]
             auc = (
-                float(roc_auc_score(labels[test_idx], probabilities))
-                if len(set(labels[test_idx])) > 1
+                float(roc_auc_score(labels[eval_test_idx], probabilities))
+                if len(set(labels[eval_test_idx])) > 1
                 else float("nan")
             )
-            out_of_fold[test_idx] = probabilities
-            report = {"n": int(len(test_idx)), "roc_auc": auc}
+            out_of_fold[eval_test_idx] = probabilities
+            report = {"n": int(len(eval_test_idx)), "roc_auc": auc}
             print(
                 f"  fold {number}: n={report['n']:5d}  ROC-AUC {auc:.3f}  "
                 f"({len(held_out)} groups held out)",
                 flush=True,
             )
         else:
-            predictions = fold.predict(features[test_idx])
-            report = regression_report(labels[test_idx], predictions, labels[train_idx])
+            predictions = fold.predict(features[eval_test_idx])
+            report = regression_report(
+                labels[eval_test_idx], predictions, labels[eval_train_idx]
+            )
             print(
                 f"  fold {number}: n={report['n']:5d}  RMSE {report['rmse']:.3f} "
                 f"(baseline {report['rmse_baseline']:.3f})  "
@@ -791,7 +813,7 @@ def run_grouped_cv(
                 f"({len(held_out)} groups held out)",
                 flush=True,
             )
-            for i, prediction in zip(test_idx, predictions):
+            for i, prediction in zip(eval_test_idx, predictions):
                 per_group[str(extras.get(args.group_column, keys)[i])].append(
                     (float(labels[i]), float(prediction))
                 )
@@ -918,7 +940,7 @@ def run_grouped_cv(
                 summary["fraction_of_achievable"] = float(fraction)
 
         # Per-TARGET performance, because a pooled R^2 can look healthy while
-        # one target sits at zero -- CLAUDE.md asks for this alongside the
+        # one target sits at zero -- AGENTS.md asks for this alongside the
         # overall number, and it matters MOST for the warhead-scaffold scheme,
         # which is the one the reward runs under. The condition is whether
         # there is a target column to key on, not which scheme is in use: with
@@ -1019,6 +1041,14 @@ def main() -> int:
     )
     parser.add_argument("--n-bits", type=int, default=2048)
     parser.add_argument("--n-estimators", type=int, default=200)
+    parser.add_argument(
+        "--model-type",
+        choices=("rf", "et"),
+        default="rf",
+        help="Tree ensemble family: 'rf' (RandomForest, default for optimization "
+        "surrogates) or 'et' (ExtraTrees, used for independent evaluation "
+        "surrogates so optimization and evaluation use distinct learners).",
+    )
     parser.add_argument(
         "--split",
         choices=["scaffold", "warhead_scaffold", "random"],
@@ -1130,16 +1160,16 @@ def main() -> int:
 
     # Augmentation, before featurization and before the vocabulary is built, so
     # 'unspecified' becomes a real column of the indicator block rather than an
-    # unseen token at inference. `augmented` marks the copies: they are the
-    # Same measurement read a second way, not a second measurement, so the
-    # label-noise floor must not count a row against its own copy as replicate
-    # agreement -- that would drive the apparent assay noise to zero and the
-    # apparent R^2 ceiling to one.
-    augmented = [False] * len(smiles)
-    for column in dict.fromkeys(args.augment_unspecified):
-        # The one-hot check comes first and is the actionable one: a column
-        # that is not encoded is also not read, so the "not a column" message
-        # would fire for it and point at the wrong thing.
+    # unseen token at inference.
+    #
+    # When multiple columns are passed (e.g. `--augment-unspecified cell_line
+    # --augment-unspecified ligase`), create ONE jointly-unspecified copy per
+    # original row that specifies any of those columns, setting all of them to
+    # `unspecified` together -- which is the exact context RL queries at
+    # inference time. `eval_row` marks the single non-duplicated `unspecified`
+    # view of each original measurement for honest held-out evaluation.
+    aug_cols = list(dict.fromkeys(args.augment_unspecified))
+    for column in aug_cols:
         if column not in args.categorical:
             print(
                 f"--augment-unspecified names '{column}', which is not one of "
@@ -1155,21 +1185,37 @@ def main() -> int:
                 file=sys.stderr,
             )
             return 1
+
+    augmented = [False] * len(smiles)
+    eval_row = [True] * len(smiles)
+    if aug_cols:
+        n_orig = len(smiles)
         source = [
             i
-            for i, v in enumerate(extras[column])
-            if str(v).strip() and str(v).strip() != "." and not augmented[i]
+            for i in range(n_orig)
+            if any(
+                str(extras[col][i]).strip()
+                and str(extras[col][i]).strip() not in (".", "unspecified")
+                for col in aug_cols
+            )
         ]
+        # Original rows that have a copy are excluded from `eval_row`; their
+        # jointly-unspecified copies stand in as the single evaluation row per
+        # measurement, matching inference.
+        for i in source:
+            eval_row[i] = False
         smiles = smiles + [smiles[i] for i in source]
         labels = np.concatenate([labels, labels[source]])
         for name, values in extras.items():
             extras[name] = values + [
-                "unspecified" if name == column else values[i] for i in source
+                "unspecified" if name in aug_cols else values[i] for i in source
             ]
         augmented = augmented + [True] * len(source)
+        eval_row = eval_row + [True] * len(source)
         print(
-            f"  augmented '{column}': {len(source)} rows duplicated with "
-            f"{column}=unspecified, {len(smiles)} rows total",
+            f"  augmented {aug_cols}: {len(source)} rows duplicated with "
+            f"unspecified context, {len(smiles)} rows total "
+            "(held-out metrics evaluated on the non-duplicated unspecified view)",
             flush=True,
         )
 
@@ -1213,6 +1259,7 @@ def main() -> int:
     extras = {name: [values[i] for i in kept] for name, values in extras.items()}
     categorical = {name: extras[name] for name in categorical}
     augmented = [augmented[i] for i in kept]
+    eval_row = [eval_row[i] for i in kept]
     if len(kept) < len(smiles):
         print(f"  {len(smiles) - len(kept)} unparseable SMILES dropped", flush=True)
 
@@ -1247,33 +1294,38 @@ def main() -> int:
         flush=True,
     )
 
-    model_cls = RandomForestClassifier if is_classification else RandomForestRegressor
+    if args.model_type == "et":
+        model_cls = ExtraTreesClassifier if is_classification else ExtraTreesRegressor
+    else:
+        model_cls = RandomForestClassifier if is_classification else RandomForestRegressor
     model = model_cls(n_estimators=args.n_estimators, random_state=args.seed, n_jobs=-1)
     model.fit(features[train_idx], labels[train_idx])
 
     print("* Held-out performance", flush=True)
-    if test_idx:
+    eval_test_idx = [i for i in test_idx if eval_row[i]] if aug_cols else test_idx
+    eval_train_idx = [i for i in train_idx if eval_row[i]] if aug_cols else train_idx
+    if eval_test_idx:
         if is_classification:
-            probabilities = model.predict_proba(features[test_idx])[:, 1]
-            if len(set(labels[test_idx])) > 1:
+            probabilities = model.predict_proba(features[eval_test_idx])[:, 1]
+            if len(set(labels[eval_test_idx])) > 1:
                 print(
-                    f"  ROC-AUC : {roc_auc_score(labels[test_idx], probabilities):.3f}",
+                    f"  ROC-AUC : {roc_auc_score(labels[eval_test_idx], probabilities):.3f}",
                     flush=True,
                 )
             else:
                 print("  ROC-AUC : undefined (test set has one class)", flush=True)
-            accuracy = (model.predict(features[test_idx]) == labels[test_idx]).mean()
+            accuracy = (model.predict(features[eval_test_idx]) == labels[eval_test_idx]).mean()
             print(f"  accuracy: {accuracy:.3f}", flush=True)
         else:
-            predictions = model.predict(features[test_idx])
-            truth = labels[test_idx]
-            report = regression_report(truth, predictions, labels[train_idx])
+            predictions = model.predict(features[eval_test_idx])
+            truth = labels[eval_test_idx]
+            report = regression_report(truth, predictions, labels[eval_train_idx])
             # The clustered interval. A compound measured in three cell lines
             # is three rows and one piece of evidence, so the resample is over
             # compounds. The decision to spend an optimization allocation rests
             # on this lower bound.
-            baseline = np.full_like(truth, labels[train_idx].mean(), dtype=float)
-            compounds = group_keys([kept_smiles[i] for i in test_idx], "compound")
+            baseline = np.full_like(truth, labels[eval_train_idx].mean(), dtype=float)
+            compounds = group_keys([kept_smiles[i] for i in eval_test_idx], "compound")
             lo, hi, n_clusters = clustered_bootstrap_margin(
                 truth, predictions, baseline, compounds, args.seed
             )
@@ -1399,8 +1451,9 @@ def main() -> int:
             is_classification,
             model_cls,
             ceiling,
+            eval_mask=eval_row if aug_cols else None,
         )
-        # The shipped model is refitted on every row. CLAUDE.md specifies an
+        # The shipped model is refitted on every row. AGENTS.md specifies an
         # oracle "fitted on all available data", and with grouped CV in hand
         # the held-out error estimate no longer comes from the single split,
         # so there is nothing left for the 20% to do but be withheld from the
@@ -1433,7 +1486,7 @@ def main() -> int:
                 # under --cv none, where the split is the only held-out
                 # estimate there is. These exist so the oracle can report
                 # per-molecule disagreement between models fitted on different
-                # data, which is the reward-hacking detector CLAUDE.md
+                # data, which is the reward-hacking detector AGENTS.md
                 # specifies. Empty when --cv none, and the oracle then falls
                 # back to one forest's trees and records which source it used.
                 "models": [] if args.no_store_folds else fold_models,
@@ -1457,6 +1510,7 @@ def main() -> int:
                         ).most_common(1)[0][0]
                         for name in vocabulary
                     },
+                    "n_features": int(features.shape[1]),
                 },
                 "label_column": args.label_column,
                 "n_features": int(features.shape[1]),

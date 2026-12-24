@@ -2,15 +2,15 @@
 # training job.
 #
 # Read the heavy-atom distribution of the sample FIRST, against the cage
-# corpus's. CLAUDE.md records that a prior learns from its corpus above all when
+# corpus's. AGENTS.md records that a prior learns from its corpus above all when
 # to stop, and this prior's corpus stops at 38 heavy atoms while a cage starts
 # near 60. A sample peaking at drug size is the EXPECTED result here, not a
 # defect -- what it measures is how much work the transfer step has to do, and
 # that number belongs in cage_transfer's write-up.
 job_type: generate
 sample_mode: generate
-dataset_dir: zinc250k_n440
-pretrained_model_path: experiments/cage_prior/jobs/prior_zinc/checkpoints/model_restart_40.pth
+dataset_dir: zinc250k
+pretrained_model_path: experiments/prior_large/jobs/prior_zinc/checkpoints/model_restart_10.pth
 n_samples: 10000
 batch_size: 250
 device: cuda

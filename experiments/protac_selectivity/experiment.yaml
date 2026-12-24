@@ -1,7 +1,7 @@
 dataset_dir: tpddb_protac
-# 150, matching protac_prior. max_n_nodes is a SHAPE_KEY read from the
+# 150, matching prior_medium. max_n_nodes is a SHAPE_KEY read from the
 # checkpoint, so every PROTAC experiment carries the same value; see
-# protac_prior/experiment.yaml for why it is not the 99th percentile.
+# prior_medium/experiment.yaml for why it is not the 99th percentile.
 max_n_nodes: 150
 bifunctional: true
 # The bifunctional triage stack: structural alerts, then RetroTAC >= 0.30 on the
@@ -24,31 +24,99 @@ property_window:
   hba: [8.0, 24.0]
   hbd: [0.0, 8.0]
 
-# The evaluation surrogate rescores the final molecules with a model that saw
-# strictly more data than the one that rewarded them. It is never the reward,
-# so it is not in `oracles:`. A large gap against top10_mean_at_10k, when the
-# two agree on held-out real molecules, is evidence of exploitation.
-# `output` and `transform` match the optimization oracle's, on the pDC50 scale:
-# a gap between two differently scaled scores measures the scaling, and with
-# `output` unset the default `proba` calls predict_proba on a regressor.
+# SELECTIVITY WITHOUT A SEPARATE DELTA MODEL.
+# Reuses the three pooled PROTAC activity surrogates (pdc50, dmax, activity):
+# rewards the intended target (SMARCA2, direction: maximize) and penalizes the
+# off-target (SMARCA4, direction: minimize -> 1 - score) on the same three
+# endpoints, multiplied continuously under `score_type: continuous`.
+oracles:
+  on_target_pdc50:
+    type: sklearn
+    path: experiments/surrogate_protac_optimization/pooled/pdc50.pickle
+    output: predict
+    direction: maximize
+    assay_context:
+      poi: smarca2
+      cell_line: unspecified
+      ligase: unspecified
+    transform:
+      type: clipped_linear
+      low: 5.0
+      high: 10.0
+  on_target_dmax:
+    type: sklearn
+    path: experiments/surrogate_protac_optimization/pooled/dmax.pickle
+    output: predict
+    direction: maximize
+    assay_context:
+      poi: smarca2
+      cell_line: unspecified
+      ligase: unspecified
+    transform:
+      type: clipped_linear
+      low: 0.0
+      high: 1.0
+  on_target_activity:
+    type: sklearn
+    path: experiments/surrogate_protac_optimization/pooled/activity.pickle
+    output: proba
+    direction: maximize
+    assay_context:
+      poi: smarca2
+      cell_line: unspecified
+      ligase: unspecified
+  off_target_pdc50:
+    type: sklearn
+    path: experiments/surrogate_protac_optimization/pooled/pdc50.pickle
+    output: predict
+    direction: minimize
+    assay_context:
+      poi: smarca4
+      cell_line: unspecified
+      ligase: unspecified
+    transform:
+      type: clipped_linear
+      low: 5.0
+      high: 10.0
+  off_target_dmax:
+    type: sklearn
+    path: experiments/surrogate_protac_optimization/pooled/dmax.pickle
+    output: predict
+    direction: minimize
+    assay_context:
+      poi: smarca4
+      cell_line: unspecified
+      ligase: unspecified
+    transform:
+      type: clipped_linear
+      low: 0.0
+      high: 1.0
+  off_target_activity:
+    type: sklearn
+    path: experiments/surrogate_protac_optimization/pooled/activity.pickle
+    output: proba
+    direction: minimize
+    assay_context:
+      poi: smarca4
+      cell_line: unspecified
+      ligase: unspecified
+
 evaluation_oracle:
   type: sklearn
-  # Written by experiments/surrogate_protac_evaluation/fit.sh. This used to
-  # name surrogate_protac_optimization/smarca2/evaluation.pickle, which no
-  # script writes: the file on disk was an artifact of the superseded
-  # two-surrogate layout, so eval_oracle_top10_mean was computed against a
-  # pickle nobody could regenerate and would have raised FileNotFoundError
-  # the moment it was cleaned up.
-  path: experiments/surrogate_protac_evaluation/smarca2_pdc50.pickle
+  path: experiments/surrogate_protac_evaluation/pooled/pdc50.pickle
   output: predict
   direction: maximize
+  assay_context:
+    poi: smarca2
+    cell_line: unspecified
+    ligase: unspecified
   transform:
     type: clipped_linear
     low: 5.0
     high: 10.0
 # The set the OPTIMIZATION surrogate was fitted on, for
 # top100_outside_domain_rate. Not the generative model's training split.
-surrogate_training_set: data/surrogates/smarca2_pdc50.tsv
+surrogate_training_set: data/surrogates/pooled_pdc50.tsv
 
 # warhead_scaffold, because a whole-molecule Bemis-Murcko scaffold of a
 # PROTAC contains every ring system and is nearly unique per compound, so a

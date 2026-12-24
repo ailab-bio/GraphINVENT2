@@ -1,8 +1,8 @@
-# COORDINATION CAGE TRANSFER. Base corpus is ZINC250k at cap 440 (cage_prior);
+# COORDINATION CAGE TRANSFER. Base corpus is ZINC250k at cap 440 (prior_large);
 # task corpus is `cage_organic`.
 #
 # Created 2026-12-15, when every prior moved onto ZINC250k. The corpus and the
-# cap here were `cage_prior`'s until then, and the two arms are new: the
+# cap here were `prior_large`'s until then, and the two arms are new: the
 # program previously had a prior on cages and no transfer comparison at all.
 #
 # `cage_organic`: 6,018 [4+6] imine cages assembled by
@@ -13,7 +13,7 @@
 # Do not add MCD or CSD-derived structures: we have no licence for them.
 dataset_dir: cage_organic
 
-# 440; the corpus maximum is 436. Derived in cage_prior/experiment.yaml, and
+# 440; the corpus maximum is 436. Derived in prior_large/experiment.yaml, and
 # carried here because max_n_nodes is a SHAPE_KEY read FROM the checkpoint: the
 # two must agree or _check_dataset_features_match_checkpoint raises.
 max_n_nodes: 440
@@ -28,7 +28,7 @@ seed: 1
 
 split_type: scaffold
 
-# property_window_rate for the cage corpus, moved here from cage_prior with the
+# property_window_rate for the cage corpus, moved here from prior_large with the
 # corpus it describes.
 #
 # ============================================================

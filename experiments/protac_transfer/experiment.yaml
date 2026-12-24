@@ -2,7 +2,7 @@
 #
 # RESTRUCTURED 2026-12-15, and both halves changed:
 #
-#   * The base corpus is now ZINC250k at cap 150 (protac_prior), not the
+#   * The base corpus is now ZINC250k at cap 150 (prior_medium), not the
 #     enumerated recombinant library.
 #   * The task corpus is the COMBINED set -- the curated real degraders from
 #     TPDdb and AutoTPD+ TOGETHER WITH the 1.3M enumerated recombinations,
@@ -25,7 +25,7 @@
 # max_n_nodes 150, settled 2026-12-15. The combined corpus is built with
 # --max-heavy-atoms 150, so the corpus and the cap agree and the four degraders
 # above it are excluded by the builder with the count in PROVENANCE.json. See
-# protac_prior/experiment.yaml for the full derivation.
+# prior_medium/experiment.yaml for the full derivation.
 dataset_dir: tpddb_protac_combined
 max_n_nodes: 150
 
@@ -68,5 +68,5 @@ property_window:
 # hours even with the interpreter pool. It is cached under
 # tools/splitter-cache/ and keyed by splitter model, so it is paid once per
 # model rather than once per run. Budget it before submitting the preprocess
-# job; it used to be protac_prior's cost and has moved here with the library.
+# job; it used to be prior_medium's cost and has moved here with the library.
 split_type: warhead_scaffold

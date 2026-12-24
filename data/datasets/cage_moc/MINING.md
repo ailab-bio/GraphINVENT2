@@ -19,7 +19,7 @@ COD.
 | **10.1039/d6dd00394j** *(search)* | Lai, Yang, Ding & Liu, *Digital Discovery* 2026, 5, 5653–5660. GNN-assisted expansion of the Macrocycle and Cage Database. Open access | **Takes MCD from 7,939 to 26,860 entries.** That is a 3.4× expansion of the corpus the cage prior trains on, from the same source, by the authors of the database |
 | **10.1021/acs.jcim.1c00375** *(thesis, ref 54)* | Bennett, Szczypiński, Turcani, Briggs, Greenaway & Jelfs, *J. Chem. Inf. Model.* 2021, 61, 4342. Materials Precursor Score | A synthetic-accessibility model **built for porous cage precursors**. This is the right tool for the `ligand_synthesizability` triage stage, which is currently blocked |
 
-**On the MCD expansion.** CLAUDE.md records the cage prior's central problem:
+**On the MCD expansion.** AGENTS.md records the cage prior's central problem:
 only 60 of 5,018 MCD molecules (1.20%) reach the cage corpus's 172-atom minimum,
 so the prior learns to terminate near 59 atoms, and whether it is worth training
 at all is an open question. A 3.4× larger MCD does not by itself fix the size
@@ -27,7 +27,7 @@ regime — the search snippet says the expansion excludes metal-containing cages
 so it grows the *organic* prior — but it is the cheapest available change to that
 corpus and it would move the 60. **Measure the heavy-atom distribution of the
 expanded set before assuming it helps**; that is the same measurement
-`cage_prior` already owes.
+`prior_large` already owes.
 
 **On the Materials Precursor Score.** The cage triage stack's
 `ligand_synthesizability` stage raises `MissingStage` today. Whole-molecule SA
@@ -196,7 +196,7 @@ than "design a host" — and that is the maintainer's call, not a technical one.
    named detector, in the same role the logP ceiling plays for surfactants.
    It is also the cheap baseline any surrogate must beat to justify itself.
 2. **54 guests is a small fit.** It is the same regime as the PROTAC panel's
-   weaker targets — BCL2L1 is 53 distinct compounds — where CLAUDE.md already
+   weaker targets — BCL2L1 is 53 distinct compounds — where AGENTS.md already
    warns that a per-target error estimate is barely supportable. Expect to pool
    across cages and guests rather than fit one cage, and expect to read the
    within-system column rather than a pooled R².

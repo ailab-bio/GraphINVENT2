@@ -24,10 +24,10 @@ valid_frac: 0.1
 # already got: the loader sizes its block from the row size against a byte
 # budget and caps it, precisely because "the old default of 100,000 rows ... would
 # have been 123 GB at cage size, which is an OOM kill partway through an
-# allocation" (CLAUDE.md, Sparse graph storage). Preprocessing's own blocking
+# allocation" (AGENTS.md, Sparse graph storage). Preprocessing's own blocking
 # never learned the same lesson and is still a flat count at every cap. Until it
 # does, any preprocess job above cap 150 needs this set by hand.
-# `cage_transfer` is worse than `cage_prior` on this axis, not better: its
+# `cage_transfer` is worse than `prior_large` on this axis, not better: its
 # corpus is 180-heavy-atom cages rather than 23-atom ZINC molecules, so each
 # molecule expands to several times as many subgraphs. 100 is an upper bound
 # here, not a measured value -- measure before trusting it.
@@ -40,3 +40,12 @@ batch_size: 100
 slurm:
   time: "04:00:00"
   gpus: 0
+
+# Unified organic vocabulary shared with prior_small/medium/large.
+extra_dataset:
+  - data/datasets/zinc250k/zinc250k.smi
+  - data/datasets/tpddb_protac/tpddb_protac.smi
+  - data/datasets/tpddb_glue/tpddb_glue.smi
+  - data/datasets/battslm/battslm.smi
+  - data/datasets/surfactant/surfactant.smi
+  - data/datasets/cage_organic/cage_organic.smi

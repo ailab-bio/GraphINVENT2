@@ -22,10 +22,10 @@ import numpy as np
 from ._core import MissingInput, bemis_murcko
 from ._internal_diversity import compute_internal_diversity
 
-# CLAUDE.md tabulates these three budgets for the at-budget statistics.
+# AGENTS.md tabulates these three budgets for the at-budget statistics.
 BUDGETS = {"1k": 1000, "5k": 5000, "10k": 10000}
 
-# CLAUDE.md: quality_filtered_top10_mean keeps molecules below this SA score.
+# AGENTS.md: quality_filtered_top10_mean keeps molecules below this SA score.
 # Correct for drug-like molecules and molecular glues; 93.8% of drug-like ZINC
 # molecules pass it.
 QUALITY_SA_MAX = 4.5
@@ -76,7 +76,7 @@ def screening_baseline_metrics(per_seed: dict) -> dict:
     deliberately uses the sample SD and records why: pstdev understates it by
     22% at n = 3, which makes the non-overlap rule anti-conservative. The
     reasoning was written down in one file and contradicted in the other, and
-    CLAUDE.md's "the metrics layer computes the `vs_*` keys from it" was not
+    AGENTS.md's "the metrics layer computes the `vs_*` keys from it" was not
     true of the code -- `_run` read them out of the JSON and subtracted.
 
     So the screen now reports the scores it drew and nothing derived, and the
@@ -137,7 +137,7 @@ def top100(scored: list) -> list:
 
 def compute_at_budget_metrics(optimization_log: list) -> dict:
     """
-    Oracle score statistics at the budgets CLAUDE.md tabulates.
+    Oracle score statistics at the budgets AGENTS.md tabulates.
 
     Parameters
     ----------
@@ -199,12 +199,15 @@ def top10_curve(optimization_log: list, *, n_points: int = 60) -> list:
     return points
 
 
-def compute_auc_top10(optimization_log: list, *, finish: bool) -> float:
+def compute_auc_top10(
+    optimization_log: list, *, finish: bool, budget: int = 10000
+) -> float:
     """
-    `auc_top10`: area under the top-10 mean against oracle calls, to 10,000.
+    `auc_top10` (budget=10000) or `auc_top10_at_1k` (budget=1000): area under
+    the top-10 mean against oracle calls, up to `budget`.
 
     Delegates to the PMO implementation in ``oracles``; this exists so the
-    metric has one call site with CLAUDE.md's name and budget on it.
+    metric has one call site with AGENTS.md's name and budget on it.
 
     `finish` says whether the run actually spent its budget. It extends the
     curve flat to the budget and normalizes by it, which credits the last
@@ -224,7 +227,9 @@ def compute_auc_top10(optimization_log: list, *, finish: bool) -> float:
         )
     from oracles import compute_auc_top_k
 
-    return float(compute_auc_top_k(optimization_log, k=10, budget=10000, finish=finish))
+    return float(
+        compute_auc_top_k(optimization_log, k=10, budget=budget, finish=finish)
+    )
 
 
 def compute_set_level_metrics(
@@ -241,7 +246,7 @@ def compute_set_level_metrics(
     ----------
     scored
         (canonical_smiles, score) for each unique valid molecule. The
-        denominator of `success_rate` is this list's length, per CLAUDE.md.
+        denominator of `success_rate` is this list's length, per AGENTS.md.
     success_threshold
         A molecule succeeds at or above this score.
     retrotac_by_smiles
@@ -282,7 +287,7 @@ def compute_set_level_metrics(
         else None
     )
 
-    # quality_filtered_top10_mean, which CLAUDE.md calls the headline
+    # quality_filtered_top10_mean, which AGENTS.md calls the headline
     # goal-directed score. A plain top-10 mean rewards a model that found ten
     # unmakeable molecules the oracle happens to like, which is the default
     # outcome of RL against a cheap surrogate. Restricting to molecules that
@@ -326,3 +331,26 @@ def compute_set_level_metrics(
         qualified.append(score)
     results["quality_filtered_top10_mean"] = _top_mean(qualified, 10)
     return results
+
+
+def compute_calls_to_threshold(
+    optimization_log: list, threshold: float
+) -> int | None:
+    """
+    First cumulative unique oracle call count at which the top-10 mean score
+    reaches or exceeds *threshold*, or ``None`` if never reached within the log.
+    """
+    if not optimization_log:
+        return None
+    top10: list[float] = []
+    for calls, score in sorted(optimization_log, key=lambda pair: pair[0]):
+        s = float(score)
+        if len(top10) < 10:
+            top10.append(s)
+            top10.sort(reverse=True)
+        elif s > top10[-1]:
+            top10[-1] = s
+            top10.sort(reverse=True)
+        if len(top10) >= 10 and (sum(top10) / 10.0) >= threshold:
+            return int(calls)
+    return None

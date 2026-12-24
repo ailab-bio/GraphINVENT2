@@ -185,7 +185,7 @@ class Workflow:
             data_description = "data"
 
         print(f"* Loading preprocessed {data_description}.", flush=True)
-        dataset = HDFDataset(hdf_path)
+        dataset = HDFDataset(hdf_path, target_max_n_nodes=self.constants.max_n_nodes)
         # pin_memory speeds up CPU→GPU transfers; only beneficial when using CUDA
         pin_memory = self.constants.device == "cuda"
         dataloader = BlockDataLoader(
@@ -340,7 +340,7 @@ class Workflow:
                 self.scheduler.load_state_dict(_sched_state)
 
         elif (
-            job_type in ("unconditional", "conditional") and self.constants.resume_from
+            job_type in ("transfer", "conditional") and self.constants.resume_from
         ):
             # Transfer learning or unconditional with resume_from: load a pretrained checkpoint,
             # then continue with supervised (KL-divergence) training on a new dataset.
@@ -1049,7 +1049,7 @@ class Workflow:
         # Checkpoints are otherwise written only by `evaluate_model`, on the
         # `sample_every` schedule, so a run with fewer epochs than
         # `sample_every` trained a model, reported success and saved nothing.
-        # CLAUDE.md says this job type produces a checkpoint; this is the one
+        # AGENTS.md says this job type produces a checkpoint; this is the one
         # that guarantees it exists.
         final_path = (
             f"{self.constants.checkpoints_dir}model_restart_{self.current_epoch}.pth"
@@ -1809,7 +1809,7 @@ class Workflow:
         """
         Update the best-agent-so-far on its own cadence, `rl_best_agent_every`.
 
-        CLAUDE.md fixes "best agent updated every 5 learning steps" as a
+        AGENTS.md fixes "best agent updated every 5 learning steps" as a
         hyperparameter, and this used to follow `rl_eval_every` instead,
         because the update sat inside the evaluation branch. `rl_best_agent_every`
         was declared in the defaults, documented, and read by nothing. The two
@@ -1827,52 +1827,37 @@ class Workflow:
 
     def _step_budget_scheduler(self) -> None:
         """
-        Advance the LR cycle, and stop at the end of it rather than raising.
+        Advance the LR cycle in proportion to the oracle budget spent.
 
-        The budget-capped loop's step count is not knowable in advance.
-        `OneCycleLR.total_steps` is sized as `oracle_budget / batch_size`,
-        which assumes every step consumes `batch_size` *unique* molecules. An
-        oracle call is one unique canonical SMILES and cache hits are free, so
-        a step consumes at most that and usually fewer -- and ever fewer as the
-        agent converges onto chemistry it has already been scored on. The
-        estimate is therefore a lower bound on the number of steps, and
-        OneCycleLR raises `Tried to step N times. The specified number of total
-        steps is M` the moment it is passed, part-way through a campaign, after
-        the budget has been spent.
+        The budget-capped loop's step count is not knowable in advance because
+        cache hits, duplicates and invalid graphs vary per step while the
+        stopping rule is `oracle_calls >= oracle_budget`. Stepping OneCycleLR
+        once per optimizer step exhausted the cycle around step
+        `oracle_budget / batch_size` and then held the learning rate at
+        `min_rel_lr * init_lr` (1e-8) for the rest of the campaign, effectively
+        freezing learning whenever cache hits stretched the run.
 
-        This is the failure the sizing comment in `define_model_and_optimizer`
-        says it was written to prevent, and it was still live: the branch had
-        no smoke test, so nothing exercised it. The caution was recorded in
-        `tutorials/goal_directed.md` as a disagreement between the two counters
-        rather than as a crash.
-
-        The budget terminates the run, not the schedule, so the cycle completes
-        and the learning rate then holds at its final (minimum) value for any
-        remaining steps. Said once, not per step, because a silent change to
-        the learning-rate schedule is the kind of thing that should appear in a
-        log someone reads.
+        Mapping `OneCycleLR`'s progress monotonically to
+        `oracle_calls / oracle_budget` keeps the exact OneCycle warmup and
+        cosine decay synchronized with the real budget, never overruns
+        `total_steps`, and remains consistent across restarts.
         """
-        if self.scheduler.last_epoch < self.scheduler.total_steps - 1:
-            self.scheduler.step()
+        budget = float(self.constants.oracle_budget or 0)
+        max_step = max(0, self.scheduler.total_steps - 1)
+        if budget > 0 and max_step > 0:
+            fraction = min(1.0, max(0.0, float(self.oracle_calls) / budget))
+            target = min(max_step, int(round(fraction * max_step)))
+            while self.scheduler.last_epoch < target:
+                self.scheduler.step()
             return
-        if not getattr(self, "_lr_cycle_exhausted", False):
-            self._lr_cycle_exhausted = True
-            print(
-                f"* The one-cycle learning-rate schedule completed after "
-                f"{self.scheduler.total_steps} optimizer steps and the oracle "
-                f"budget is not yet spent, so the learning rate now holds at "
-                f"its final value. The cycle is sized from "
-                f"oracle_budget / batch_size, which assumes every step "
-                f"consumes batch_size UNIQUE molecules; cache hits make the "
-                f"real number of steps larger.",
-                flush=True,
-            )
+        if self.scheduler.last_epoch < max_step:
+            self.scheduler.step()
 
     def _save_agent(self, name: str, model, *, step: int) -> None:
         """
         Write an agent to `checkpoints/<name>.pth`, with the step and score.
 
-        CLAUDE.md names the best agent twice -- as what an experiment's final
+        AGENTS.md names the best agent twice -- as what an experiment's final
         sampling job draws from, and as the model the generation-quality
         metrics are computed over, "because that is the model you would
         deploy". It existed only as a `deepcopy` in an attribute: there was no
@@ -1952,7 +1937,7 @@ class Workflow:
         from metrics._run import read_smiles_with_property
 
         # A categorical panel asked for as "all_classes" cycles the one-hot
-        # across batches. CLAUDE.md reports the categorical metrics as a
+        # across batches. AGENTS.md reports the categorical metrics as a
         # macro-average over the panel, which needs molecules for every class,
         # and one class per job would mean one job per class and no way to
         # average them in a single metrics.json.
@@ -2042,7 +2027,9 @@ class Workflow:
             return {}
 
         loader = BlockDataLoader(
-            dataset=HDFDataset(self.test_h5_path),
+            dataset=HDFDataset(
+                self.test_h5_path, target_max_n_nodes=self.constants.max_n_nodes
+            ),
             batch_size=self.constants.batch_size,
             block_size=self.constants.block_size,
             shuffle=False,
@@ -2192,7 +2179,7 @@ class Workflow:
                 )
             # A property may ask for a single value, or for "from_train", which
             # spreads the requests across the deciles of the training
-            # distribution. CLAUDE.md defines condition_coverage_<property> as a
+            # distribution. AGENTS.md defines condition_coverage_<property> as a
             # per-decile success rate reported as ten numbers, and a single
             # broadcast value can only ever populate one decile and leave nine
             # null -- so the metric designed to expose "works only near the
@@ -2643,12 +2630,15 @@ class Workflow:
         return loss
 
     def unconditional_training_phase(self) -> None:
-        """
-        Trains or fine-tunes an unconditional model.
+        """Trains an unconditional model from scratch."""
+        self.training_phase()
 
-        Replaces the former `pretrain` and `transfer` job types.
-        When ``constants.resume_from`` is set, loads that checkpoint before
-        training (equivalent to the old transfer job type).
+    def transfer_training_phase(self) -> None:
+        """
+        Fine-tunes a pretrained model on a new dataset (transfer learning).
+
+        Shares the supervised `training_phase()` loop with `unconditional`
+        and `conditional`; requires `constants.resume_from`.
         """
         self.training_phase()
 

@@ -26,7 +26,7 @@
 # can be potent and still only ever remove half the protein, and an
 # optimization that reads one as the other chases the wrong molecule.
 #
-# THE PANEL. SMARCA2, AR and KRAS, which is the settled trio in CLAUDE.md,
+# THE PANEL. SMARCA2, AR and KRAS, which is the settled trio in AGENTS.md,
 # chosen to span data volumes rather than to maximize them. This script looped
 # over SMARCA2, AR and BTK until 2026-10-26; BTK and EGFR are the tempting
 # alternatives on molecule count and fail on pairing, and SMARCA4 is reserved
@@ -38,7 +38,7 @@
 # with no spread: on SMARCA2 pDC50 the five warhead-scaffold folds range from
 # R^2 0.137 to 0.784 around a mean of 0.540, so the single split's 0.416 was
 # never a number to quote alone. Second, the fold models ARE the
-# reward-hacking detector CLAUDE.md specifies: their per-molecule disagreement
+# reward-hacking detector AGENTS.md specifies: their per-molecule disagreement
 # is evidence that RL has pushed a molecule outside the data, which the spread
 # across one forest's trees cannot show because every tree saw the same rows.
 #
@@ -63,7 +63,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 # pooled/pdc50.pickle and surrogate_protac_evaluation/smarca2_pdc50.pickle --
 # so delete them from any working copy that still has them.
 #
-# OPEN: CLAUDE.md says the two endpoints are "combined, equally weighted" into
+# OPEN: AGENTS.md says the two endpoints are "combined, equally weighted" into
 # one composite reward, manuscript/experiment-plan.md says Dmax is descriptive
 # only, and ScoringFunction combines declared components as a product. The
 # configs declare the pDC50 component alone. The combination rule is a
@@ -106,6 +106,7 @@ for TARGET in SMARCA2 AR KRAS BCL2L1 PARP1; do
     python scripts/train-surrogate.py \
         --input "data/surrogates/${LOWER}_${ENDPOINT}.tsv" \
         --smiles-column smiles --label-column "$ENDPOINT" \
+        --radius 8 --n-bits 2048 \
         --split warhead_scaffold --test-fraction 0.2 --seed 1 \
         --cv grouped --group-by warhead_scaffold --folds 5 \
         --count-fingerprint --categorical cell_line --categorical ligase \
@@ -116,7 +117,7 @@ done
 
 # THE POOLED FIT, and the POI-grouped estimate only it can give.
 #
-# This is THE reward: CLAUDE.md specifies one pooled ensemble per endpoint per
+# This is THE reward: AGENTS.md specifies one pooled ensemble per endpoint per
 # program, fitted across every target at once, with the target selected at
 # scoring time by the POI one-hot in the input. The per-target fits above are
 # diagnostics, not rewards -- a per-target model cannot use the fact that a
@@ -147,19 +148,31 @@ done
 # and scoring without a cell line is a prediction rather than an extrapolation.
 # The copy is the same measurement read a second way, so it is excluded from
 # the label-noise floor.
+# THREE POOLED PROTAC SURROGATES: pDC50 (regression), Dmax (regression),
+# and activity (binary classification, used as a continuous-probability gate).
+# All three use Morgan radius 8, length 2048 count fingerprints + physicochemical
+# descriptors + one-hot embeddings for poi, ligase, and cell_line (augmented with
+# `unspecified` cell_line and ligase for assay-free generation scoring).
 mkdir -p "$HERE/pooled"   # not in a clone: only the committed .log files make one
-for ENDPOINT in pdc50 dmax; do
+for ENDPOINT in pdc50 dmax activity; do
   python scripts/tpddb-activity-labels.py \
       --target all --endpoint "$ENDPOINT" \
       --output "data/surrogates/pooled_${ENDPOINT}.tsv"
 
+  THRESH_FLAG=()
+  if [ "$ENDPOINT" = "activity" ]; then
+    THRESH_FLAG=(--threshold 0.5)
+  fi
+
   python scripts/train-surrogate.py \
       --input "data/surrogates/pooled_${ENDPOINT}.tsv" \
       --smiles-column smiles --label-column "$ENDPOINT" \
+      "${THRESH_FLAG[@]}" \
+      --radius 8 --n-bits 2048 \
       --split warhead_scaffold --test-fraction 0.2 --seed 1 \
       --count-fingerprint \
       --categorical cell_line --categorical ligase --categorical poi \
-      --augment-unspecified cell_line \
+      --augment-unspecified cell_line --augment-unspecified ligase \
       --cv grouped --group-by warhead_scaffold --folds 5 \
       --output "$HERE/pooled/${ENDPOINT}.pickle" \
       | tee "$HERE/pooled/${ENDPOINT}.log"
@@ -170,10 +183,12 @@ for ENDPOINT in pdc50 dmax; do
   python scripts/train-surrogate.py \
       --input "data/surrogates/pooled_${ENDPOINT}.tsv" \
       --smiles-column smiles --label-column "$ENDPOINT" \
+      "${THRESH_FLAG[@]}" \
+      --radius 8 --n-bits 2048 \
       --split warhead_scaffold --test-fraction 0.2 --seed 1 \
       --count-fingerprint \
       --categorical cell_line --categorical ligase --categorical poi \
-      --augment-unspecified cell_line \
+      --augment-unspecified cell_line --augment-unspecified ligase \
       --cv grouped --group-by poi --folds 5 --no-store-folds \
       --output "$HERE/pooled/${ENDPOINT}_poi_grouped.pickle" \
       | tee "$HERE/pooled/${ENDPOINT}_poi_grouped.log"

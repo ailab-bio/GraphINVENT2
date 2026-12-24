@@ -39,7 +39,7 @@ def _clean(value):
 SCHEMA_VERSION = 1
 
 # Why a metric is null. Three of these were specified; the last three were
-# added, and each is flagged for approval because CLAUDE.md fixes the set.
+# added, and each is flagged for approval because AGENTS.md fixes the set.
 #
 # `not_implemented`: a metric that is defined and has no caller. The specified
 # three do not cover it, and recording it as "not applicable to this job type"
@@ -158,7 +158,7 @@ def collect(
     """
     Assemble the metrics.json payload.
 
-    `metrics` is flat and uses the key names from CLAUDE.md's tables exactly.
+    `metrics` is flat and uses the key names from AGENTS.md's tables exactly.
     Anything else goes in `run`, so a reader can tell a metric from a label.
     """
     import datetime

@@ -108,5 +108,5 @@ defaulting it.
 
 The PROTAC campaigns for both targets were added instead; see
 `experiments/protac_goal_directed/instructions.md`. If MolGlue-DB is merged
-later (it is the blocked input recorded in `CLAUDE.md` § Status), re-run the
+later (it is the blocked input recorded in `AGENTS.md` § Status), re-run the
 two commands above before assuming this entry still holds.

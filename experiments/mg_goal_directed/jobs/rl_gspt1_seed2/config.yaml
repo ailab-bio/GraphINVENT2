@@ -14,9 +14,15 @@
 # baseline path, which is per job because the screen is scored per trajectory.
 job_type: goal_directed
 pretrained_model_path: experiments/mg_transfer/jobs/transfer_arm/checkpoints/model_restart_20.pth
-# sigma 20 for an activity-like objective, per CLAUDE.md.
+# sigma 20 for an activity-like objective, per AGENTS.md.
 sigma: 20
-score_components: ["gspt1_chemotype"]
+score_components:
+  - gspt1_chemotype
+  - sa_score
+  - glue_pdc50
+  - glue_dmax
+  - glue_activity
+score_thresholds: [0.0, 0.0, 0.0, 0.0, 0.0]
 # THE REWARD IS A CHEMOTYPE CLASSIFIER, NOT AN ACTIVITY SURROGATE, and the
 # difference is not a caveat to mention once. Written by
 # experiments/surrogate_mg_optimization/fit.sh; read that directory's
@@ -48,12 +54,8 @@ score_components: ["gspt1_chemotype"]
 # strongest single feature. A policy can collect most of this reward by
 # drifting to big polar molecules without any pharmacophore. property_window
 # in experiment.yaml exists to measure exactly that drift.
-oracles:
-  gspt1_chemotype:
-    type: sklearn
-    path: experiments/surrogate_mg_optimization/gspt1_selectivity.pickle
-    output: proba
-    direction: maximize
+# Oracles inherited from experiment.yaml (gspt1_chemotype + pooled glue
+# pdc50/dmax/activity) plus built-in continuous sa_score.
 # 0.7 IS A STATED CHOICE, NOT A DERIVATION, and an earlier version of this
 # comment claimed otherwise. It said 0.7 was "the lowest threshold reaching
 # 90% precision", on an out-of-fold precision of 0.926. That 0.926 was
@@ -80,8 +82,8 @@ oracles:
 # interval from under a half to nearly nine in ten". It is NOT "nine in ten".
 # Recall is deliberately not what this is chosen on: a campaign generating
 # fresh molecules does not care how many good ones it missed.
-success_threshold: 0.7
-success_definition: "chemotype-classifier probability >= 0.7 that the only protein this molecule would be annotated against is GSPT1, over unique valid molecules. 0.7 is a stated choice, not a derived one: on publication-grouped out-of-fold predictions its per-publication precision is 0.706 with 95% CI [0.471, 0.882] and 5 of 17 held-out publications entirely misclassified, and no threshold reaches 90% on that unit. The per-molecule figure of 0.926 is not the estimate -- 499 called molecules come from 17 publications and one patent is 48% of them. The label is an ANNOTATION and not a measurement, so this is a chemotype criterion, neither a potency nor a measured-selectivity one."
+success_threshold: 0.25
+success_definition: "continuous composite product (GSPT1 chemotype * continuous SA * pooled glue pDC50 * Dmax * activity gate) >= 0.25 over unique valid molecules"
 # The per-step trajectory -- validity, uniqueness, novelty and internal
 # diversity at every evaluation step -- is written to TensorBoard and nowhere
 # else now that logs/generation.log is gone. The diversity-collapse figure is

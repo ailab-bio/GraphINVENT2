@@ -31,7 +31,7 @@ def run(constants) -> None:
     # `preprocess` job likewise stopped terminating on the first SIGTERM and
     # ran on until SLURM's KillWait sent SIGKILL, which for `preprocess` lands
     # mid-HDF5-write.
-    if constants.job_type in ("unconditional", "conditional", "goal_directed"):
+    if constants.job_type in ("unconditional", "transfer", "conditional", "goal_directed"):
         util.install_stop_on_signal()
 
     print(
@@ -64,6 +64,7 @@ def run(constants) -> None:
     else:
         {
             "unconditional": workflow.unconditional_training_phase,
+            "transfer": workflow.transfer_training_phase,
             "conditional": workflow.conditional_training_phase,
             "goal_directed": workflow.goal_directed_training_phase,
             "generate": workflow.sample_phase,

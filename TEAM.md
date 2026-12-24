@@ -3,7 +3,7 @@
 Who runs what, and what counts as a finished experiment. One pair of people per program.
 
 This file is the division of work and the reporting contract. It is not a runbook and not a
-specification: `RUN.md` is the sequence to execute, `CLAUDE.md` defines every metric named below,
+specification: `RUN.md` is the sequence to execute, `AGENTS.md` defines every metric named below,
 and each `experiments/<name>/instructions.md` says what that one experiment claims. Where this file
 needs one of them it points rather than repeating, so a number is defined in exactly one place.
 
@@ -21,10 +21,10 @@ ZINC250k, and MG, battery and surfactant share one of them. A program's prior is
 
 | Program | Chemistry | Prior | Task corpora | Owners |
 |---|---|---|---|---|
-| PROTAC | bifunctional degraders | `protac_prior` — ZINC250k @ 150 | `tpddb_protac_combined` (~1.32M: 23,276 real **+** the enumerated library), `tpddb_protac` (23,276), `tpddb_protac_cond` | |
+| PROTAC | bifunctional degraders | `prior_medium` — ZINC250k @ 150 | `tpddb_protac_combined` (~1.32M: 23,276 real **+** the enumerated library), `tpddb_protac` (23,276), `tpddb_protac_cond` | |
 | MG | molecular glues | `prior_small` — ZINC250k @ 75 | `tpddb_glue` (5,523), `tpddb_glue_cond` | |
 | battery | electrolyte solvents | `prior_small` (shared) | `battslm` (115,714), `battp30k` (29,519) | |
-| cage | coordination cages | `cage_prior` — ZINC250k @ 440 | `cage_organic` (6,018); `cage_moc` **not built** | |
+| cage | coordination cages | `prior_large` — ZINC250k @ 440 | `cage_organic` (6,018); `cage_moc` **not built** | |
 | surfactant | amphiphiles: anionic, cationic and nonionic | `prior_small` (shared) | `surfactant` (**in-house, not on disk**) | |
 
 ZINC250k is 249,455 molecules and lives once at `data/datasets/zinc250k/zinc250k.smi`; the three
@@ -109,7 +109,7 @@ experiments rather than three**; a program becomes itself at the transfer step. 
 consequences for whoever owns a program:
 
 - **You no longer own your prior.** MG, battery and surfactant share `prior_small`; PROTAC owns
-  `protac_prior` and cage owns `cage_prior`, but both train the same corpus at a different cap. A
+  `prior_medium` and cage owns `prior_large`, but both train the same corpus at a different cap. A
   change to a prior is a change to somebody else's program.
 - **`prior_small` cannot be built until the surfactant corpus arrives.** Its `extra_dataset` must
   scan all three task corpora to give them one feature vocabulary, and the surfactant corpus is the
@@ -128,7 +128,7 @@ submit. Keep the owners in one place — there.
 
 | Experiment | What it claims | Numbers come from | Status |
 |---|---|---|---|
-| `protac_prior` | the MEDIUM prior: unconditional training on **ZINC250k at cap 150** | `generate_prior` ×3 seeds | **Runnable.** Repointed from the synthetic library 2026-12-15 |
+| `prior_medium` | the MEDIUM prior: unconditional training on **ZINC250k at cap 150** | `generate_prior` ×3 seeds | **Runnable.** Repointed from the synthetic library 2026-12-15 |
 | `protac_transfer` | transfer beats from-scratch on the **combined** corpus — real degraders *and* the ~1.3M enumerated recombinations, merged and deduplicated | `generate_transfer` and `generate_scratch`, ×3 seeds | **Runnable, and the long pole of the project.** `preprocess_combined` decomposes 1.32M molecules with PROTAC-Splitter to group them by warhead scaffold: tens of hours, cold cache. Submit it first |
 | `protac_conditional` | one model conditions on target class | `generate_panel`, `generate_<class>`, `generate_unconditional`, ×3 | **Runnable.** Panel is SMARCA2 / AR / KRAS, the same trio the campaigns use; 8,357 molecules, none dropped for multi-class annotation |
 | `protac_conditional_esm2` | zero-shot to a target never trained on | — | **Does not exist.** Needs its own `conditioning.source`; `condition_dim` is bound to named property columns in four validations |
@@ -157,8 +157,8 @@ submit. Keep the owners in one place — there.
 
 | Experiment | What it claims | Numbers come from | Status |
 |---|---|---|---|
-| `cage_prior` | the LARGE prior: unconditional training on **ZINC250k at cap 440** | `generate_prior` | **Runnable.** Repointed from `cage_organic` 2026-12-15 |
-| `cage_transfer` | transfer beats from-scratch on 6,018 constructed imine cages | `generate_transfer` ×3 and `generate_scratch` | **Runnable.** `scratch_control` is the job `cage_prior/prior_cages` was |
+| `prior_large` | the LARGE prior: unconditional training on **ZINC250k at cap 440** | `generate_prior` | **Runnable.** Repointed from `cage_organic` 2026-12-15 |
+| `cage_transfer` | transfer beats from-scratch on 6,018 constructed imine cages | `generate_transfer` ×3 and `generate_scratch` | **Runnable.** `scratch_control` is the job `prior_large/prior_cages` was |
 | `cage_goal_directed` | — | — | **Does not exist.** No directory and no oracle: see TODO 112–115, where the conclusion is that cage-affinity labels do not exist in quantity and the data-rich alternative is guest design against a fixed cage |
 
 **This is the program the restructure put at risk, and the risk is specific.** The prior now trains
@@ -168,7 +168,7 @@ stop*, so the prior terminates at drug size and every bit of cage-scale assembly
 6,018 transfer examples. That is the same failure mode already on record for the superseded MCD
 prior, which stopped at about 59 atoms.
 
-**The first measurement to make is `cage_prior/jobs/generate_prior`'s heavy-atom distribution against
+**The first measurement to make is `prior_large/jobs/generate_prior`'s heavy-atom distribution against
 this corpus's.** If the prior stops at ~25 atoms, the comparison against `scratch_control` becomes
 the whole story, and a scratch model that does no worse means the prior bought nothing — a
 reportable result about transferring across a size boundary.
@@ -198,7 +198,7 @@ Four deliverables, the same for every program. An experiment is not finished whe
 ## 4. How to evaluate: which number is the result
 
 `results/metrics.json` carries every key, flat, with nulls that state their own reason and
-category. `CLAUDE.md` § Evaluation metrics defines all of them. The headline differs by experiment
+category. `AGENTS.md` § Evaluation metrics defines all of them. The headline differs by experiment
 type, and reporting the wrong one is the most common way to make a result unreadable:
 
 | Experiment type | Headline | Why that one |

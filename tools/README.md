@@ -182,7 +182,7 @@ change is noticed rather than silently altering a published number.
 Two deliberate differences from MOSES's own filter, so our number is not
 compared to theirs by mistake:
 
-- We apply **MCF and PAINS only**, which is what CLAUDE.md defines. MOSES also
+- We apply **MCF and PAINS only**, which is what AGENTS.md defines. MOSES also
   requires every atom to be in an allowed element set and the molecule to be a
   single fragment.
 - Our PAINS comes from **RDKit's `FilterCatalog`** (480 entries; Baell &
@@ -223,7 +223,7 @@ The path is an RDKit implementation detail and has moved before; if
 | Citation | Preuer et al., *J. Chem. Inf. Model.* 58:1736 (2018) |
 | License | LGPL |
 | Install | `uv pip install fcd==1.2.2` |
-| Required? | Required in practice. CLAUDE.md calls `fcd` the headline number for unconditional generation, so a run without it has no headline result |
+| Required? | Required in practice. AGENTS.md calls `fcd` the headline number for unconditional generation, so a run without it has no headline result |
 
 **It downloads nothing.** The ChemNet weights ship inside the wheel as
 `fcd/ChemNet_v0.13_pretrained.pt` (5.6 MB), so there is no cache to redirect
@@ -246,7 +246,7 @@ Two things about how it is called, both load-bearing:
   floor is enforced on our side and records a reason instead.
 
 FCD compares two 512-dimensional Gaussians, so it is only meaningful once each
-side has enough molecules to estimate a covariance. At CLAUDE.md's N = 10,000
+side has enough molecules to estimate a covariance. At AGENTS.md's N = 10,000
 that is fine. Below a few hundred the number is dominated by the rank
 deficiency of the covariance rather than by any property of the model, so treat
 a small-sample `fcd` as a smoke signal and not a result.
@@ -265,7 +265,7 @@ a small-sample `fcd` as a smoke signal and not a result.
 | License | MIT |
 | Install | `bash tools/install.sh` |
 | Required? | Required when `bifunctional: true`; absent, `retrotac_*` record null and the quality gate has no substitute for SA score |
-| **Pending update** | **A newer retrained ensemble from the same authors is expected and this pin is not it.** Flagged 2026-12-18. When it lands, move together: `RETROTAC_HF_REPO` and `RETROTAC_HF_REVISION` in `src/metrics/_retrotac.py`, the `Pinned to` row above, `QUALITY_RETROTAC_MIN` in `src/metrics/_budget.py` (already uncalibrated against *this* pin, so it would be two models stale), and every committed `retrotac_*` figure, each of which measures whichever model produced it |
+| **Pending update** | **A newer retrained ensemble from the same authors is expected and this pin is not it.** Flagged 2026-12-18; re-checked on Hugging Face Hub on 2026-12-24 and `d4bed92aa9a73ee41af49da9f9bce4d1e026a079` remains the latest revision on `ailab-bio/RetroTAC`. When the new release lands, move together: `RETROTAC_HF_REPO` and `RETROTAC_HF_REVISION` in `src/metrics/_retrotac.py`, the `Pinned to` row above, `QUALITY_RETROTAC_MIN` in `src/metrics/_budget.py` (already uncalibrated against *this* pin, so it would be two models stale), and every committed `retrotac_*` figure, each of which measures whichever model produced it |
 
 **Why it exists at all.** SA score reads a PROTAC's size as difficulty.
 Measured here on 500 real TPD-DB degraders, median SA is 4.71 and **58.6% fail
@@ -383,7 +383,7 @@ DC-200, DN-218, VISC-664 and MP-4K. `SolvFunc-87.csv` carries `DC_Pred` and
 `DN_Pred`, which are *outputs* of the unreleased models rather than
 measurements, and `KBS-409.csv` carries no property column, so neither is a
 label source. `RX-392.csv` is the only released experimental label set. See
-`CLAUDE.md` § Status.
+`AGENTS.md` § Status.
 
 ---
 
@@ -420,7 +420,7 @@ substituting a refit.
 | Install | **not installed**, and no code reaches for it |
 | Required? | Required for those two experiments, neither of which exists. Mean-pooled, 1,280 dimensions |
 
-Specified in `CLAUDE.md` § *Conditional, categorical labels*; neither
+Specified in `AGENTS.md` § *Conditional, categorical labels*; neither
 experiment directory exists and `condition_dim` is bound to the count of named
 property columns by four validations, so this is a dependency of unwritten
 code and is recorded here rather than installed.
@@ -482,7 +482,7 @@ nothing here depends on a licensed collection.
 cages from 51 trialdehydes and 118 diamines, no failures. Heavy atoms: min 60,
 median **180**, 99th percentile 340, max 436, and **54.5% reach the 172-atom
 minimum of the real cage corpus against MCD's 1.20%**. That is the size-regime
-problem CLAUDE.md records as possibly fatal to the cage prior, and this corpus
+problem AGENTS.md records as possibly fatal to the cage prior, and this corpus
 does not have it.
 
 ---
@@ -712,7 +712,7 @@ component shape is familiar.
    compatible with CUDA 11.3. It depends on `mamba-ssm` and `causal-conv1d`,
    whose installation is already the subject of its own issue thread, and which
    publish CUDA wheels for x86_64. **Arrhenius GPU nodes are aarch64**, so by
-   CLAUDE.md's "no architecture assumptions" rule this dependency may simply not
+   AGENTS.md's "no architecture assumptions" rule this dependency may simply not
    be usable there, and it cannot run on the macOS laptop at all. Establish
    whether it builds on aarch64 BEFORE designing experiments around it.
 2. **It has no external-oracle component, so a fair comparison needs a patch.**
@@ -849,7 +849,7 @@ Determinants of Oral Absorption for PROTAC Protein Degraders", *J. Med. Chem.*
 PK: MW ≤ 950, cLogP 1–7, HBD ≤ 4 with unsatisfied HBD ≤ 2, HBA ≤ 15, TPSA ≤ 200
 Å², rotatable bonds ≤ 14, aromatic rings ≤ 5.
 
-This is **not** what `bRo5_pass_rate` computes. CLAUDE.md defines that as a core
+This is **not** what `bRo5_pass_rate` computes. AGENTS.md defines that as a core
 metric reported for every setting, small molecules included, so a
 degrader-specific window would be the wrong rule there. Recorded as the
 reference for degrader property windows if a PROTAC-specific metric is ever

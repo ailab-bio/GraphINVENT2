@@ -12,7 +12,7 @@
 # WHAT IT PRODUCES, and none of it is in a clone: `*.pickle` is gitignored
 # without exception, so every surrogate arrives by running this. The artifacts of
 # record are the `.log` beside each pickle and each directory's PERFORMANCE.md,
-# and those ARE committed -- see CLAUDE.md, "No model artifact is committed".
+# and those ARE committed -- see AGENTS.md, "No model artifact is committed".
 #
 # IT NEEDS OUTBOUND NETWORK. Each fit.sh re-pulls the TPDdb tables with
 # `download_data.py --source tpddb` before building its labels, which Arrhenius
@@ -85,9 +85,14 @@ echo
 # `set -euo pipefail`, so a failure inside one still stops THAT script at the
 # first bad step. The job still fails loudly: the status of each is printed and a
 # non-zero exit is carried to the end.
+# Fit all four surrogate experiments (completely separate from generative
+# model training; run on CPU in parallel with GPU prior training and before any
+# RL / goal_directed optimization jobs). Generative corpora retain all SMILES
+# regardless of missing activity labels, so generative datasets are larger than
+# the labeled surrogate tables fitted here.
 failed=""
 for e in surrogate_protac_optimization surrogate_protac_evaluation \
-         surrogate_mg_optimization; do
+         surrogate_mg_optimization surrogate_mg_evaluation; do
     echo "== ${e}"
     if "${RUN[@]}" "experiments/${e}/fit.sh"; then
         echo "   ok"

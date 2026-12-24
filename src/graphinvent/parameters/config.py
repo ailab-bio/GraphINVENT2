@@ -31,6 +31,7 @@ DEFAULTS_PATH = REPO_ROOT / "config" / "defaults.yaml"
 JOB_TYPES = (
     "preprocess",
     "unconditional",
+    "transfer",
     "conditional",
     "goal_directed",
     "generate",
@@ -582,25 +583,55 @@ def _validate(params: dict, config_path: Path) -> None:
     if params["smiles_file"] and not Path(params["smiles_file"]).exists():
         raise ValueError(f"smiles_file {params['smiles_file']} does not exist.")
 
-    if job_type in ("unconditional", "conditional"):
+    if job_type == "unconditional":
+        if params.get("resume_from"):
+            raise ValueError(
+                "job_type: unconditional trains from scratch and does not "
+                "accept resume_from.\n"
+                "To fine-tune from a checkpoint, use job_type: transfer:\n"
+                "    job_type: transfer\n"
+                f"    resume_from: {params['resume_from']}"
+            )
+        if params.get("pretrained_model_path"):
+            raise ValueError(
+                "job_type: unconditional does not read pretrained_model_path.\n"
+                "To fine-tune from a checkpoint, use job_type: transfer with "
+                "resume_from:\n"
+                "    job_type: transfer\n"
+                f"    resume_from: {params['pretrained_model_path']}"
+            )
+
+    if job_type == "transfer":
+        if params.get("pretrained_model_path"):
+            raise ValueError(
+                "job_type: transfer reads resume_from, not "
+                "pretrained_model_path.\nRename the key:\n"
+                f"    resume_from: {params['pretrained_model_path']}"
+            )
+        if not params.get("resume_from"):
+            raise ValueError(
+                "job_type: transfer requires resume_from pointing to the "
+                "checkpoint to fine-tune from. Use job_type: unconditional to "
+                "train from scratch."
+            )
+        if not Path(params["resume_from"]).exists():
+            raise ValueError(
+                f"resume_from {params['resume_from']} does not exist."
+            )
+
+    if job_type == "conditional":
         if params["resume_from"] and not Path(params["resume_from"]).exists():
             raise ValueError(
                 f"resume_from {params['resume_from']} does not exist. Remove "
                 "the key to train from scratch."
             )
-        # A training job loads weights from `resume_from` and never from
-        # `pretrained_model_path`, which belongs to generate and goal_directed.
-        # Setting the wrong one used to pass validation and be ignored, so a
-        # transfer-learning run silently trained from scratch: measured on the
-        # development set, epoch-1 validation loss was 2.870 either way, against
-        # 2.217 for a real resume.
         if params.get("pretrained_model_path"):
             raise ValueError(
-                f"job_type: {job_type} does not read pretrained_model_path, so "
+                "job_type: conditional does not read pretrained_model_path, so "
                 "the weights would be ignored and this would train from "
                 "scratch.\n"
-                "Transfer learning is an unconditional job with resume_from "
-                "set. Rename the key:\n"
+                "Warm-starting a conditional job uses resume_from. Rename the "
+                "key:\n"
                 f"    resume_from: {params['pretrained_model_path']}"
             )
 
@@ -680,7 +711,7 @@ def novelty_reference_sets(params: dict) -> list:
         try:
             produced_by = _read_yaml(checkpoint_config_path(checkpoint))
         except Exception as error:
-            # CLAUDE.md defines novelty as absent from every training split in
+            # AGENTS.md defines novelty as absent from every training split in
             # the checkpoint's lineage. Breaking here measured it against a
             # shorter lineage than the model actually saw, which can only move
             # novelty upward, and nothing recorded that it had happened.
@@ -731,7 +762,7 @@ def _apply_checkpoint_architecture(params: dict, explicit: dict) -> None:
     # The conditional warm start. A conditional dataset resumed from an
     # unconditional checkpoint used to raise here, which blocked all three
     # conditional experiments: every one of them resumes from its program's
-    # unconditional prior, as CLAUDE.md's starting-convention table requires,
+    # unconditional prior, as AGENTS.md's starting-convention table requires,
     # while `condition_dim` is fixed by the dataset. Both rules are right and
     # the guard made them contradictory.
     #
@@ -971,7 +1002,7 @@ def scan_corpus_features(
     every row. Sparse storage removed that on 2026-12-12 -- a row now costs what
     its own molecule costs -- and the percentile rule was retired on 2026-12-15 in
     favor of the maximum of the TASK corpus plus headroom, because a model capped
-    below a task molecule cannot represent it at all. See CLAUDE.md
+    below a task molecule cannot represent it at all. See AGENTS.md
     § "Hyperparameters".
 
     This value therefore survives as a fallback for a config that states no
@@ -1174,9 +1205,27 @@ def _load_dataset_features(params: dict) -> None:
             f"{params['split_type']} before training or sampling from it."
         )
     recorded = _read_yaml(source)
+    requested_max = int(params.get("max_n_nodes") or 0)
     for key in FEATURE_KEYS:
         if key in recorded:
             params[key] = recorded[key]
+    # On-the-fly zero-padding: a job may declare a LARGER `max_n_nodes` than the
+    # dataset was preprocessed with (for example, training a 150- or 440-node
+    # prior on ZINC250k preprocessed once at 75). `HDFDataset` zero-pads nodes,
+    # edges, and action-probability indices during mini-batch densification.
+    # Declaring a SMALLER cap than the preprocessed HDF5 is refused loudly.
+    dataset_max = int(params["max_n_nodes"])
+    if requested_max:
+        if requested_max < dataset_max:
+            raise ValueError(
+                f"max_n_nodes: {requested_max} is smaller than the "
+                f"preprocessed dataset's max_n_nodes ({dataset_max}) at "
+                f"{source}.\n"
+                "HDFDataset can zero-pad upward on the fly, but cannot "
+                "truncate graphs stored at a larger cap."
+            )
+        if requested_max > dataset_max:
+            params["max_n_nodes"] = requested_max
 
 
 def _detect_features(params: dict) -> None:
@@ -1258,9 +1307,17 @@ def _detect_features(params: dict) -> None:
             print(f"  {key:<14}: {params[key]}", flush=True)
 
 
-# The dataset properties that set the model's tensor widths. A checkpoint
+# The dataset properties that set the model's parameter shapes. A checkpoint
 # trained with a different value for any of them cannot be loaded into a model
 # built from this dataset.
+#
+# `max_n_nodes` is deliberately NOT in this tuple: `ActionProbReadout` is
+# node-equivariant (weights are shared across node slots and padding slots are
+# masked before softmax), so no learned parameter depends on `max_n_nodes` and
+# a checkpoint trained at one cap (e.g. ZINC250k at 75) transfers directly to a
+# dataset padded to a larger cap (e.g. 150 for PROTACs or 440 for cages).
+# `max_n_nodes` stays in `FEATURE_KEYS` and `Workflow.SPLIT_IDENTITY_KEYS`
+# because it still defines the HDF5 tensor padding and size-cap filtering.
 SHAPE_KEYS = (
     "atom_types",
     "formal_charge",
@@ -1271,7 +1328,6 @@ SHAPE_KEYS = (
     "use_dative_bonds",
     "use_explicit_H",
     "ignore_H",
-    "max_n_nodes",
 )
 
 
@@ -1468,9 +1524,9 @@ def derive(params: dict) -> namedtuple:
                 "condition_vector. Preprocess a tab-separated file with "
                 "property columns instead."
             )
-        if params["job_type"] == "unconditional" and params["condition_dim"] > 0:
+        if params["job_type"] in ("unconditional", "transfer") and params["condition_dim"] > 0:
             raise ValueError(
-                f"job_type: unconditional, but {params['dataset_dir']} was "
+                f"job_type: {params['job_type']}, but {params['dataset_dir']} was "
                 f"preprocessed with condition_dim: {params['condition_dim']}. "
                 "Use job_type: conditional, or an unconditional dataset."
             )

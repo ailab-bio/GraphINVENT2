@@ -83,7 +83,7 @@ yields a vocabulary containing −1 and +1 and the model can represent them.
 deriving: a value below the corpus maximum excludes everything above it
 *silently*, which is how `max_n_nodes: 220` dropped nine of Ahmad (2024)'s own 23
 cages. The builder prints the 99th percentile heavy-atom count, which is what
-CLAUDE.md says to use — **pin that number in `experiment.yaml` once you have
+AGENTS.md says to use — **pin that number in `experiment.yaml` once you have
 it**, because a stated value keeps a run reproducible when the detected
 percentile shifts. Expect the twenties to forties, with the oligo-ethoxylate
 nonionics as the long tail.

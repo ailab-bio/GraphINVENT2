@@ -525,42 +525,38 @@ def split_sdf_file(
 
     # Deduplicate and drop anything too large, in one pass.
     #
-    # The key is canonical SMILES where the molecule has one, which covers every
-    # metal-free corpus. A metal complex is keyed on its SDF title instead:
-    # `MolToSmiles` is exactly what cannot be trusted on one, and an SDF corpus
-    # is a set of distinct crystal depositions, so the title is unique by
-    # construction and the only duplicates it would miss are two depositions of
-    # the same compound. That is recorded rather than solved.
-    seen: dict = {}
+    # Structural deduplication uses canonical RDKit SMILES (including RDKit's
+    # dative `->`/`<-` dialect for metal complexes, which round-trips cleanly
+    # within RDKit), AND also checks `_Name` so duplicate depositions with the
+    # same structure OR the same identifier are collapsed. Falls back to `_Name`
+    # alone only if `MolToSmiles` fails.
+    seen_smiles: dict = {}
+    seen_names: dict = {}
     keep: list = []
     n_oversized = 0
     n_untitled = 0
     for index, mol in enumerate(molecules):
         # `GetNumAtoms`, matching `PreprocessingGraph.__init__`,
-        # `split_smiles_file` and `scan_corpus_features`. Gating on
-        # `GetNumHeavyAtoms` let a structure through that the graph then sized
-        # differently, and the SMILES path has no such gap only because
-        # implicit-H SMILES make the two counts equal.
+        # `split_smiles_file` and `scan_corpus_features`.
         if mol.GetNumAtoms() > max_n_nodes:
             n_oversized += 1
             continue
-        has_metal = any(
-            atom.GetSymbol() in constants.dative_acceptors for atom in mol.GetAtoms()
-        )
-        key = None
-        if not has_metal:
-            try:
-                key = rdkit.Chem.MolToSmiles(mol, canonical=True) or None
-            except (ValueError, RuntimeError):
-                key = None
-        if key is None:
-            key = mol.GetProp("_Name") if mol.HasProp("_Name") else ""
-            if not key:
-                key = f"__record_{index}"
-                n_untitled += 1
-        if key in seen:
+        smi_key = None
+        try:
+            smi_key = rdkit.Chem.MolToSmiles(mol, canonical=True) or None
+        except (ValueError, RuntimeError):
+            smi_key = None
+        name_key = mol.GetProp("_Name").strip() if mol.HasProp("_Name") else ""
+        if smi_key is None and not name_key:
+            n_untitled += 1
+        if smi_key is not None and smi_key in seen_smiles:
             continue
-        seen[key] = index
+        if name_key and name_key in seen_names:
+            continue
+        if smi_key is not None:
+            seen_smiles[smi_key] = index
+        if name_key:
+            seen_names[name_key] = index
         keep.append(index)
 
     if n_untitled:
@@ -583,15 +579,48 @@ def split_sdf_file(
     elif split_type == "scaffold":
         from rdkit.Chem.Scaffolds import MurckoScaffold
 
+        def _organic_ligand_scaffold_key(mol) -> str:
+            """
+            For a metal-organic complex, disconnect dative/metal bonds and
+            strip metal acceptors so cages sharing the same organic ligand or
+            vertex scaffold group together rather than degenerating to random.
+            """
+            metal_idxs = [
+                atom.GetIdx()
+                for atom in mol.GetAtoms()
+                if atom.GetSymbol() in constants.dative_acceptors
+            ]
+            if not metal_idxs:
+                return MurckoScaffold.MurckoScaffoldSmiles(
+                    mol=mol, includeChirality=False
+                )
+            rw = rdkit.Chem.RWMol(mol)
+            for idx in sorted(metal_idxs, reverse=True):
+                rw.RemoveAtom(idx)
+            organic = rw.GetMol()
+            scaffolds = set()
+            for frag in rdkit.Chem.GetMolFrags(organic, asMols=True, sanitizeFrags=False):
+                try:
+                    rdkit.Chem.SanitizeMol(frag)
+                    scaf = MurckoScaffold.MurckoScaffoldSmiles(
+                        mol=frag, includeChirality=False
+                    )
+                    if not scaf:
+                        scaf = rdkit.Chem.MolToSmiles(frag, canonical=True)
+                except (ValueError, RuntimeError):
+                    try:
+                        scaf = rdkit.Chem.MolToSmiles(frag, canonical=True)
+                    except (ValueError, RuntimeError):
+                        scaf = ""
+                if scaf:
+                    scaffolds.add(scaf)
+            return ".".join(sorted(scaffolds))
+
         groups: dict = {}
         for position, mol in enumerate(kept):
             try:
-                scaffold = MurckoScaffold.MurckoScaffoldSmiles(
-                    mol=mol, includeChirality=False
-                )
+                scaffold = _organic_ligand_scaffold_key(mol)
             except (ValueError, RuntimeError):
-                # A metal complex often has no computable Murcko scaffold. Its
-                # own group, as for a ring-free molecule in the SMILES path.
                 scaffold = ""
             key = scaffold if scaffold else f"__ungrouped_{position}"
             groups.setdefault(key, []).append(position)
@@ -751,20 +780,22 @@ def split_smiles_file(
         if mol is not None and mol.GetNumAtoms() > max_n_nodes:
             n_oversized += 1
             continue
-        # Keyed on the representation the MODEL sees, not on the isomeric
-        # string. With use_chirality false the graph carries no chiral tag, so
-        # two epimers are one molecule to the model; keying on the isomeric
-        # SMILES let them survive as two records and land in different splits,
-        # which trains on a molecule and then selects the checkpoint on the
-        # same molecule. Measured on the TPD-DB degrader corpus, flattening
-        # collapses 1,578 of 21,429 entries, and the shipped toy split had one
-        # such pair straddling train and validation: the two alpha-methyl
-        # epimers of one VH032-type VHL ligand.
-        key = (
-            Chem.MolToSmiles(mol, isomericSmiles=use_chirality)
-            if mol is not None
-            else smi
-        )
+        # Keyed on the representation the MODEL sees: tetrahedral R/S when
+        # `use_chirality` is true, and flat otherwise. Double-bond E/Z geometry
+        # is not encoded in the graph representation, so bond stereo is cleared
+        # before canonicalizing so E/Z diastereomers that map to identical
+        # graphs cannot straddle train/valid/test splits.
+        if mol is not None:
+            if use_chirality:
+                mol_copy = Chem.Mol(mol)
+                for bond in mol_copy.GetBonds():
+                    if bond.GetStereo() != Chem.BondStereo.STEREONONE:
+                        bond.SetStereo(Chem.BondStereo.STEREONONE)
+                key = Chem.MolToSmiles(mol_copy, isomericSmiles=True)
+            else:
+                key = Chem.MolToSmiles(mol, isomericSmiles=False)
+        else:
+            key = smi
         if key in seen:
             continue
         seen[key] = i

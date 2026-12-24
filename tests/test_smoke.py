@@ -41,7 +41,7 @@ TRAINING = {
     "seed": 1,
 }
 
-# What a goal_directed job must declare on top of TRAINING. CLAUDE.md names
+# What a goal_directed job must declare on top of TRAINING. AGENTS.md names
 # `success_threshold` and `success_definition` among the three values set per
 # experiment and never inherited, and `config/defaults.yaml` supplies no
 # default for the threshold, so a job that omits it raises rather than
@@ -122,9 +122,12 @@ def test_transfer_learning_resumes_from_a_checkpoint(dataset, checkpoint):
     run_job(
         job_dir,
         {
-            "job_type": "unconditional",
+            "job_type": "transfer",
             "dataset_dir": str(dataset),
             "resume_from": str(checkpoint),
+            # Exercise on-the-fly zero-padding upward from dataset max_n_nodes
+            # (34) to a larger cap (48) with the node-equivariant readout.
+            "max_n_nodes": 48,
             **TRAINING,
         },
     )
@@ -257,7 +260,7 @@ def test_goal_directed_optimizes_against_an_oracle(dataset, checkpoint):
     ]
     assert len(steps) > 1, f"score.log recorded no learning step: {steps}"
 
-    # CLAUDE.md names the best agent twice -- as what the experiment's final
+    # AGENTS.md names the best agent twice -- as what the experiment's final
     # sampling job draws from, and as the model the generation-quality metrics
     # are computed over. It used to exist only as a deepcopy in an attribute:
     # there was no torch.save of it anywhere, so a finished campaign left
@@ -338,7 +341,7 @@ def test_generate_writes_molecules(dataset, checkpoint):
             "seed": 1,
         },
     )
-    # CLAUDE.md's Job types table names this file molecules.smi.
+    # AGENTS.md's Job types table names this file molecules.smi.
     assert (job_dir / "results" / "molecules.smi").exists()
 
     # A batch can come back larger than batch_size, so the generated list is
@@ -394,7 +397,7 @@ def test_generate_in_evaluate_mode_scores_the_model(dataset, checkpoint):
         },
     )
     # `sample_mode: evaluate` exists to compute NLL and UC-JSD, and
-    # metrics.json is where CLAUDE.md puts them. It used to assert that
+    # metrics.json is where AGENTS.md puts them. It used to assert that
     # logs/generation.log existed, which the generate path no longer writes:
     # that file recorded the first generation batch only, so every rate in it
     # described `batch_size` molecules while the sample was `n_samples`.

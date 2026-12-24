@@ -13,10 +13,13 @@
 # data/datasets/zinc250k/. This dataset_dir holds only the split set, because
 # max_n_nodes is a SPLIT_IDENTITY_KEY and three caps cannot share one split
 # directory; data/datasets/zinc250k_n150/SOURCES.md records why.
-dataset_dir: zinc250k_n150
+# The MEDIUM prior: ZINC250k at max_n_nodes 150, transferred sequentially from
+# prior_small. Reuses the single preprocessed data/datasets/zinc250k/ split and
+# zero-pads tensors from 75 -> 150 on the fly during mini-batch densification.
+dataset_dir: zinc250k
 
-# 150, settled 2026-12-15, and it is a departure from CLAUDE.md's
-# 99th-percentile rule with the same justification cage_prior uses.
+# 150, settled 2026-12-15, and it is a departure from AGENTS.md's
+# 99th-percentile rule with the same justification prior_large uses.
 #
 # The cap has to cover the TASK corpus, not this one: ZINC250k maxes at 38
 # heavy atoms, but the prior trained here is fine-tuned onto the combined PROTAC

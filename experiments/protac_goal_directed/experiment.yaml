@@ -1,7 +1,7 @@
 dataset_dir: tpddb_protac
-# 150, matching protac_prior. max_n_nodes is a SHAPE_KEY read from the
+# 150, matching prior_medium. max_n_nodes is a SHAPE_KEY read from the
 # checkpoint, so every PROTAC experiment carries the same value; see
-# protac_prior/experiment.yaml for why it is not the 99th percentile.
+# prior_medium/experiment.yaml for why it is not the 99th percentile.
 max_n_nodes: 150
 bifunctional: true
 # The bifunctional triage stack: structural alerts, then RetroTAC >= 0.30 on the
@@ -42,7 +42,7 @@ property_window:
 #
 # `pooled/pdc50.pickle` is fitted across every target at once over a Morgan2
 # count fingerprint plus one-hot POI, E3 ligase and cell line, which is what
-# CLAUDE.md specifies. The target is not baked into the artifact: it is the POI
+# AGENTS.md specifies. The target is not baked into the artifact: it is the POI
 # one-hot in the input, and `assay_context` below is what sets it. An rl_ar or
 # rl_kras job therefore names the SAME pickle and changes one line.
 #
@@ -68,6 +68,13 @@ property_window:
 # explains R^2 +0.390; the within-target median across all 18 targets is
 # +0.095 and eight targets are no better than their own mean. SMARCA2 is one
 # of the targets this fit genuinely works for.
+# THREE POOLED PROTAC ACTIVITY SURROGATES (fitted separately by
+# experiments/surrogate_protac_optimization/fit.sh, Morgan radius 8 / 2048
+# count fingerprints + descriptors + one-hot poi, ligase, cell_line):
+#   1. pdc50_activity     : pDC50 regression (clipped_linear 5.0 -> 10.0)
+#   2. dmax_activity      : Dmax regression (clipped_linear 0.0 -> 1.0)
+#   3. degrader_activity  : binary degradation classifier (continuous proba gate)
+# Combined continuously as a product under `score_type: continuous`.
 oracles:
   pdc50_activity:
     type: sklearn
@@ -77,52 +84,53 @@ oracles:
     assay_context:
       poi: smarca2
       cell_line: unspecified
+      ligase: unspecified
     transform:
       type: clipped_linear
       low: 5.0
       high: 10.0
+  dmax_activity:
+    type: sklearn
+    path: experiments/surrogate_protac_optimization/pooled/dmax.pickle
+    output: predict
+    direction: maximize
+    assay_context:
+      poi: smarca2
+      cell_line: unspecified
+      ligase: unspecified
+    transform:
+      type: clipped_linear
+      low: 0.0
+      high: 1.0
+  degrader_activity:
+    type: sklearn
+    path: experiments/surrogate_protac_optimization/pooled/activity.pickle
+    output: proba
+    direction: maximize
+    assay_context:
+      poi: smarca2
+      cell_line: unspecified
+      ligase: unspecified
 
-# DMAX IS FITTED AND IS DELIBERATELY NOT A SCORE COMPONENT.
-#
-# `pooled/dmax.pickle` exists and takes the same assay_context, so it can be
-# queried for any target. It is not combined into the reward. CLAUDE.md says
-# the two endpoints combine "equally weighted" but names no function, and the
-# measurement argues against doing it blind: the pooled Dmax fit's overall
-# warhead-grouped R^2 is +0.490, yet its within-target median is -0.493 and 13
-# of 18 targets are worse than predicting their own mean. Almost all of that
-# +0.490 is between-target variance. Added to the reward at equal weight it
-# would contribute noise to the ranking that a campaign actually performs.
-# Settling the combination rule is a pharmacological decision, not a wiring
-# one, and it is recorded in TODO.md.
-
-# The evaluation surrogate rescores the final molecules with a model that saw
-# strictly more data than the one that rewarded them. It is never the reward,
-# so it is not in `oracles:`. A large gap against top10_mean_at_10k, when the
-# two agree on held-out real molecules, is evidence of exploitation.
-# It carries the SAME output and transform as the optimization oracle, because
-# a gap between two differently scaled scores measures the scaling. `output`
-# was unset, which defaulted to `proba` and called predict_proba on a
-# RandomForestRegressor; the metrics layer caught the AttributeError and
-# recorded eval_oracle_top10_mean as a missing optional tool, so the detector
-# reported its own misconfiguration as an absent dependency.
+# Independent ExtraTrees evaluation oracle fitted on all available rows
+# (experiments/surrogate_protac_evaluation/fit.sh). Rescores final molecules
+# only; never used in optimization.
 evaluation_oracle:
   type: sklearn
-  # Written by experiments/surrogate_protac_evaluation/fit.sh. This used to
-  # name surrogate_protac_optimization/smarca2/evaluation.pickle, which no
-  # script writes: the file on disk was an artifact of the superseded
-  # two-surrogate layout, so eval_oracle_top10_mean was computed against a
-  # pickle nobody could regenerate and would have raised FileNotFoundError
-  # the moment it was cleaned up.
-  path: experiments/surrogate_protac_evaluation/smarca2_pdc50.pickle
+  path: experiments/surrogate_protac_evaluation/pooled/pdc50.pickle
   output: predict
   direction: maximize
+  assay_context:
+    poi: smarca2
+    cell_line: unspecified
+    ligase: unspecified
   transform:
     type: clipped_linear
     low: 5.0
     high: 10.0
 # The set the OPTIMIZATION surrogate was fitted on, for
 # top100_outside_domain_rate. Not the generative model's training split.
-surrogate_training_set: data/surrogates/smarca2_pdc50.tsv
+surrogate_training_set: data/surrogates/pooled_pdc50.tsv
 
 # warhead_scaffold, because a whole-molecule Bemis-Murcko scaffold of a
 # PROTAC contains every ring system and is nearly unique per compound, so a

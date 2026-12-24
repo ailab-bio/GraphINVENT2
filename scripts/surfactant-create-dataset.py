@@ -43,7 +43,7 @@ What it does enforce, and why each is malformation rather than scope:
   * duplicates, on canonical SMILES, keeping the first.
 
 It reports and does NOT enforce the heavy-atom distribution, because
-`max_n_nodes` is derived from it rather than chosen: CLAUDE.md says to take the
+`max_n_nodes` is derived from it rather than chosen: AGENTS.md says to take the
 99th percentile heavy-atom count and record the number, which this prints.
 Nothing here imposes a size bound.
 """
@@ -281,7 +281,7 @@ def main() -> int:
     print(f"  heavy atoms: min {heavy[0]}, median {pct(0.50)}, "
           f"99th pct {pct(0.99)}, max {heavy[-1]}", flush=True)
     print(f"  SET max_n_nodes: {pct(0.99)}", flush=True)
-    print("  CLAUDE.md derives max_n_nodes from the data as the 99th percentile "
+    print("  AGENTS.md derives max_n_nodes from the data as the 99th percentile "
           "heavy-atom count; that is the number above. Preprocessing cost grows "
           "superlinearly with it, so measure a subset before a full run.",
           flush=True)

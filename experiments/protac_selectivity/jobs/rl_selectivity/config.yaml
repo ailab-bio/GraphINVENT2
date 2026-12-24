@@ -2,7 +2,14 @@ job_type: goal_directed
 pretrained_model_path: experiments/protac_transfer/jobs/transfer_arm/checkpoints/model_restart_20.pth
 sigma: 20
 # Paired delta-pDC50. The surrogate does not exist yet; see instructions.md.
-score_components: ["smarca2_smarca4_delta_activity"]
+score_components:
+  - on_target_pdc50
+  - on_target_dmax
+  - on_target_activity
+  - off_target_pdc50
+  - off_target_dmax
+  - off_target_activity
+score_thresholds: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
 #
 # The transform is required for a regression output and its bounds are a
 # modeling decision: the native value is a paired delta-pDC50 in log units, so
@@ -10,20 +17,12 @@ score_components: ["smarca2_smarca4_delta_activity"]
 # SMARCA2) scores the window the matched pairs occupy. Without it the identity
 # transform clamps every prediction into [0, 1] and the reward is flat above
 # one log unit, which is the whole region of interest.
-oracles:
-  smarca2_smarca4_delta_activity:
-    type: sklearn
-    path: data/surrogates/protac_delta_pdc50_oracle.pickle
-    output: predict
-    direction: maximize
-    transform:
-      type: clipped_linear
-      low: 0.0
-      high: 2.0
+# Oracles inherited from experiment.yaml (on_target_* for SMARCA2 maximize,
+# off_target_* for SMARCA4 minimize, reusing the three pooled PROTAC models).
 # On the transformed [0, 1] scale, which is what success_rate compares against:
 # 0.5 is a delta-pDC50 of 1.0 log unit under the transform above.
-success_threshold: 0.5
-success_definition: "transformed score >= 0.5, which is a predicted paired delta-pDC50 >= 1.0 log unit in favour of SMARCA2 under the clipped_linear transform from 0.0 to 2.0, over unique valid molecules; the empirical median window in the 123 matched pairs is +1.27 log"
+success_threshold: 0.15
+success_definition: "continuous product of SMARCA2 (pDC50, Dmax, activity) and inverted SMARCA4 (1 - pDC50, 1 - Dmax, 1 - activity) >= 0.15 over unique valid molecules"
 # The per-step trajectory -- validity, uniqueness, novelty and internal
 # diversity at every evaluation step -- is written to TensorBoard and nowhere
 # else now that logs/generation.log is gone. The diversity-collapse figure is

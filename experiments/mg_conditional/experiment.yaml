@@ -19,7 +19,7 @@ conditioning:
   source: smiles_file
 # The same three columns named as a panel, which is what selects the
 # categorical metric set over the continuous one.
-# GSPT1, VAV1 and CK1-alpha, CLAUDE.md's settled trio, replacing the
+# GSPT1, VAV1 and CK1-alpha, AGENTS.md's settled trio, replacing the
 # IKZF / GSPT1 / RBM39 panel of the superseded grid on 2026-12-13. `is_csnk1a1`
 # and not `is_ck1a`: the column is named for the canonical symbol
 # `data/surrogates/target_symbol_map.tsv` resolves CK1-alpha onto, so the class

@@ -166,7 +166,7 @@ def main() -> int:
     print("a property of the corpus rather than a defect in the run: those rows are")
     print("distinct graphs to the model and each is trained on once. Read it as how")
     print("much stereochemistry the corpus carries where it matters -- and as what")
-    print("would be lost if the key were ever turned back off. See CLAUDE.md,")
+    print("would be lost if the key were ever turned back off. See AGENTS.md,")
     print("'The edge vocabulary', and RUN.md section B5.")
     return 0
 

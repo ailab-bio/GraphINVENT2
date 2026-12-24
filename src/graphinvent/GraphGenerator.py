@@ -811,40 +811,6 @@ class GraphGenerator:
         # node_idx -> desired CIP code for the graph currently being decoded
         desired_cip: dict = {}
 
-        def _apply_chirality(molecule: rdkit.Chem.Mol, centers: dict) -> None:
-            """
-            Restores R/S stereochemistry recorded while decoding the atoms.
-
-            A CIP code depends on the neighbor ordering, so it cannot be
-            written onto an isolated atom.  Each center is given a tetrahedral
-            tag, RDKit recomputes the codes, and centers that came out with the
-            wrong handedness are flipped.
-            """
-            from rdkit.Chem import ChiralType
-
-            wanted = {
-                i: c
-                for i, c in centers.items()
-                if c in ("R", "S") and i < molecule.GetNumAtoms()
-            }
-            if not wanted:
-                return
-            try:
-                rdkit.Chem.SanitizeMol(molecule)
-            except (ValueError, RuntimeError):
-                return
-            for i in wanted:
-                molecule.GetAtomWithIdx(i).SetChiralTag(ChiralType.CHI_TETRAHEDRAL_CW)
-            rdkit.Chem.AssignStereochemistry(molecule, cleanIt=True, force=True)
-            flipped = False
-            for i, code in wanted.items():
-                atom = molecule.GetAtomWithIdx(i)
-                if atom.GetPropsAsDict().get("_CIPCode") != code:
-                    atom.SetChiralTag(ChiralType.CHI_TETRAHEDRAL_CCW)
-                    flipped = True
-            if flipped:
-                rdkit.Chem.AssignStereochemistry(molecule, cleanIt=True, force=True)
-
         def _features_to_atom(
             node_idx: int, node_features: torch.Tensor
         ) -> rdkit.Chem.Atom:
@@ -968,7 +934,7 @@ class GraphGenerator:
                         # what the validity funnel is for: returning None here
                         # counts the molecule invalid, where repairing the bond
                         # into a single bond would be exactly the repair
-                        # CLAUDE.md's validity definition forbids.
+                        # AGENTS.md's validity definition forbids.
                         return None
                     begin, end = oriented
                 molecule.AddBond(begin, end, bond_type)
@@ -987,7 +953,7 @@ class GraphGenerator:
                     pass
 
             if constants.use_chirality and molecule and desired_cip:
-                _apply_chirality(molecule, desired_cip)
+                util.apply_chirality(molecule, desired_cip)
 
             return molecule
 

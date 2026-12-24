@@ -407,6 +407,35 @@ class TestHDF5RoundTrip:
         stored_nodes, stored_edges, stored_apd = HDFDataset(
             str(split_dir / "train.h5")
         )[:]
+        # Also verify on-the-fly zero-padding to a larger max_n_nodes produces
+        # exact padded nodes/edges and remapped f_add / f_conn / f_term counts.
+        src_ds = HDFDataset(str(split_dir / "train.h5"))
+        pad_max = src_ds.max_n_nodes + 12
+        pad_ds = HDFDataset(str(split_dir / "train.h5"), target_max_n_nodes=pad_max)
+        pad_nodes, pad_edges, pad_apd = pad_ds[:]
+        assert pad_nodes.shape[1] == pad_max
+        assert pad_edges.shape[1:3] == (pad_max, pad_max)
+        assert torch.equal(pad_nodes[:, : src_ds.max_n_nodes, :], stored_nodes)
+        assert (pad_nodes[:, src_ds.max_n_nodes :, :] == 0).all()
+        assert torch.equal(
+            pad_edges[:, : src_ds.max_n_nodes, : src_ds.max_n_nodes, :], stored_edges
+        )
+        assert (pad_edges[:, src_ds.max_n_nodes :, :, :] == 0).all()
+        assert (pad_edges[:, :, src_ds.max_n_nodes :, :] == 0).all()
+        # Total action mass per row is preserved, f_add prefix matches, f_conn
+        # shifts cleanly, and f_term moves to the last slot.
+        f_add_src = src_ds.max_n_nodes * src_ds._f_add_elems
+        f_add_pad = pad_max * src_ds._f_add_elems
+        f_conn_src = src_ds.max_n_nodes * src_ds.n_edge_features
+        assert torch.equal(pad_apd[:, :f_add_src], stored_apd[:, :f_add_src])
+        assert (pad_apd[:, f_add_src:f_add_pad] == 0).all()
+        assert torch.equal(
+            pad_apd[:, f_add_pad : f_add_pad + f_conn_src],
+            stored_apd[:, f_add_src : f_add_src + f_conn_src],
+        )
+        assert (pad_apd[:, f_add_pad + f_conn_src : -1] == 0).all()
+        assert torch.equal(pad_apd[:, -1], stored_apd[:, -1])
+
         stored: dict = {}
         for row in range(len(stored_nodes)):
             key = (

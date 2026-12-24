@@ -121,6 +121,12 @@ def sdf_molecules(path: Union[str, Path]) -> List[rdkit.Chem.Mol]:
         # it recomputes the valences it can and leaves an atom whose valence has
         # no organic rule alone, rather than raising on the Fe.
         mol.UpdatePropertyCache(strict=False)
+        # Populate atomic chiral tags and `_CIPCode` on SDF structures so
+        # `PreprocessingGraph` with `use_chirality: true` sees the same
+        # tetrahedral stereochemistry as the SMILES reader.
+        if mol.GetNumConformers() > 0:
+            rdkit.Chem.AssignStereochemistryFrom3D(mol)
+        rdkit.Chem.AssignStereochemistry(mol, cleanIt=True, force=True)
         if any(atom.GetSymbol() == "H" for atom in mol.GetAtoms()):
             raise ValueError(
                 f"A structure in {path} keeps explicit hydrogens after "

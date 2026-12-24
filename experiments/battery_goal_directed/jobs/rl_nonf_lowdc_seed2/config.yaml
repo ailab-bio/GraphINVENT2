@@ -15,11 +15,11 @@
 job_type: goal_directed
 pretrained_model_path: experiments/battery_transfer/jobs/transfer_arm/checkpoints/model_restart_60.pth
 # The published fine-tuning schedule, mapped onto the rl_* keys. These differ
-# from the Atance et al. defaults CLAUDE.md gives (200 steps, best agent every
+# from the Atance et al. defaults AGENTS.md gives (200 steps, best agent every
 # 5, eval every 5): the step count and cadence agree, the batch size is this
 # experiment's own, and the published runs were early-stopped near 100 steps.
 # `battery_s7` is a PROPERTY-SHAPING objective -- a geometric mean over
-# permittivity, viscosity, melting point and redox potentials -- so CLAUDE.md's
+# permittivity, viscosity, melting point and redox potentials -- so AGENTS.md's
 # fixed setting for it is sigma 10, not the 20 that applies to an activity
 # objective. This block claimed 20 matched the spec and named the wrong branch;
 # sigma multiplies the score in the augmented likelihood, so 20 pulls the policy

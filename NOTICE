@@ -47,7 +47,7 @@ provenance and licence.
    log-likelihood / BAR loss, and the agent-versus-prior likelihood bookkeeping. This repository's
    git history carries the commit "modified based on the RL-GraphINVENT".
 
-   The fixed RL settings in CLAUDE.md § Hyperparameters -- BAR loss with alpha 0.5, sigma 10 for
+   The fixed RL settings in AGENTS.md § Hyperparameters -- BAR loss with alpha 0.5, sigma 10 for
    property-shaping and 20 for activity objectives, best agent updated every 5 learning steps,
    200 learning steps -- are taken from this work and from the citation below rather than tuned here.
 
@@ -128,7 +128,7 @@ provenance and licence.
    interpreter, launched outside submit.py, and unreachable from any job_type. It mirrors
    experiments/benchmark_sample_efficiency. Its generated molecules are scored by this
    repository's own metric functions, because a baseline scored by other code is not a comparison.
-   **Not yet built**; see CLAUDE.md § Status.
+   **Not yet built**; see AGENTS.md § Status.
 
    Citation:
    - H. H. Loeffler et al., "REINVENT 4: Modern AI-driven generative molecule design", Journal of

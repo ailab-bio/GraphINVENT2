@@ -196,7 +196,7 @@ def check_development_job() -> str:
 
     # These three stand in for `results/metrics.json`, which is what a check of
     # "the job produced its outputs" should really assert on. No job writes one
-    # yet; see the Status section of CLAUDE.md. Swap these for metrics.json once
+    # yet; see the Status section of AGENTS.md. Swap these for metrics.json once
     # it exists, rather than adding to them.
     produced = [
         DEV_JOB / "results" / "config.resolved.yaml",

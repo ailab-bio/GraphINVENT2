@@ -1,7 +1,9 @@
-# The molecular glue base corpus: ZINC250k drug-like space. The prior
-# trained here is the starting point for mg_transfer and for nothing
-# else.
-dataset_dir: zinc250k_n75
+# The SMALL base prior: ZINC250k at max_n_nodes 75.
+# Preprocessed ONCE into data/datasets/zinc250k/split_scaffold/ with the
+# unified organic feature vocabulary covering all five programs; prior_medium
+# (150) and prior_large (440) zero-pad this same preprocessed dataset on the
+# fly and transfer sequentially from prior_small -> prior_medium -> prior_large.
+dataset_dir: zinc250k
 # 75, settled 2026-12-15, raised from the 99th-percentile 54.
 #
 # The cap has to cover the TASK corpus, not this one: ZINC250k maxes at 38, but

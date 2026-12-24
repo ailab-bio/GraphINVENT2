@@ -77,7 +77,7 @@ split_type: scaffold
 # **The molecular-weight floor is the only definitional bound**, and it is what
 # the metric rests on. The drift that matters is DOWNWARD -- an autoregressive
 # model collapsing toward short fragments -- and a window with upper bounds only
-# scores that exact failure as perfect; CLAUDE.md records a toy run of
+# scores that exact failure as perfect; AGENTS.md records a toy run of
 # single-atom fragments scoring 1.0 against the inherited Ro5 default. 150 Da
 # rejects methane and benzene and admits every reference surfactant.
 #

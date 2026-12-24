@@ -1,5 +1,5 @@
 """
-Justification for this file, per the rule in CLAUDE.md's Tests section.
+Justification for this file, per the rule in AGENTS.md's Tests section.
 
 Nothing in `tests/` imported `src/oracles/` or `scripts/train-surrogate.py`
 before this file, and the three failures it guards are all silent:
@@ -11,7 +11,7 @@ before this file, and the three failures it guards are all silent:
    `KRAS/CRAF` must land in the same fold as plain `KRAS`, or the fold "holds
    out" a protein the model saw.
 2. Fold models the oracle ignores still produce a plausible uncertainty.
-   The detector CLAUDE.md specifies is disagreement between models fitted on
+   The detector AGENTS.md specifies is disagreement between models fitted on
    different data. If the oracle silently falls back to the spread across one
    forest's trees, every number still arrives, in the same units, and reward
    modulation runs on a signal that cannot detect extrapolation.

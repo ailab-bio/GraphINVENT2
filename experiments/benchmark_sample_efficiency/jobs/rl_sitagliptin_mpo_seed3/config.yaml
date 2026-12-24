@@ -24,7 +24,7 @@ job_type: goal_directed
 pretrained_model_path: experiments/prior_small/jobs/prior_zinc/checkpoints/model_restart_40.pth
 # The RL schedule uses its own keys. Setting `epochs` or `sample_every` here is
 # rejected: a learning step is not an epoch.
-# sigma 10 for a property-shaping objective, per CLAUDE.md's fixed RL settings.
+# sigma 10 for a property-shaping objective, per AGENTS.md's fixed RL settings.
 sigma: 10
 score_components: ["sitagliptin_mpo"]
 success_threshold: 0.4
@@ -74,7 +74,7 @@ slurm:
 screening_baseline_results: experiments/benchmark_sample_efficiency/jobs/rl_sitagliptin_mpo_seed3/results/screening_train.json
 
 # THE ACTIVE HOLDOUT IS DELIBERATELY NOT APPLIED HERE, and this is the one
-# place in the repository where that is correct. CLAUDE.md removes known
+# place in the repository where that is correct. AGENTS.md removes known
 # actives from training sets built from labeled data, so that rediscovering a
 # training molecule does not count as a discovery. ZINC250k carries no
 # annotations, but it certainly contains molecules these three classifiers

@@ -1,4 +1,4 @@
-# CLAUDE.md
+# AGENTS.md
 
 The specification for GraphINVENT2: what the system is, what it guarantees, and what every job type
 and every metric means. Operations live in `RUN.md`, with `CHECKLIST.md` as its bare command sequence,
@@ -408,11 +408,11 @@ experiments rather than three**. The count is unchanged at twenty and the compos
 
 | | prior | transfer | conditional | conditional_esm2 | goal_directed | selectivity |
 |---|---|---|---|---|---|---|
-| PROTAC | `protac_prior` | ✔ | ✔ | ✔ | ✔ | ✔ |
+| PROTAC | `prior_medium` | ✔ | ✔ | ✔ | ✔ | ✔ |
 | MG | `prior_small` | ✔ | ✔ | ✔ | ✔ | — |
 | battery | `prior_small` | ✔ | ✔ | — | ✔ | — |
 | surfactant | `prior_small` | ✔ | — | — | ✔ | — |
-| cage | `cage_prior` | ✔ | — | — | ✔ | — |
+| cage | `prior_large` | ✔ | — | — | ✔ | — |
 
 So: three priors, five transfers, three conditionals, two `conditional_esm2`, five goal-directed,
 one selectivity — nineteen — plus `benchmark_sample_efficiency`, which belongs to no program. Cage has
@@ -722,28 +722,25 @@ needs no second model.
 
 ### The prior structure
 
-**Every prior trains on ZINC250k and nothing else, and a program becomes itself at the transfer step.
-Three priors, differing only in `max_n_nodes`.** Settled 2026-12-15. This section said "the five
-program priors are never shared with each other" until then, and that rule is retired rather than
-qualified; `PROGRAM.md` § "The prior structure" carries the decision, the four costs it incurs and
-the build status, and is the document to read before changing any of it.
+**Node-equivariant readout, on-the-fly padding & sequential priors (implemented 2026-12-24).**
+`ActionProbReadout` no longer flattens per-atom scores across `max_n_nodes`. Tier 1 maps each node's
+hidden state to `mlp1_hidden_dim` (SELU), and tier 2 scores `[tier1_v, graph_emb]` per node with
+weights shared across all node positions, masking padded slots with `-big_negative` (leaving slot 0
+unmasked on empty graphs). Consequently, no model parameter depends on `max_n_nodes`, `max_n_nodes`
+is removed from `SHAPE_KEYS` (it remains in `FEATURE_KEYS` and `Workflow.SPLIT_IDENTITY_KEYS`), and
+a checkpoint trained at one `max_n_nodes` transfers directly to any larger `max_n_nodes` whenever
+the atom/bond feature vocabularies match. In addition, `HDFDataset` supports on-the-fly upward
+zero-padding (`target_max_n_nodes >= source_max_n_nodes`), remapping sparse `action_probs` indices
+at mini-batch densification time. **ZINC250k is therefore preprocessed ONCE** (`data/datasets/zinc250k/`,
+`max_n_nodes: 75`, scanning the unified organic vocabulary across all five programs), and the three
+priors train **sequentially** via `job_type: transfer`: `prior_small` (cap 75, 40 epochs) →
+`prior_medium` (cap 150, 10 epochs) → `prior_large` (cap 440, 10 epochs).
 
-| prior | experiment | `dataset_dir` | cap | serves | transfers onto |
-|---|---|---|---|---|---|
-| small | `prior_small` | `zinc250k_n75` | 75 | glue, battery, surfactant, the benchmark | `tpddb_glue`; the surfactant corpus; Batt-SLM |
-| medium | `protac_prior` | `zinc250k_n150` | 150 | PROTAC | `tpddb_protac_combined` |
-| large | `cage_prior` | `zinc250k_n440` | 440 | coordination cage | `cage_organic`, then `cage_moc` |
-
-`prior_small` is the only one renamed — it was `mg_prior` — because it is the only one serving more
-than its own program. `protac_prior` and `cage_prior` keep their names and serve exactly one program
-each.
-
-**Three `dataset_dir`s for one corpus file**, which is necessary rather than tidy. The corpus lives
-once at `data/datasets/zinc250k/zinc250k.smi` and each prior names it as `smiles_file`; a split set
-lives at `<dataset_dir>/split_<split_type>/` and `split_dir_for` derives that from `dataset_dir` and
-`split_type` alone, so three caps under one `dataset_dir` would each overwrite the last. It is caught
-rather than silent — `max_n_nodes` is in `Workflow.SPLIT_IDENTITY_KEYS` — and a directory per cap is
-the remedy that error recommends.
+| prior | experiment | `dataset_dir` | cap | resumes from | serves | transfers onto |
+|---|---|---|---|---|---|---|
+| small | `prior_small` | `zinc250k` | 75 | — (from scratch) | glue, battery, surfactant, the benchmark | `tpddb_glue`; the surfactant corpus; Batt-SLM |
+| medium | `prior_medium` | `zinc250k` | 150 | `prior_small` | PROTAC | `tpddb_protac_combined` |
+| large | `prior_large` | `zinc250k` | 440 | `prior_medium` | large-molecule / coordination cage | `cage_organic`, then `cage_moc` |
 
 **`extra_dataset` is a list**, and `prior_small` is why: a prior and its task corpus must share one
 feature vocabulary or the checkpoint cannot load into the task model, and `prior_small` has three task
@@ -820,40 +817,34 @@ comparable quantity.
 
 ## Job types
 
-Five job types. These names are the only accepted values; there are no aliases.
+Six job types. These names are the only accepted values; there are no aliases.
 
-A job type is a distinct top-level entry point into the code, which is why the list is five and not
-three or seven: the five are the dispatch keys in `main.py`. A variation that reuses an entry point
-is configuration, not a job type.
-
-**The evaluation functions are four, not five, and the mapping is not one to one.** This paragraph
-claimed five until 2026-12-14. `src/metrics/_run.py` holds `evaluate_generation`,
-`evaluate_goal_directed`, `evaluate_training` and `evaluate_model_scoring`: `unconditional` and
-`conditional` share `evaluate_training`, because a training job reports efficiency and curves and
-the two differ only in what the model conditions on; `generate` splits across two of them by
-`sample_mode`, since `generate` computes the core table and `evaluate` computes NLL and UC-JSD; and
-`preprocess` has none, because it writes no metrics. So the dispatch keys are the five and the
-evaluation functions are a different count, which is why only the first half of that claim held.
+A job type is a distinct top-level entry point in `main.py`. `transfer` was promoted to a 6th job
+type on 2026-12-24 so transfer configs are unmistakable in `metrics.json` and `check-experiments.py`
+while still sharing one supervised `Workflow.training_phase()` loop with `unconditional` and
+`conditional`.
 
 | job_type | Purpose | Needs | Produces |
 |---|---|---|---|
-| `preprocess` | Turn a SMILES file into training-ready HDF5 and create the data splits | SMILES or TSV file | HDF5 per split (nodes, edges, action probabilities; `condition_vector` if property columns are present), the three split files, `preprocessing.yaml` recording exactly how the splits were made |
-| `unconditional` | Train a generative model on a dataset | preprocessed HDF5 | checkpoint, training curves |
-| `conditional` | Train a model that conditions generation on property values or a categorical label | preprocessed HDF5 containing `condition_vector` | checkpoint, training curves |
+| `preprocess` | Turn a SMILES or SDF file into training-ready HDF5 and create the data splits | SMILES, TSV, or SDF file | HDF5 per split (nodes, edges, action probabilities; `condition_vector` if property columns are present), the three split files, `preprocessing.yaml` |
+| `unconditional` | Train a generative model from scratch on a dataset (refuses `resume_from`) | preprocessed HDF5 | checkpoint, training curves |
+| `transfer` | Fine-tune a pretrained checkpoint on a new dataset or larger `max_n_nodes` (requires `resume_from`) | preprocessed HDF5, `resume_from` checkpoint | checkpoint, training curves, `epochs_to_match` (when `control_job_dir` is set) |
+| `conditional` | Train a model that conditions generation on property values or a categorical label (supports optional `resume_from` warm-start) | preprocessed HDF5 containing `condition_vector` | checkpoint, training curves |
 | `goal_directed` | Optimize a trained model toward an oracle with policy-gradient RL | checkpoint, oracle name | checkpoint, oracle call log, score trajectory |
-| `generate` | Sample molecules from a checkpoint and evaluate them | checkpoint | `molecules.smi`, `metrics.json`, `report.html` |
+| `generate` | Sample molecules from a checkpoint and evaluate them, or score held-out likelihood (`sample_mode: evaluate`) | checkpoint | `molecules.smi`, `metrics.json`, `report.html` |
 
 Notes that are easy to get wrong:
 
-- **Transfer learning is `unconditional` with `resume_from` set.** It is not a separate job type.
-- **`conditional` requires** `condition_dim > 0` and a `condition_vector` dataset in the HDF5. Both
-  are checked up front with a message naming what is missing.
+- **`unconditional` refuses `resume_from`; `transfer` requires `resume_from`.** Both share one
+  supervised training loop (`Workflow.training_phase()`).
+- **`conditional` requires** `condition_dim > 0` and a `condition_vector` dataset in the HDF5, and
+  still accepts an optional `resume_from` checkpoint to warm-start from an unconditional prior.
 - **`generate` has two modes.** `sample_mode: generate` writes molecules and computes the metrics
   below. `sample_mode: evaluate` computes NLL and UC-JSD.
 - **Training jobs do not compute the core metric table.** A training job has no sample of its own and
-  generating one doubles the cost of training, so it reports model efficiency and its training
-  curves. Each experiment's `instructions.md` names the `generate` job that produces its core
-  metrics, so nobody reads a training job's handful of keys as the whole table.
+  generating one doubles the cost of training, so it reports model efficiency, its training curves,
+  and (for `transfer` with `control_job_dir`) `epochs_to_match`. Each experiment's `instructions.md`
+  names the `generate` job that produces its core metrics.
 
 ---
 
@@ -1095,10 +1086,13 @@ and raises naming both the key and the implemented set. This is where "fail loud
 decorative: a value that falls through to a default costs an afternoon at best, and at worst produces
 results that look right and are not. The keys are `job_type`, `split_type`, `sample_mode`, `device`,
 `score_type`, `score_components`, `decoding_route`, `condition_type`, `conditioning.source`, and each
-oracle's `type`. `use_dative_bonds` and `use_aromatic_bonds` are not in that list because they are
-booleans with no unimplemented value, but they do change `n_edge_features` and so every stored
-tensor's width, which is why both are in `SHAPE_KEYS` and are read from the checkpoint rather than
-the config when one is loaded.
+oracle's `type`. `score_type` defaults to `continuous` in `config/defaults.yaml` (continuous scoring
+functions are preferred over binary/categorical wherever possible). `use_dative_bonds` and
+`use_aromatic_bonds` are not in that list because they are booleans with no unimplemented value, but
+they do change `n_edge_features` and so every stored tensor's width, which is why both are in
+`SHAPE_KEYS` and are read from the checkpoint rather than the config when one is loaded.
+`max_n_nodes` is no longer in `SHAPE_KEYS` because the node-equivariant `ActionProbReadout` has
+position-independent parameter shapes.
 
 Two of these need more than a value check, because the value is consistent and the *correspondence*
 is not. `conditioning.properties` must name the property columns of the SMILES file in the file's
@@ -1221,7 +1215,7 @@ molecules that reached it, and `triage_pass_rate` end to end.
 | battery solvent | `no_fluorine`, then `synthesizability` (`sa_score < 4.5`, whole-molecule), then `dielectric_constant` (`< 10.0`), then `chelation_propensity` (`cpi < 0.5`). **`synthesizability` was added 2026-12-15**: the published funnel has an SA-score stage (SI section 5 lists permittivity, SA score, maximum Tanimoto, CPI) and this stack omitted it, so our funnel was short a gate the comparison depends on. It is not inert at solvent size — measured on a seeded 3,000-molecule Batt-SLM sample, median SA is 3.44 and `< 4.5` passes 91.87%, against 93.93% on drug-like ZINC. It runs **second rather than in the published position after permittivity**, because permittivity is not computable here and a stack stops at its first blocker, so the published ordering would mean the SA gate never ran; the per-stage denominators therefore differ from the published funnel's and that must be said when quoting them. **No structural-alert stage**, deliberately: MCF and PAINS encode assay-interference and mammalian-toxicity liabilities for a compound that will enter an animal and carry no meaning for an electrolyte solvent. Measured, they reject 7 of the 15 reference solvents in this program's own oracle-validation set and 18.9% of a 2,000-molecule Batt-SLM sample, MCF19 taking the acyclic acetals that are the leading non-fluorinated weakly-solvating chemotype and the chemistry this campaign searches for. The published funnel has no such stage either, so adding one would make our funnel non-comparable to it. This row listed `structural_alerts` first until 2026-10-29; `src/metrics/_filters.py` never implemented it and records the measurement |
 | bifunctional | `structural_alerts`, then `retrotac` (`retrotac >= 0.30` on the whole molecule), then `warhead_synthesizability` (`sa_score < 4.5` on the decomposed warhead) |
 | coordination cage | `assembles` (a single connected component carrying at least two metal centers, each at a coordination number its element supports), then `enclosed_cavity` (a cavity of at least 50 A^3, so there is something to encapsulate), then `ligand_synthesizability` (`sa_score < 4.5` on each ligand after the metals are stripped). **No structural-alert stage**, for the same reason the battery stack has none: MCF and PAINS encode liabilities for a compound entering an animal, and a catalytic host is not one. **No whole-molecule SA stage either**, for the reason the bifunctional stack moves SA to the warhead and more so: SA score reads size as difficulty, and a cage is three to four times a PROTAC. The gate moves to the ligand, where the fragment is drug-sized and SA behaves, exactly as it moves to the warhead for a degrader |
-| surfactant | `synthesizability` (`sa_score < 4.5` on the whole molecule), then `amphiphilicity`. **No structural-alert stage**, for the battery and cage reason: a detergent does not enter an animal. **Whole-molecule SA, unlike the bifunctional and cage stacks**, because a surfactant is a head group on an alkyl chain and SA behaves on one the way it behaves on a drug-like molecule, so none of the reasons to move the gate apply. The cheap gate runs first and `amphiphilicity` raises `MissingStage`: it is the defining property and no criterion for it is declared here, since choosing a minimum apolar chain length and a set of polar head-group SMARTS is a scientific decision rather than an implementation detail |
+| surfactant | `synthesizability` (`sa_score < 4.5` on the whole molecule), then `amphiphilicity` (requires both an apolar aliphatic tail of >= 6 contiguous sp3 carbons or C4+ perfluoroalkyl chain AND a polar headgroup covering anionic sulfate/sulfonate/carboxylate/phosphate, cationic quaternary/protonated ammonium, zwitterionic/amine-oxide, and nonionic oligo-ethoxylate/polyol/amide families). **No structural-alert stage**, for the battery and cage reason: a detergent does not enter an animal. **Whole-molecule SA**, because a surfactant is a head group on an alkyl chain and SA behaves on one the way it behaves on a drug-like molecule |
 
 Five stacks, because synthesizability is not one measurement. A drug-like molecule is gated on its
 own SA score. A bifunctional one cannot be: SA score reads a PROTAC's size as difficulty and rejects
@@ -1273,6 +1267,7 @@ those programs, and every table says which window it used.
 | `fcd` | Fréchet ChemNet Distance between generated molecules and the test split |
 | `nll_train`, `nll_validation`, `nll_test` | mean negative log-likelihood of a 10k sample from each split under the model (`sample_mode: evaluate`), per molecule and summed over construction actions. Comparable across splits of one dataset, not across datasets with different molecule sizes |
 | `uc_jsd` | uniformity-completeness JSD (`sample_mode: evaluate`) |
+| `valid_loss_epoch1`, `valid_loss_final`, `epochs_to_match` | emitted by `evaluate_training` (`unconditional`, `transfer`, `conditional`): epoch-1 and final validation loss, and (when `control_job_dir` is set on a `transfer` job) the earliest epoch at which the transfer arm matches the from-scratch control's final validation loss (`null` if never matched) |
 
 FCD is the headline number for unconditional generation, because V.U.N. saturates on modern models
 and no longer separates them while distribution match does. It needs **at least 1,000 unique valid
@@ -1533,8 +1528,10 @@ recorded in `metrics.json`, results are cached on disk by model, and the sensiti
 | `success_rate` | fraction of unique valid molecules scoring at or above `success_threshold`; multiple property thresholds combine with AND |
 | `top100_scaffold_count`, `top100_internal_diversity` | diversity among the 100 highest-scoring molecules |
 | `quality_filtered_top10_mean` | top-10 mean among molecules passing structural filters and a synthesizability gate: `sa_score < 4.5` normally, and `retrotac >= 0.30` for a bifunctional dataset |
-| `eval_oracle_top10_mean` | the same top-10 molecules rescored by the evaluation oracle |
+| `eval_oracle_top10_mean` | the same top-10 molecules rescored by the independent evaluation oracle (ExtraTrees refit on all available rows; no external TACK dependency) |
 | `top100_outside_domain_rate` | fraction of the top 100 whose maximum ECFP4 Tanimoto to the surrogate's training set falls below a stated floor |
+| `top100_surrogate_uncertainty_mean` | mean cross-validation fold-model predictive standard deviation (`predict_with_uncertainty`) across the top-100 molecules from the optimization oracle(s), plus per-component `top100_uncertainty_<name>` when multiple uncertainty-supporting components are declared |
+| `calls_to_threshold` | earliest cumulative unique oracle call count at which the top-10 mean reaches `success_threshold` (`undefined_for_this_run` if never reached within budget) |
 
 **Every budget-indexed metric integrates the composite score the policy was trained on**, not any
 single component. With one component those are the same thing; a six-component geometric mean is
@@ -1572,13 +1569,20 @@ one place, `RETROTAC_HF_REPO` and `RETROTAC_HF_REVISION` in `src/metrics/_retrot
 together with `tools/README.md`'s inventory row, the floor in `src/metrics/_budget.py` and every
 committed `retrotac_*` figure. `RUN.md` § "Model artifacts" carries the same list for operations.
 
-**When the oracle is a learned surrogate it is one pooled ensemble, not a pair.** One oracle per
-property per program, fitted on all available data: a **random forest** over a 2048-bit Morgan2
-fingerprint plus nine RDKit descriptors and one-hot POI, E3 ligase and cell line, trained across
-every target at once rather than one model per target. This line said "an XGBoost" until
-2026-10-29 and no surrogate has ever been one: `scripts/train-surrogate.py` imports
-`RandomForestClassifier` and `RandomForestRegressor` and nothing else, there is no model-selecting
-flag, and `xgboost` is never imported anywhere in `src/` or `scripts/`. The `xgboost` that appears
+**Six pooled degrader activity surrogates (updated 2026-12-24), trained completely separately from
+the generative models in `scripts/fit-surrogates.sbatch`.** Both PROTACs and molecular glues train
+three pooled models over merged TPDdb + AutoTPD+ labels (`pdc50` regression, `dmax` regression, and
+`activity` binary classifier used as a continuous probability gate in `[0, 1]`): one-hot embeddings
+for `poi`, `ligase` and `cell_line` (`--augment-unspecified cell_line --augment-unspecified ligase`)
+plus 2048-bit count Morgan fingerprints at **radius 8 for PROTACs** and **radius 2 for glues**, plus
+nine RDKit physicochemical descriptors. Optimization surrogates are Random Forests (`--model-type rf`,
+grouped 5-fold CV storing fold models for `top100_surrogate_uncertainty_mean`); independent evaluation
+surrogates are ExtraTrees (`--model-type et`, seed 42, fitted on all rows) with no dependency on
+`ailab-bio/TACK-Fast-Ensemble`. Selectivity (`protac_selectivity`) reuses the same three pooled PROTAC
+models — rewarding the intended target (`poi: smarca2`, `direction: maximize`) and penalizing the
+off-target (`poi: smarca4`, `direction: minimize`) — rather than fitting a separate delta model.
+Generative corpora retain all SMILES regardless of missing activity labels, so generative datasets are
+larger than the labeled surrogate tables.
 in `src/metrics/_components.py` and `_retrotac.py` is PROTAC-Splitter's own edge classifier, which
 runs in its own virtual environment and is unrelated. The forest is not an incidental choice: the
 fold-disagreement diagnostic and the `--count-fingerprint` and `--features descriptors` ablations
@@ -2360,30 +2364,18 @@ document and the code, in dependency order.
   and the bridge is a subprocess. **And the three ExCAPE-DB training subsets
   are not on disk**, so `top100_outside_domain_rate` is a categorized null for
   all five tasks.
-- **The surfactant program is built as configuration and is blocked on two
-  inputs, both of which are coming.** Both experiments, their `instructions.md`,
-  their job directories, the `surfactant` triage stack and
-  `scripts/surfactant-create-dataset.py` exist; the builder was exercised on a
-  synthetic corpus covering the anionic, cationic and nonionic families as
-  salts, and strips counterions while keeping the head-group charge. Missing:
-  **the in-house corpus**, so every job fails on `surfactant.smi`; and **the
-  in-house pCMC model** at `data/surrogates/surfactant_pcmc.pickle`, with its
-  transform bounds, without which the campaign refuses to start. Two numbers in
-  `surfactant_transfer/experiment.yaml` are placeholders rather than
-  measurements and are marked as such: `property_window`'s ceilings, to be
-  re-derived as the 1st-99th percentile of the corpus, and the walltimes, which
-  cannot be sized until the corpus exists.
-
-  **Since 2026-12-15 the absent corpus blocks one more thing, and it is the
-  sharper problem.** `max_n_nodes` is no longer 0-and-derive-from-the-data: the
-  program shares `prior_small`, so it is 75. But `prior_small`'s own
-  `extra_dataset` must scan the surfactant corpus, because that corpus is the
-  only one in the project whose `formal_charge` vocabulary carries -1 and +1.
-  So **the small prior cannot be built in its final form until the surfactant
-  corpus arrives** — building it without that entry yields a checkpoint
-  `surfactant_transfer` structurally cannot load, and the 128-hour run would
-  have to be repeated. That makes this corpus a blocker for the molecular glue
-  and battery programs too, which it was not before.
+- **The surfactant program is built as configuration; the corpus arrived on
+  2026-12-18 and only the pCMC model is still pending.** Both experiments,
+  their `instructions.md`, their job directories, the `surfactant` triage stack
+  and `scripts/surfactant-create-dataset.py` exist, and the in-house corpus
+  (1,510 molecules from SurfPro and SurfPro2) was built into
+  `data/datasets/surfactant/` with a vocabulary strictly inside `prior_small`'s
+  (see *The surfactant program* above), so `prior_small` is NOT blocked. Still
+  missing: **the in-house pCMC model** at `data/surrogates/surfactant_pcmc.pickle`,
+  with its transform bounds, without which `surfactant_goal_directed` refuses to
+  start. Two numbers in `surfactant_transfer/experiment.yaml` remain marked to
+  re-verify against the delivered corpus: `property_window`'s ceilings and the
+  walltimes.
 - **`evaluate_external_sample` is not implemented and neither
   `reinvent4_benchmark` nor `saturn_benchmark` exists**, so both external arms
   are specified and unrunnable. Saturn additionally needs its scoring patch.

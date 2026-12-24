@@ -231,7 +231,7 @@ class HDFDataset(torch.utils.data.Dataset):
     file written under different dimensions is detectable.
     """
 
-    def __init__(self, path: str) -> None:
+    def __init__(self, path: str, target_max_n_nodes: int | None = None) -> None:
 
         self.path = path
         # read-only: the loader never writes, "r+" needlessly failed on
@@ -259,10 +259,38 @@ class HDFDataset(torch.utils.data.Dataset):
                 "The format changed with no migration path: re-run the "
                 "`preprocess` job for this split set."
             )
-        self.max_n_nodes = int(hdf_file.attrs["max_n_nodes"])
+        self.source_max_n_nodes = int(hdf_file.attrs["max_n_nodes"])
         self.n_node_features = int(hdf_file.attrs["n_node_features"])
         self.n_edge_features = int(hdf_file.attrs["n_edge_features"])
-        self.dim_action_probs = int(hdf_file.attrs["dim_action_probs"])
+        self.source_dim_action_probs = int(hdf_file.attrs["dim_action_probs"])
+
+        if target_max_n_nodes is not None and target_max_n_nodes != self.source_max_n_nodes:
+            if target_max_n_nodes < self.source_max_n_nodes:
+                raise ValueError(
+                    f"target_max_n_nodes ({target_max_n_nodes}) is smaller than "
+                    f"the preprocessed HDF5 max_n_nodes ({self.source_max_n_nodes}) "
+                    f"in {self.path}. Datasets can be zero-padded upward on the "
+                    "fly, never truncated."
+                )
+            # Derive f_add_elems per node from the flat APD width:
+            # dim_action_probs = max_n_nodes * (f_add_elems + n_edge_features) + 1
+            per_node = (self.source_dim_action_probs - 1) // self.source_max_n_nodes
+            if per_node * self.source_max_n_nodes + 1 != self.source_dim_action_probs:
+                raise ValueError(
+                    f"dim_action_probs ({self.source_dim_action_probs}) in "
+                    f"{self.path} is not compatible with max_n_nodes "
+                    f"({self.source_max_n_nodes})."
+                )
+            self._f_add_elems = per_node - self.n_edge_features
+            self.max_n_nodes = int(target_max_n_nodes)
+            self.dim_action_probs = self.max_n_nodes * per_node + 1
+        else:
+            self._f_add_elems = (
+                (self.source_dim_action_probs - 1) // self.source_max_n_nodes
+                - self.n_edge_features
+            )
+            self.max_n_nodes = self.source_max_n_nodes
+            self.dim_action_probs = self.source_dim_action_probs
 
         self.nodes = hdf_file.get("nodes")
         self.edges_entries = hdf_file.get("edges_entries")
@@ -342,8 +370,20 @@ class HDFDataset(torch.utils.data.Dataset):
             the condition vector, with a leading dimension of ``len(rows)``.
         """
         n_rows = rows.shape[0]
+        pad_nodes = self.max_n_nodes > self.source_max_n_nodes
 
-        nodes = block["nodes"][rows].to(torch.float32)
+        if pad_nodes:
+            nodes = torch.zeros(
+                n_rows,
+                self.max_n_nodes,
+                self.n_node_features,
+                dtype=torch.float32,
+            )
+            nodes[:, : self.source_max_n_nodes, :] = block["nodes"][rows].to(
+                torch.float32
+            )
+        else:
+            nodes = block["nodes"][rows].to(torch.float32)
 
         edges = torch.zeros(
             n_rows,
@@ -365,6 +405,22 @@ class HDFDataset(torch.utils.data.Dataset):
         batch_row, entry_idx = _select_entries(block["action_probs"]["offsets"], rows)
         if entry_idx.numel():
             index = block["action_probs"]["index"][entry_idx].to(torch.long)
+            if pad_nodes:
+                # Remap flat APD indices from source_max_n_nodes layout to
+                # max_n_nodes layout:
+                #   f_add  [0, src_add_end)          -> unchanged
+                #   f_conn [src_add_end, src_term)   -> shifted by +(T - D) * f_add_elems
+                #   f_term [src_term]                -> dst_term
+                src_add_end = self.source_max_n_nodes * self._f_add_elems
+                dst_add_end = self.max_n_nodes * self._f_add_elems
+                src_term = self.source_dim_action_probs - 1
+                dst_term = self.dim_action_probs - 1
+                remapped = index.clone()
+                is_term = index == src_term
+                is_conn = (index >= src_add_end) & (~is_term)
+                remapped[is_conn] = index[is_conn] - src_add_end + dst_add_end
+                remapped[is_term] = dst_term
+                index = remapped
             count = block["action_probs"]["count"][entry_idx].to(torch.float32)
             action_probs[batch_row, index] = count
 

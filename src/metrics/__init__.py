@@ -1,12 +1,12 @@
 """
 src.metrics — molecular generation evaluation metrics for GraphINVENT2.
 
-Every metric CLAUDE.md defines has exactly one implementation here. The entry
+Every metric AGENTS.md defines has exactly one implementation here. The entry
 points a job uses are the four in `_run.py`, which `src/graphinvent/Workflow.py`
 calls; the names below are the reusable pieces those are built from.
 
 compute_core_metrics
-    The core metric table from CLAUDE.md for one generated sample: the
+    The core metric table from AGENTS.md for one generated sample: the
     validity, uniqueness and novelty funnel and its composite, near-duplicate
     rate, internal and scaffold diversity, SA score and the structural filters.
 

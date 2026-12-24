@@ -3,7 +3,7 @@
 # comparison between it and transfer_arm IS this experiment's result. Neither
 # arm means anything alone.
 #
-# This is literally the job `cage_prior/jobs/prior_cages` was until 2026-12-15,
+# This is literally the job `prior_large/jobs/prior_cages` was until 2026-12-15,
 # when the cage corpus stopped being the prior's. Nothing about it changed
 # except its name and what it is now the control FOR.
 #

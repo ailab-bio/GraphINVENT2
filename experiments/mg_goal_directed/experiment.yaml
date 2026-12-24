@@ -15,7 +15,7 @@ seed: 1
 # Names the split directory every job here reads; see Data splits.
 split_type: scaffold
 
-# property_window_rate's bounds. CLAUDE.md requires this per experiment and
+# property_window_rate's bounds. AGENTS.md requires this per experiment and
 # never inherited, and it was missing here; the Rule of 5 default would have
 # been wrong in both directions for a glue and useless against the specific
 # failure this campaign has.
@@ -48,10 +48,69 @@ property_window:
   hba: [4.0, 11.0]
   rotatable_bonds: [3.0, 12.0]
 
+# MOLECULAR GLUE REWARD: chemotype steering + continuous SA score + the three
+# pooled glue activity surrogates (pdc50, dmax, activity; Morgan radius 2 /
+# 2048 count fingerprints + one-hot poi, ligase, cell_line), multiplied
+# continuously under `score_type: continuous`.
+oracles:
+  gspt1_chemotype:
+    type: sklearn
+    path: experiments/surrogate_mg_optimization/gspt1_selectivity.pickle
+    output: proba
+    direction: maximize
+  glue_pdc50:
+    type: sklearn
+    path: experiments/surrogate_mg_optimization/pooled/pdc50.pickle
+    output: predict
+    direction: maximize
+    assay_context:
+      poi: gspt1
+      cell_line: unspecified
+      ligase: unspecified
+    transform:
+      type: clipped_linear
+      low: 5.0
+      high: 10.0
+  glue_dmax:
+    type: sklearn
+    path: experiments/surrogate_mg_optimization/pooled/dmax.pickle
+    output: predict
+    direction: maximize
+    assay_context:
+      poi: gspt1
+      cell_line: unspecified
+      ligase: unspecified
+    transform:
+      type: clipped_linear
+      low: 0.0
+      high: 1.0
+  glue_activity:
+    type: sklearn
+    path: experiments/surrogate_mg_optimization/pooled/activity.pickle
+    output: proba
+    direction: maximize
+    assay_context:
+      poi: gspt1
+      cell_line: unspecified
+      ligase: unspecified
+
+# Independent ExtraTrees evaluation oracle fitted on all available glue rows
+# (experiments/surrogate_mg_evaluation/fit.sh). No external TACK dependency.
+evaluation_oracle:
+  type: sklearn
+  path: experiments/surrogate_mg_evaluation/pooled/pdc50.pickle
+  output: predict
+  direction: maximize
+  assay_context:
+    poi: gspt1
+    cell_line: unspecified
+    ligase: unspecified
+  transform:
+    type: clipped_linear
+    low: 5.0
+    high: 10.0
+
 # The set the reward surrogate was fitted on, for top100_outside_domain_rate.
-# Not the generative model's training split: this is every molecule the
-# classifier saw, both classes, so "outside the domain" means the fit has no
-# nearby chemistry in either direction.
 surrogate_training_set: data/surrogates/glue_gspt1_selectivity.tsv
 
 # THE RL SCHEDULE AND THE BUDGET, SET ONCE FOR EVERY CAMPAIGN HERE.

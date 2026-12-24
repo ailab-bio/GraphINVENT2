@@ -31,8 +31,8 @@ the size of the action-probability space.
 | directory | cap | experiment | serves |
 |---|---|---|---|
 | `zinc250k_n75` | 75 | `prior_small` | molecular glue, battery, surfactant, `benchmark_sample_efficiency` |
-| `zinc250k_n150` | 150 | `protac_prior` | PROTAC |
-| `zinc250k_n440` | 440 | `cage_prior` | coordination cage |
+| `zinc250k_n150` | 150 | `prior_medium` | PROTAC |
+| `zinc250k_n440` | 440 | `prior_large` | coordination cage |
 
 See `PROGRAM.md` § "The prior structure" for the caps' derivation and for what
 sharing one corpus across five programs costs.

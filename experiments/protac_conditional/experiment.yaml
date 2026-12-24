@@ -1,7 +1,7 @@
 dataset_dir: tpddb_protac_cond
-# 150, matching protac_prior. max_n_nodes is a SHAPE_KEY read from the
+# 150, matching prior_medium. max_n_nodes is a SHAPE_KEY read from the
 # checkpoint, so every PROTAC experiment carries the same value; see
-# protac_prior/experiment.yaml for why it is not the 99th percentile.
+# prior_medium/experiment.yaml for why it is not the 99th percentile.
 max_n_nodes: 150
 bifunctional: true
 # The bifunctional triage stack: structural alerts, then RetroTAC >= 0.30 on the
@@ -18,10 +18,10 @@ conditioning:
   properties: ["is_smarca2", "is_ar", "is_kras"]
   source: smiles_file
 # The same three columns named as a panel, which is what selects the
-# categorical metric set. CLAUDE.md gives the continuous conditional metrics no
+# categorical metric set. AGENTS.md gives the continuous conditional metrics no
 # definition for a class label: condition_success_rate within a tolerance of
 # 0.5 of a requested 1.0 would measure whether the model echoed its own input.
-# The panel is SMARCA2, AR and KRAS, which is CLAUDE.md's settled trio and the
+# The panel is SMARCA2, AR and KRAS, which is AGENTS.md's settled trio and the
 # same three the goal-directed campaigns and the pooled surrogate use, so a
 # conditional class and a reward target now mean the same molecules. It was
 # AR / BTK / EGFR until 2026-12-13, which was the superseded grid: BTK and EGFR

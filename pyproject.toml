@@ -39,7 +39,7 @@ dependencies = [
 # 3.2.0 is the first aarch64 build with GPU support, so that is the floor.
 surrogates = ["xgboost>=3.2.0"]
 
-# uv sync --extra metrics  — Frechet ChemNet Distance, which CLAUDE.md calls
+# uv sync --extra metrics  — Frechet ChemNet Distance, which AGENTS.md calls
 # the headline number for unconditional generation. Pinned because the ChemNet
 # weights ship inside the wheel, so the version *is* the reference model.
 # Pure Python over torch/numpy/scipy, so it resolves on both macOS arm64 and

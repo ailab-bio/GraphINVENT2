@@ -1,4 +1,4 @@
-# SEED 2 OF 3. CLAUDE.md reports every number as a mean and standard
+# SEED 2 OF 3. AGENTS.md reports every number as a mean and standard
 # deviation over three seeds, and in a `generate` job the seed controls
 # sampling from a fixed checkpoint, so the three seeds are three jobs against
 # the same checkpoint. `scripts/aggregate-seeds.py` writes the aggregate.

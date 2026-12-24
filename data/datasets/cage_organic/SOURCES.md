@@ -37,11 +37,11 @@ connected component, and every SMILES round-trips.
 | MCD (dropped, CSD-derived) | 12 | 60 | 176 | 356 | 1.20% |
 | the 23 real cages | 172 | — | — | 384 | 100% |
 
-CLAUDE.md records that the MCD prior "learns to terminate at about 59 atoms" and
+AGENTS.md records that the MCD prior "learns to terminate at about 59 atoms" and
 calls it an open question whether that prior is worth training at all. **This
 corpus sits in the cage size regime**: its median exceeds the real cages'
 minimum. 3 of 6,018 exceed `max_n_nodes` 400; the 99th percentile is 340, which
-is the value to set per CLAUDE.md's rule.
+is the value to set per AGENTS.md's rule.
 
 ## The caveat that must reach the manuscript
 

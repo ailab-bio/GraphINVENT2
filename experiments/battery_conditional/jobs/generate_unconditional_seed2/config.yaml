@@ -1,4 +1,4 @@
-# SEED 2 OF 3. CLAUDE.md reports every number as a mean and standard
+# SEED 2 OF 3. AGENTS.md reports every number as a mean and standard
 # deviation over three seeds, and in a `generate` job the seed controls
 # sampling from a fixed checkpoint, so the three seeds are three jobs against
 # the same checkpoint. `scripts/aggregate-seeds.py` writes the aggregate.
@@ -11,7 +11,7 @@ n_samples: 10000
 batch_size: 1000
 device: cuda
 # The unconditional baseline: same model, dipole set to the training mean so the
-# request carries no information. CLAUDE.md requires it beside every conditional
+# request carries no information. AGENTS.md requires it beside every conditional
 # metric.
 sample_conditions:
   dipole: 2.0

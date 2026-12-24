@@ -27,9 +27,9 @@ def evaluation_surrogate_metrics(
     evaluation oracle.
 
     Superseded design, described here as it stood. This paragraph said
-    CLAUDE.md "trains two surrogates", an optimization surrogate on train and
+    AGENTS.md "trains two surrogates", an optimization surrogate on train and
     validation and an evaluation surrogate refitted on everything, and read the
-    gap between them on optimized molecules as exploitation. CLAUDE.md now
+    gap between them on optimized molecules as exploitation. AGENTS.md now
     specifies one pooled ensemble per property per program, so there is no gap
     to read: the reward-hacking detector is fold-model disagreement for a
     regression reward and `top100_outside_domain_rate` for a classifier
@@ -113,7 +113,7 @@ def applicability_domain_metrics(
             outside += 1
     return {
         "top100_outside_domain_rate": outside / compared if compared else None,
-        # `<metric>_<field>`, which is the form CLAUDE.md requires of a
+        # `<metric>_<field>`, which is the form AGENTS.md requires of a
         # supporting field. It used to be `outside_domain_similarity_floor`,
         # which is neither that form nor in the closed list, so nothing tied it
         # to the rate it parameterizes.

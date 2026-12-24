@@ -111,7 +111,7 @@ def _check_walltime(slurm: dict, job_dir: Path) -> None:
         "job of the same type and run `python scripts/estimate-walltime.py "
         "--write`. RUN.md, \"The walltime estimation procedure\", has the steps.\n"
         "If the work genuinely does not fit in the cap, it has to be split and "
-        "chained from a checkpoint; see CLAUDE.md on --dependency, which is an "
+        "chained from a checkpoint; see AGENTS.md on --dependency, which is an "
         "open interface decision rather than something this guard can take."
     )
 
@@ -246,7 +246,7 @@ def write_slurm_script(params: dict) -> Path:
 
     One file. It used to write a second copy to `logs/submit.sh` and submit
     That one, which nothing else in the tree names: `run.sbatch` is what
-    CLAUDE.md's experiment layout, `.gitignore`, RUN.md's resubmission line and
+    AGENTS.md's experiment layout, `.gitignore`, RUN.md's resubmission line and
     `scripts/render-sbatch.py` all refer to. So after `render-sbatch.py --all`
     the two files disagreed and `--slurm` submitted the stale one, beside a
     docstring claiming there is no second source of truth.

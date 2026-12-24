@@ -23,22 +23,37 @@ HERE=experiments/surrogate_protac_evaluation
 # rather than reused from cache.
 python scripts/download_data.py --source tpddb --source autotpd
 
-mkdir -p "$HERE"
+mkdir -p "$HERE/pooled"
+
+# Independent pooled evaluation surrogates for PROTACs (ExtraTrees, seed 42,
+# Morgan radius 8 / 2048 bits + one-hot poi, ligase, cell_line). Rescores
+# final generated molecules without depending on external TACK ensembles.
+for ENDPOINT in pdc50 dmax activity; do
+  python scripts/tpddb-activity-labels.py \
+      --target all --endpoint "$ENDPOINT" \
+      --output "data/surrogates/pooled_${ENDPOINT}.tsv"
+
+  THRESH_FLAG=()
+  if [ "$ENDPOINT" = "activity" ]; then
+    THRESH_FLAG=(--threshold 0.5)
+  fi
+
+  python scripts/train-surrogate.py \
+      --input "data/surrogates/pooled_${ENDPOINT}.tsv" \
+      --smiles-column smiles --label-column "$ENDPOINT" \
+      "${THRESH_FLAG[@]}" \
+      --model-type et --radius 8 --n-bits 2048 \
+      --split random --test-fraction 0.0001 --seed 42 \
+      --count-fingerprint \
+      --categorical cell_line --categorical ligase --categorical poi \
+      --augment-unspecified cell_line --augment-unspecified ligase \
+      --output "$HERE/pooled/${ENDPOINT}.pickle" \
+      | tee "$HERE/pooled/${ENDPOINT}.log"
+done
 
 for TARGET in SMARCA2 AR KRAS BCL2L1 PARP1; do
   LOWER=$(echo "$TARGET" | tr '[:upper:]' '[:lower:]')
   for ENDPOINT in pdc50 dmax; do
-    # A target-endpoint pair with no measurements is skipped, because the grid
-    # is ragged: the label builder exits non-zero and says so rather than writing
-    # a header-only table, which used to reach train-surrogate.py as "No
-    # parseable molecules in the input" -- a message about SMILES for a problem
-    # about coverage -- and took the other nine fits with it.
-    #
-    # PARP1 Dmax WAS that case and is not any more. It has no Dmax in TPDdb, all
-    # twelve of its rows being pDC50, but AutoTPD+ carries 12 and the two are
-    # merged since 2026-12-18. The guard stays: BTK's two endpoint sets are
-    # disjoint and EGFR has two Dmax compounds, so the ragged grid is a property
-    # of this data rather than of one target.
     if ! python scripts/tpddb-activity-labels.py \
         --target "$TARGET" --endpoint "$ENDPOINT" \
         --output "data/surrogates/${LOWER}_${ENDPOINT}.tsv"; then
@@ -49,7 +64,8 @@ for TARGET in SMARCA2 AR KRAS BCL2L1 PARP1; do
     python scripts/train-surrogate.py \
         --input "data/surrogates/${LOWER}_${ENDPOINT}.tsv" \
         --smiles-column smiles --label-column "$ENDPOINT" \
-        --split random --test-fraction 0.0001 --seed 1 \
+        --model-type et --radius 8 --n-bits 2048 \
+        --split random --test-fraction 0.0001 --seed 42 \
         --count-fingerprint --categorical cell_line --categorical ligase \
         --output "$HERE/${LOWER}_${ENDPOINT}.pickle" \
         | tee "$HERE/${LOWER}_${ENDPOINT}.log"

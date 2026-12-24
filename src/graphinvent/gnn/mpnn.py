@@ -120,7 +120,7 @@ class GGNN(gnn.summation_mpnn.SummationMPNN):
             f_add_elems=self.constants.len_f_add_per_node,
             f_conn_elems=self.constants.len_f_conn_per_node,
             f_term_elems=1,
-            max_n_nodes=self.constants.max_n_nodes,
+            big_negative=self.constants.big_negative,
         )
 
     def message_terms(
@@ -228,7 +228,7 @@ class GGNN(gnn.summation_mpnn.SummationMPNN):
         graph_embeddings = self.gather(hidden_nodes, input_nodes, node_mask)
         if condition_embedding is not None:
             graph_embeddings = torch.cat((graph_embeddings, condition_embedding), dim=1)
-        return self.ActionProbReadout(hidden_nodes, graph_embeddings)
+        return self.ActionProbReadout(hidden_nodes, graph_embeddings, node_mask)
 
     def forward(
         self,

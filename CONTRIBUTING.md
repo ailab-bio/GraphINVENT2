@@ -69,7 +69,7 @@ does is worse than no comment, because it has to be maintained and it will drift
 ## Tests
 
 Tests live in `tests/` and use pytest. **There are seven files and the list is deliberately
-short** — `CLAUDE.md` § Tests is the authority on which are allowed and why, and a new file needs a
+short** — `AGENTS.md` § Tests is the authority on which are allowed and why, and a new file needs a
 one-line justification of the specific failure it catches, recorded at the top of the file.
 
 | file | what it catches |

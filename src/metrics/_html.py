@@ -4,7 +4,7 @@ results/report.html: one self-contained page per run, opened by double-clicking.
 No external assets. Inline CSS, RDKit SVG inlined directly, no script tags, no
 CDN, no sibling image files. It has to render from file:// with no network.
 
-The numbers come from metrics.json and are not recomputed: CLAUDE.md allows one
+The numbers come from metrics.json and are not recomputed: AGENTS.md allows one
 implementation per metric, and a report that recalculates is a second one that
 will drift. The per-molecule annotations under each structure -- weight, logP,
 QED, SA -- are the exception, and deliberately so: they are properties of one
@@ -24,7 +24,7 @@ from .plot_style import AIME_PALETTE, DARK_SLATE
 GRID_SIZE = 20
 PICKER_SEED = 42
 
-# The metric groups, in CLAUDE.md's order. Keys not listed here still appear,
+# The metric groups, in AGENTS.md's order. Keys not listed here still appear,
 # under "Other", so a metric can never be added and silently not shown.
 GROUPS: list = [
     (

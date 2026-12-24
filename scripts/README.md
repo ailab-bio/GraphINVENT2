@@ -45,7 +45,7 @@ The tables below cover the whole directory.
 | `screen-library.py` | the virtual screening baseline: spend an oracle budget on a declared library |
 | `aggregate-seeds.py` | aggregate one experiment's per-seed metrics into `results/aggregate.json` and a report |
 | `measure-mg-panel-separation.py` | measure how separable the glue conditional panel's classes are |
-| `measure-corpus-sizes.py` | heavy-atom median and maximum for every built corpus, side by side; the cross-corpus check that caught CLAUDE.md attributing the curated degrader corpus's figures to the combined one |
+| `measure-corpus-sizes.py` | heavy-atom median and maximum for every built corpus, side by side; the cross-corpus check that caught AGENTS.md attributing the curated degrader corpus's figures to the combined one |
 
 ---
 

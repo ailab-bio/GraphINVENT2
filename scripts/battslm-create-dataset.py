@@ -153,7 +153,7 @@ def main() -> int:
     # bites battery and only battery: the conditional labels come from
     # Batt-P30K, which is a SUBSET of Batt-SLM -- 29,513 of 29,519 Batt-P30K
     # molecules are in it -- so without this subtraction the conditional model
-    # resumes from a prior trained on its own test split and, in CLAUDE.md's
+    # resumes from a prior trained on its own test split and, in AGENTS.md's
     # own words, every conditional number is contaminated.
     #
     # It is also the other direction of the rediscovery problem: 403 of the 409
@@ -173,7 +173,7 @@ def main() -> int:
             "SMILES files whose molecules are removed from the corpus: the "
             "conditional split's test molecules, and the rediscovery holdout. "
             "Build the conditional split set FIRST, then pass its test.smi "
-            "here, which is the order CLAUDE.md specifies."
+            "here, which is the order AGENTS.md specifies."
         ),
     )
     parser.add_argument(

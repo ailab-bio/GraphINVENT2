@@ -2,17 +2,17 @@
 # corpus, which is where this program learns cage topology at cage SIZE and
 # where it learns coordination chemistry at all.
 #
-# This job was `cage_prior/jobs/prior_cages` until 2026-12-15, trained from
+# This job was `prior_large/jobs/prior_cages` until 2026-12-15, trained from
 # scratch on this corpus. It now resumes from the large ZINC250k prior, and the
 # from-scratch run it used to be is preserved as `scratch_control` -- which is
 # what makes this a comparison rather than a single number.
-job_type: unconditional
+job_type: transfer
 dataset_dir: cage_organic
 max_n_nodes: 440
 # Transfer learning IS an unconditional job with resume_from set; it is not a
 # job type. Using pretrained_model_path here is rejected, because that would
 # silently train from a fresh optimizer state and report it as transfer.
-resume_from: experiments/cage_prior/jobs/prior_zinc/checkpoints/model_restart_40.pth
+resume_from: experiments/prior_large/jobs/prior_zinc/checkpoints/model_restart_10.pth
 # Overlays the from-scratch curve on this job's loss figure. Reaching the same
 # final loss in fewer epochs IS the transfer claim, and one curve cannot show
 # it. Seed-matched on purpose.

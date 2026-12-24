@@ -111,7 +111,7 @@ def test_a_behavior_selecting_key_is_rejected_when_inherited(
 
 
 def test_the_custom_split_raises_before_any_molecule_is_read(workspace):
-    """CLAUDE.md: a hook with no implementation, and selecting it raises.
+    """AGENTS.md: a hook with no implementation, and selecting it raises.
 
     It used to raise inside `split_smiles_file`, after a preprocess job had
     scanned the whole corpus to build the feature vocabulary.
@@ -270,12 +270,11 @@ def test_the_same_order_is_accepted(workspace):
     [
         ({"atom_types": ["O", "N", "C"]}, "SAME VALUES, DIFFERENT ORDER"),
         ({"atom_types": ["C", "N", "O", "S"]}, "atom_types"),
-        ({"max_n_nodes": 54}, "max_n_nodes"),
         ({"use_chirality": True}, "use_chirality"),
     ],
 )
 def test_a_feature_vocabulary_mismatch_is_refused(workspace, overrides, expected):
-    """These set the model's tensor widths and come from the dataset.
+    """These set the model's parameter shapes and come from the dataset.
 
     No config layer sets `atom_types`, so the checkpoint comparison that keys
     on explicitly-set values never saw them. A reordered vocabulary of the same
@@ -288,6 +287,19 @@ def test_a_feature_vocabulary_mismatch_is_refused(workspace, overrides, expected
     with pytest.raises(ValueError) as caught:
         _resolve(job)
     assert expected in " ".join(str(caught.value).split())
+
+
+def test_different_max_n_nodes_is_allowed_across_checkpoint_transfer(workspace):
+    """
+    `ActionProbReadout` is node-equivariant, so no learned weight depends on
+    `max_n_nodes` and a checkpoint trained at one cap can transfer directly to
+    a dataset padded to a larger cap.
+    """
+    dataset = _dataset(workspace, max_n_nodes=54)
+    checkpoint = _checkpoint(workspace, max_n_nodes=10)
+    job = _generate_job(workspace, dataset, checkpoint)
+    resolved = _resolve(job)
+    assert resolved.max_n_nodes == 54
 
 
 def test_a_requested_class_outside_the_panel_is_refused(workspace):
@@ -487,7 +499,7 @@ def test_a_degenerate_clipped_linear_window_is_refused():
 
 
 def test_success_threshold_is_not_inherited_from_a_default():
-    # CLAUDE.md sets `success_threshold` per experiment "because a number nobody
+    # AGENTS.md sets `success_threshold` per experiment "because a number nobody
     # chose is worse than no number". It used to fall back to 0.0, and since
     # every score component is a desirability in [0, 1], that made
     # `success_rate` exactly 1.0 for every molecule: a perfect-looking number
@@ -767,6 +779,71 @@ def test_an_explicit_device_is_never_rewritten(monkeypatch):
     """
     assert _resolved_device(monkeypatch, 0, "cpu", "1") == "cpu"
     assert _resolved_device(monkeypatch, 1, "cpu", "1") == "cpu"
+
+
+def test_transfer_and_unconditional_resume_guards(tmp_path):
+    """
+    `transfer` is a distinct job type that requires `resume_from`, while
+    `unconditional` trains from scratch and refuses `resume_from`.
+    """
+    dataset_dir = tmp_path / "ds"
+    split_dir = dataset_dir / "split_scaffold"
+    split_dir.mkdir(parents=True)
+    ckpt = tmp_path / "prior.pth"
+    ckpt.write_bytes(b"")
+
+    # unconditional must refuse resume_from
+    job_u = tmp_path / "exp" / "jobs" / "u"
+    job_u.mkdir(parents=True)
+    (job_u / "config.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "job_type": "unconditional",
+                "dataset_dir": str(dataset_dir),
+                "resume_from": str(ckpt),
+            }
+        )
+    )
+    with pytest.raises(ValueError, match="job_type: transfer"):
+        config.resolve(job_u)
+
+    # transfer must require resume_from
+    job_t = tmp_path / "exp" / "jobs" / "t"
+    job_t.mkdir(parents=True)
+    (job_t / "config.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "job_type": "transfer",
+                "dataset_dir": str(dataset_dir),
+            }
+        )
+    )
+    with pytest.raises(ValueError, match="requires resume_from"):
+        config.resolve(job_t)
+
+
+def test_surfactant_amphiphilicity_and_calls_to_threshold():
+    """
+    Verify surfactant amphiphilicity triage accepts real anionic/cationic/
+    nonionic surfactants while rejecting waxes and short polar molecules,
+    and verify `compute_calls_to_threshold`.
+    """
+    from metrics._budget import compute_calls_to_threshold
+    from metrics._filters import triage
+
+    sds = "CCCCCCCCCCCCOS(=O)(=O)[O-]"
+    ctab = "CCCCCCCCCCCCCCCC[N+](C)(C)C"
+    c12e2 = "CCCCCCCCCCCCOCCOCCO"
+    wax = "C" * 30
+    ethanol = "CCO"
+
+    kept, rates = triage([sds, ctab, c12e2, wax, ethanol], stack="surfactant")
+    assert set(kept) == {sds, ctab, c12e2}
+    assert rates["amphiphilicity_pass_rate"] == pytest.approx(3 / 5)
+
+    log = [(i + 1, 0.1 if i < 15 else 0.8) for i in range(30)]
+    assert compute_calls_to_threshold(log, 0.5) == 21
+    assert compute_calls_to_threshold(log, 0.99) is None
 
 
 def test_off_the_cluster_cuda_still_falls_back_rather_than_following_gpus(

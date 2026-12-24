@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Report the heavy-atom distribution of every built corpus.
 
-Why this exists: the manuscript's data table and CLAUDE.md's `max_n_nodes`
+Why this exists: the manuscript's data table and AGENTS.md's `max_n_nodes`
 table both quote a median and a maximum per corpus, and on 2026-12-16 those two
-documents disagreed with the corpora on disk. CLAUDE.md attributed the curated
+documents disagreed with the corpora on disk. AGENTS.md attributed the curated
 degrader corpus's figures (median 63, max 141) to the combined corpus the model
 actually trains on, which measures median 74 and reaches the cap of 150
 exactly, because the enumerated recombinations extend above the largest real

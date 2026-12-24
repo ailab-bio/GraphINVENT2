@@ -2,7 +2,7 @@
 Component-level metrics for bifunctional molecules.
 
 Whole-molecule statistics for a bifunctional compound are dominated by the
-linker, which is the least informative part, so CLAUDE.md recomputes the core
+linker, which is the least informative part, so AGENTS.md recomputes the core
 and conditional metrics over the decomposed target-binding component. That needs
 a decomposition, which comes from PROTAC-Splitter (Ribes et al., J. Cheminform.
 18:30, 2026), inventoried in tools/README.md.
@@ -328,7 +328,7 @@ def decompose_with_reasons(smiles_list: list, *, model: str = SPLITTER_MODEL) ->
     per molecule and the same corpus is decomposed by both the split and the
     component metrics.
 
-    `poi` is the target-binding component, which is what CLAUDE.md's
+    `poi` is the target-binding component, which is what AGENTS.md's
     `warhead_*` metrics are computed over. PROTAC-Splitter labels the fragments
     by attachment point, not by position: attachment 1 is the POI side,
     attachment 2 the E3 side, and the fragment carrying both is the linker.
@@ -700,7 +700,7 @@ def compute_component_metrics(
 
     # The core table recomputed over target-binding components only. The
     # whole-molecule core metrics stay whole-molecule and are reported
-    # separately; these carry the warhead_ prefix CLAUDE.md tabulates.
+    # separately; these carry the warhead_ prefix AGENTS.md tabulates.
     #
     # The denominator is the number of usable warheads, not the number that
     # split: a fragment that will not parse once capped is counted against
@@ -747,7 +747,7 @@ def compute_component_metrics(
     recognized = 0
     similarities: list = []
     # Denominated over every usable split, not over the E3 fragments that
-    # happened to cap. `CLAUDE.md` defines this as the fraction of usable splits
+    # happened to cap. `AGENTS.md` defines this as the fraction of usable splits
     # whose predicted E3 fragment contains a recognized core, and an E3 fragment
     # that will not cap has not been shown to contain one -- so dropping it from
     # the denominator biased the rate upward and, worse, moved it in the same
@@ -790,7 +790,7 @@ def reference_e3_ligands() -> list:
     piperazine, losing the ring ketone (ECFP4 Tanimoto 0.809 to the real
     compound), and the IAP entry was not LCL161 at all but a generic
     N-methylalanyl-prolinamide anilide carrying a biphenyl (Tanimoto 0.286).
-    `e3_max_similarities` is the field `CLAUDE.md` says the substructure verdict
+    `e3_max_similarities` is the field `AGENTS.md` says the substructure verdict
     should be read against, so measuring it against a molecule that is not the
     named ligand made it unable to support that reading.
 
@@ -896,7 +896,7 @@ def compute_class_warhead_metrics(
     `warhead_class_selectivity_margin` are the component-level versions of the
     three keys the conditional claim is actually read on, and they are computed
     here when `training_warheads_by_label` is supplied.  They did not exist:
-    CLAUDE.md defines ``warhead_*`` as "the core and conditional metrics
+    AGENTS.md defines ``warhead_*`` as "the core and conditional metrics
     recomputed over target-binding components", on the stated ground that a
     whole-molecule statistic for a PROTAC is dominated by the linker, but only
     the core half was implemented.  So ``class_selectivity_margin`` for a

@@ -146,7 +146,7 @@ afterward.
 
 ## The fold-disagreement detector does not work on this fit
 
-`CLAUDE.md` makes per-molecule disagreement across the fold models *the*
+`AGENTS.md` makes per-molecule disagreement across the fold models *the*
 reward-hacking detector, on the reasoning that RL driving molecules into
 regions where the folds disagree is exploitation. That reasoning holds for a
 regressor. **It does not hold for a classifier probability, because the

@@ -23,7 +23,7 @@
 # is the empirical ceiling of the measure rather than a result -- so it
 # discriminates nothing and is excluded along with the other saturated tasks.
 
-dataset_dir: zinc250k_n75
+dataset_dir: zinc250k
 # 75, tracking prior_small, whose checkpoint this experiment shares. max_n_nodes is
 # a SHAPE_KEY read from the checkpoint, so this is not an independent choice:
 # the two must agree or every rl_* job here raises. ZINC250k maxes at 38, so no
@@ -41,7 +41,7 @@ split_type: scaffold
 
 # THE PRIOR IS prior_small/jobs/prior_zinc AND IS SHARED ON PURPOSE.
 #
-# The rule this comment used to argue against is gone: CLAUDE.md said the
+# The rule this comment used to argue against is gone: AGENTS.md said the
 # program priors are never shared, and since 2026-12-15 every prior trains on
 # ZINC250k and three programs share prior_small outright, so reusing it here
 # needs no special pleading. What still makes this the cleanest case is that

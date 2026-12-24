@@ -202,7 +202,7 @@ class TestExactlyOneImplementation:
     def test_the_duplicate_module_is_gone(self):
         assert not (REPO_ROOT / "src" / "graphinvent" / "_metrics.py").exists(), (
             "src/graphinvent/_metrics.py is a second implementation of the core "
-            "metrics and CLAUDE.md requires exactly one"
+            "metrics and AGENTS.md requires exactly one"
         )
 
     def test_the_dead_layer_is_not_exported(self):
@@ -620,7 +620,7 @@ class TestCategoricalBaselinesAreNotTheSample:
 
     def test_the_conditional_warhead_keys_discriminate_at_the_component_level(self):
         """
-        CLAUDE.md defines `warhead_*` as the core and conditional metrics
+        AGENTS.md defines `warhead_*` as the core and conditional metrics
         recomputed over the target-binding component, because a whole-molecule
         statistic for a PROTAC is dominated by the linker. Only the core half
         existed, so `class_selectivity_margin` for a degrader panel was a
@@ -1077,7 +1077,7 @@ class TestTheScreeningComparisonIsOneImplementation:
     dividing by `n` -- a POPULATION standard deviation -- while
     `scripts/aggregate-seeds.py` deliberately uses the sample SD and records
     why: pstdev understates it by 22% at n = 3, which makes the stated
-    non-overlap rule anti-conservative. CLAUDE.md says the metrics layer
+    non-overlap rule anti-conservative. AGENTS.md says the metrics layer
     computes the `vs_*` keys from the screen's file; `_run` read them out of it.
 
     The screen now records the scores it drew and `_budget` computes every
@@ -1183,7 +1183,7 @@ class TestNoveltyHasOneReferenceSet:
     `Analyzer._load_training_smiles` read `constants.training_set` -- one split
     -- while `src/metrics/_run.read_novelty_reference` read
     `constants.novelty_reference_sets`, every training split in the
-    checkpoint's lineage, which is what CLAUDE.md defines novelty over. Every
+    checkpoint's lineage, which is what AGENTS.md defines novelty over. Every
     goal-directed campaign resumes from a prior or a transfer arm, so the
     lineage always holds more than one corpus and the two never agreed.
 

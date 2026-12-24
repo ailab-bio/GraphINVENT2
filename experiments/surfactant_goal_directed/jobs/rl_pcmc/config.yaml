@@ -5,19 +5,17 @@
 # checkpoint, the success definition, the screen and the seed.
 job_type: goal_directed
 pretrained_model_path: experiments/surfactant_transfer/jobs/transfer_arm/checkpoints/model_restart_40.pth
-# sigma 10 for a property-shaping objective, per CLAUDE.md's fixed RL settings.
+# sigma 10 for a property-shaping objective, per AGENTS.md's fixed RL settings.
 # pCMC is a physical property of the molecule, not an activity against a target,
 # so it takes 10 rather than the 20 an activity objective takes.
 sigma: 10
-score_components: ["pcmc"]
-# STATED, NOT DERIVED. success_rate compares the TRANSFORMED composite score, so
-# this threshold is on the [0, 1] scale the oracle's clipped_linear transform
-# produces: with low 0 and high 8, a threshold of 0.5 is a predicted pCMC of
-# 4.0, which is a CMC of 0.1 mM. That is a stated choice rather than a measured
-# boundary, and it should be revisited against the model's own label
-# distribution once that is known.
-success_threshold: 0.5
-success_definition: "transformed pCMC score >= 0.5, which is a predicted pCMC >= 4.0 under the clipped_linear transform from 0 to 8 declared in experiment.yaml, over unique valid molecules. pCMC 4.0 is a CMC of 0.1 mM"
+# Continuous multi-objective reward: pCMC * smooth lipophilicity window
+# (peaking at logP 3.5, decaying smoothly to 0 past logP 8.5 to block the
+# unbounded C30-C40 wax chain-length hack) * continuous synthetic accessibility.
+score_components: ["pcmc", "logp_target=3.5", "sa_score"]
+score_thresholds: [0.0, 0.0, 0.0]
+success_threshold: 0.35
+success_definition: "continuous composite score (transformed pCMC * logp_target=3.5 * continuous sa_score) >= 0.35 over unique valid molecules"
 device: cuda
 # WALLTIME AND MEMORY NOT DERIVED: the corpus does not exist, so neither the
 # per-unit cost nor max_n_nodes is known and RUN.md's procedure has nothing to

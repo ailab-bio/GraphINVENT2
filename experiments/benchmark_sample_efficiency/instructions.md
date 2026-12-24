@@ -69,7 +69,7 @@ The external arms are not jobs here and are not reachable from `submit.py`; see
 Every `rl_*` job resumes from
 `experiments/prior_small/jobs/prior_zinc/checkpoints/model_restart_40.pth`.
 
-**The rule this paragraph used to argue against is gone.** CLAUDE.md said the
+**The rule this paragraph used to argue against is gone.** AGENTS.md said the
 program priors are never shared, because the size regimes, atom vocabularies and
 `max_n_nodes` values differ; since 2026-12-15 every prior trains on ZINC250k and
 three programs share `prior_small` outright, so sharing it here needs no special
@@ -83,7 +83,7 @@ comparison fair rather than a shortcut taken to save the run.
 
 ## What this experiment deliberately does not do
 
-**No active holdout.** CLAUDE.md removes known actives from training sets built
+**No active holdout.** AGENTS.md removes known actives from training sets built
 from labeled data, so that rediscovering a training molecule does not count as
 a discovery. ZINC250k carries no annotations but certainly contains molecules
 these three classifiers would call active. **Filtering them would be wrong
@@ -134,7 +134,7 @@ here**. Saturn does have published PMO numbers, but at a budget of **1,000** ora
 `auc_top10_at_1k` and never against the 10,000-call figure.
 
 **Neither arm exists yet and `evaluate_external_sample` is not implemented.**
-See CLAUDE.md § Status. Until they do, this experiment reports the GraphINVENT2
+See AGENTS.md § Status. Until they do, this experiment reports the GraphINVENT2
 arm against the virtual screening baseline only, and no REINVENT4 or Saturn
 number may be quoted — the `r4_*` and `s_*` keys record categorized nulls
 naming the unset key.

@@ -195,33 +195,20 @@ resume_from: null
 # below already match it, and this was the one part of the message-passing path
 # that did not. At 2 and 128 the edge network held 211,700 parameters against
 # the published 4,260,500 -- a 20x reduction in the only place the molecular
-# representation is formed. The whole model goes from 33.6M to 37.6M, measured
-# at the PROTAC vocabulary and cap 150.
-#
-# The two output heads are deliberately NOT raised to 4 and 500; see mlp2 below.
+# representation is formed.
 enn_depth: 4
 enn_dropout_p: 0.0
 enn_hidden_dim: 500
 mlp1_depth: 2
 mlp1_dropout_p: 0.0
 mlp1_hidden_dim: 256
-# mlp2 is the graph-conditioned output head, and it is the one place this
-# configuration departs from the published GGNN on purpose. The paper tuned all
-# MLP depths and hidden dims together to 4 and 500; these stay at 2 and 256.
-#
-# The reason is the output dimensionality rather than taste. fAddNet2 maps
-# max_n_nodes x f_add_elems + graph_emb to max_n_nodes x f_add_elems, which at
-# cap 150 and this vocabulary is 63,100 -> 63,000, so the head already holds
-# 33.2M of the model's 37.6M parameters at depth 2 and width 256. Taking it to
-# 4 and 500 adds about 34M more, doubling the model to carry a head that is
-# close to a large re-weighting of an already-flat output. Measured, not
-# assumed: 33,553,165 parameters at 2/256 against 73,919,325 at 4/500 with the
-# edge network raised in both.
-#
-# REVISIT IF THE ACTION DISTRIBUTION UNDERFITS. The symptom would be a training
-# loss that plateaus while validation NLL is still falling, which is the head
-# and not the message passing. Nothing has been trained yet, so this is a
-# reasoned default and not a measured one.
+# mlp1 and mlp2 form a NODE-EQUIVARIANT action readout (changed 2026-12-24).
+# Tier 1 maps each node's hidden state to mlp1_hidden_dim (SELU); tier 2 scores
+# [tier1_v, graph_emb] per node with weights shared across all atom slots and
+# masks padded slots before softmax (leaving slot 0 unmasked on an empty graph).
+# This eliminates the O(max_n_nodes * |A|) parameter blow-up and dead-slot
+# suppression of the original flattened head, and lets checkpoints transfer
+# directly across different max_n_nodes values whenever vocabularies match.
 mlp2_depth: 2
 mlp2_dropout_p: 0.0
 mlp2_hidden_dim: 256
@@ -267,14 +254,14 @@ condition_dropout: 0.1
 
 # null = the condition is a property value; a list of column names = the
 # condition is a class label over that one-hot panel, e.g.
-# ["is_ar", "is_btk", "is_egfr"]. CLAUDE.md gives the continuous conditional
+# ["is_ar", "is_btk", "is_egfr"]. AGENTS.md gives the continuous conditional
 # metrics no definition for a class label and the categorical ones no
 # definition for a value, so this is what selects between the two sets. The
 # names must be the same columns, in the same order, as conditioning.properties.
 condition_classes: null
 
 # a generated molecule counts as hitting its requested condition value when the
-# achieved property is within this much of it, per property name. CLAUDE.md's
+# achieved property is within this much of it, per property name. AGENTS.md's
 # condition_success_rate_<property> is defined against this tolerance.
 condition_tolerance: null
 
@@ -287,8 +274,9 @@ pretrained_model_path: null
 # name of an entry in `oracles`
 score_components: ["QED"]
 score_thresholds: [0.5]
-# "continuous" ignores the thresholds; "binary" scores 1 iff all are met
-score_type: binary
+# "continuous" (default) multiplies continuous component desirabilities in [0, 1];
+# "binary" thresholds each component and ANDs them (use only when a hard binary gate is explicitly intended)
+score_type: continuous
 
 # paths to pickled scikit-learn activity models, keyed by score component
 qsar_models: {}
@@ -306,7 +294,7 @@ uncertainty_modulation: {}
 # reinforcement learning meant the two paths could not take different values,
 # and a change to the supervised defaults silently changed every optimization
 # run. A goal_directed job that sets `epochs` or `sample_every` is rejected.
-# Defaults from Atance et al. 2022, which CLAUDE.md already cites.
+# Defaults from Atance et al. 2022, which AGENTS.md already cites.
 rl_steps: 200
 rl_best_agent_every: 5
 rl_eval_every: 5
@@ -356,7 +344,7 @@ surrogate_training_set: null
 applicability_similarity_floor: 0.3
 
 # A molecule is a success at or above this score. Null, and deliberately so:
-# CLAUDE.md names it one of the three values "set per experiment and never
+# AGENTS.md names it one of the three values "set per experiment and never
 # inherited, because a number nobody chose is worse than no number", and
 # `_success_threshold` in src/metrics/_run.py raises when it is absent. A
 # default of 0.5 here made that guard unreachable, and it had already bitten:
@@ -378,7 +366,7 @@ success_definition: null
 screening_baseline_results: null
 
 # molecules.smi of the UNCONDITIONAL sample this conditional job's post-hoc
-# baseline reranks. CLAUDE.md calls baseline_posthoc_ the one baseline that can
+# baseline reranks. AGENTS.md calls baseline_posthoc_ the one baseline that can
 # falsify the conditional claim -- if an unconditional model plus a one-line
 # reranking reaches the same class_selectivity_margin, the conditioning bought
 # nothing -- and the key was set in two smoke tests and no real job, so those

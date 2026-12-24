@@ -61,7 +61,7 @@ def main() -> int:
 
     groups: dict = defaultdict(list)
     for path in runs:
-        # Through the one reader, which CLAUDE.md names as shared by the HTML
+        # Through the one reader, which AGENTS.md names as shared by the HTML
         # report, this aggregator and any plotting. `metrics._json.read` had no
         # callers at all and this parsed the envelope itself.
         payload = metrics_json.read(str(path.parent))

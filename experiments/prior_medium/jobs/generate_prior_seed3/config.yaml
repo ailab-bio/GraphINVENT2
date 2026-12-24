@@ -1,4 +1,4 @@
-# The sampling job that ends this experiment. CLAUDE.md: every experiment
+# The sampling job that ends this experiment. AGENTS.md: every experiment
 # ends with 10,000 molecules over three seeds, from the final checkpoint,
 # and the reported metrics are computed on that sample. A prior is a trained
 # model like any other, so it is evaluated like one; without this the
@@ -7,9 +7,9 @@
 # alone produces.
 job_type: generate
 sample_mode: generate
-dataset_dir: zinc250k_n150
-pretrained_model_path: experiments/protac_prior/jobs/prior_zinc/checkpoints/model_restart_40.pth
+dataset_dir: zinc250k
+pretrained_model_path: experiments/prior_medium/jobs/prior_zinc/checkpoints/model_restart_10.pth
 n_samples: 10000
 batch_size: 500
 device: cuda
-seed: 2
+seed: 3

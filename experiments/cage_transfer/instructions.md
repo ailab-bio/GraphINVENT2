@@ -18,7 +18,7 @@ prior supplies general graph construction and an atom vocabulary that includes
 metals; it supplies nothing about cage size. `PROGRAM.md` § "What this costs"
 records this as cost 1 of the restructure.
 
-The corpus and the cap here were `cage_prior`'s until the restructure, and
+The corpus and the cap here were `prior_large`'s until the restructure, and
 `scratch_control` is literally the job that prior was. What is new is that there
 is now something to compare it against.
 
@@ -26,7 +26,7 @@ is now something to compare it against.
 
 1. `python scripts/cage-build-from-precursors.py --output data/datasets/cage_organic/cage_organic.smi`
    — already run; 6,018 cages are on disk.
-2. `cage_prior` end to end — `preprocess_zinc`, then `prior_zinc`. The transfer
+2. `prior_large` end to end — `preprocess_zinc`, then `prior_zinc`. The transfer
    arm resumes from its checkpoint and cannot start before it exists.
 3. `preprocess_cages`
 4. `transfer_arm` and `scratch_control`. Independent of each other; run both.
@@ -61,11 +61,11 @@ is not done.
 
 ## Why `max_n_nodes` is 440 and not the 99th percentile
 
-Derived in `cage_prior/experiment.yaml` and repeated here because it is read
+Derived in `prior_large/experiment.yaml` and repeated here because it is read
 from the checkpoint; the two must agree or
 `_check_dataset_features_match_checkpoint` raises.
 
-CLAUDE.md derives `max_n_nodes` as the 99th percentile heavy-atom count, which
+AGENTS.md derives `max_n_nodes` as the 99th percentile heavy-atom count, which
 here is 340 and would drop the 60 largest cages. That rule exists because the
 old dense storage made cost grow with the *declared* maximum rather than with
 the molecule. Sparse storage removed that.
@@ -96,7 +96,7 @@ is 440 in both stages, so the model's action space can at least express a cage
 even though the prior never populates it, and that the prior's atom vocabulary
 is scanned over this corpus too, so the metals are in it from the start.
 
-The measurement to make first is `cage_prior/jobs/generate_prior`'s heavy-atom
+The measurement to make first is `prior_large/jobs/generate_prior`'s heavy-atom
 distribution. If the prior terminates at ~25 atoms, this transfer arm is being
 asked to move 7× in size on 6,018 examples, and the comparison against
 `scratch_control` becomes the whole story: a scratch model that does no worse
