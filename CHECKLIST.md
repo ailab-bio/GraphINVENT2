@@ -101,10 +101,17 @@ sbatch -A "$ARR_CPU" scripts/fit-surrogates.sbatch
 
 **Kill-point check once finished** (read the `.log` files, not hand-written prose):
 ```bash
-grep -A14 "within target" experiments/surrogate_protac_optimization/pooled/pdc50.log
-grep -A14 "within target" experiments/surrogate_protac_optimization/pooled/dmax.log
-grep -A10 "grouped CV"    experiments/surrogate_protac_optimization/pooled/activity.log
-grep -A14 "within target" experiments/surrogate_mg_optimization/pooled/pdc50.log
+for f in \
+  experiments/surrogate_protac_optimization/pooled/pdc50.log \
+  experiments/surrogate_protac_optimization/pooled/dmax.log \
+  experiments/surrogate_protac_optimization/pooled/activity.log \
+  experiments/surrogate_mg_optimization/pooled/pdc50.log \
+  experiments/surrogate_mg_optimization/pooled/dmax.log \
+  experiments/surrogate_mg_optimization/pooled/activity.log \
+  experiments/surrogate_mg_optimization/gspt1_selectivity.log; do
+    echo "=== $f ==="
+    grep -E "across folds:|folds beating|label-noise ceiling|R\^2 within target:|^\s+(smarca2|smarca4|ar|kras|bcl2l1|parp1|gspt1)\s" "$f"
+done
 ```
 Verify each target's **within-target** performance beats the mean-prediction / majority baseline before trusting its RL optimization campaign.
 
