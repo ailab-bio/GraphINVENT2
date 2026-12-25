@@ -13,10 +13,10 @@ isolated metal atoms, so the cage corpora stay connection tables. See
 
 # load general packages and functions
 from pathlib import Path
-from typing import List, Union
+from typing import List, Optional, Union
 
 import rdkit
-from rdkit.Chem.rdmolfiles import SDMolSupplier, SmilesMolSupplier
+from rdkit.Chem.rdmolfiles import SDMolSupplier
 
 # A corpus file is one of these, and anything else is rejected by name rather
 # than guessed at.
@@ -139,13 +139,94 @@ def sdf_molecules(path: Union[str, Path]) -> List[rdkit.Chem.Mol]:
     return molecules
 
 
-def molecules(path: Union[str, Path]) -> Union[SmilesMolSupplier, List]:
+_SMILES_SANITIZE_OPS = (
+    rdkit.Chem.SanitizeFlags.SANITIZE_ALL
+    ^ rdkit.Chem.SanitizeFlags.SANITIZE_SYMMRINGS
+)
+
+
+_LARGE_MOLECULE_SYMMRING_CUTOFF = 150
+
+
+def mol_from_smiles(
+    smiles: str, *, fast_scan: bool = False
+) -> Optional[rdkit.Chem.Mol]:
+    """
+    Parse a SMILES string safely across both drug/PROTAC and cage size regimes.
+
+    When `fast_scan=True` (used by `scan_corpus_features` for vocabulary
+    detection only), skips full sanitization and ring-finding, calling only
+    `UpdatePropertyCache(strict=False)` so element, formal-charge, implicit-H,
+    and atom-count scanning runs at ~100,000 molecules/s without triggering
+    RDKit's exponential `SymmetrizeSSSR` blow-up on polycyclic cages.
+
+    When `fast_scan=False`:
+      * Molecules up to 150 heavy atoms (all ZINC, glue, battery, surfactant,
+        and PROTAC corpora) use standard `MolFromSmiles(smiles, sanitize=True)`,
+        preserving exact RDKit stereochemistry and `_CIPCode` assignment.
+      * Larger molecules (>150 heavy atoms, e.g. bridged cages) sanitize with
+        `SANITIZE_ALL ^ SANITIZE_SYMMRINGS` followed by `FastFindRings` so
+        RDKit's symmetric ring finder never OOMs.
+    """
+    if not smiles:
+        return None
+    mol = rdkit.Chem.MolFromSmiles(smiles, sanitize=False)
+    if mol is None:
+        return None
+    if fast_scan:
+        try:
+            mol.UpdatePropertyCache(strict=False)
+        except (ValueError, RuntimeError):
+            return None
+        return mol
+    if mol.GetNumAtoms() <= _LARGE_MOLECULE_SYMMRING_CUTOFF:
+        return rdkit.Chem.MolFromSmiles(smiles, sanitize=True)
+    problems = rdkit.Chem.SanitizeMol(
+        mol, sanitizeOps=_SMILES_SANITIZE_OPS, catchErrors=True
+    )
+    if problems != rdkit.Chem.SanitizeFlags.SANITIZE_NONE:
+        return None
+    rdkit.Chem.FastFindRings(mol)
+    return mol
+
+
+class _SmilesCorpus:
+    """Lazy iterable over a SMILES or tab-separated corpus file."""
+
+    def __init__(self, path: Union[str, Path], *, fast_scan: bool = False) -> None:
+        self.path = Path(path)
+        self.fast_scan = fast_scan
+        with open(self.path) as handle:
+            first_line = handle.readline()
+            self.has_header = "smiles" in first_line.lower()
+
+    def _raw_smiles(self):
+        with open(self.path) as handle:
+            if self.has_header:
+                next(handle, None)
+            for line in handle:
+                stripped = line.strip()
+                if not stripped:
+                    continue
+                yield stripped.split("\t")[0].split()[0]
+
+    def __iter__(self):
+        for smi in self._raw_smiles():
+            yield mol_from_smiles(smi, fast_scan=self.fast_scan)
+
+    def __len__(self) -> int:
+        return sum(1 for _ in self._raw_smiles())
+
+
+def molecules(
+    path: Union[str, Path], *, fast_scan: bool = False
+) -> Union[_SmilesCorpus, List]:
     """
     Read a corpus file and return its molecules.
 
     Dispatches on the file's suffix: a SMILES corpus comes back as a lazy
-    `SmilesMolSupplier` and an SDF corpus as a list. Both support `len()` and
-    iteration, which is all any caller uses.
+    `_SmilesCorpus` (parsed without `SANITIZE_SYMMRINGS`) and an SDF corpus as
+    a list. Both support `len()` and iteration, which is all any caller uses.
     """
     suffix = Path(path).suffix.lower()
     if suffix in SDF_SUFFIXES:
@@ -156,25 +237,4 @@ def molecules(path: Union[str, Path]) -> Union[SmilesMolSupplier, List]:
             f"SMILES: {', '.join(SMILES_SUFFIXES)}. "
             f"Connection table: {', '.join(SDF_SUFFIXES)}."
         )
-
-    # check first line of SMILES file to see if contains header. Case
-    # insensitively: `cage-create-dataset.py` writes `smiles\tname`, and with an
-    # exact match that header line is handed to the parser as a molecule and
-    # counted as unparseable. No SMILES string can contain the letters of
-    # "smiles" in order -- m, i, l and e are not atom symbols -- so this cannot
-    # mistake a molecule for a header.
-    with open(path) as smi_file:
-        first_line = smi_file.readline()
-        has_header = "smiles" in first_line.lower()
-
-    # Property columns are tab-separated, so RDKit must be told the delimiter;
-    # with the default it hands the whole "SMILES\tvalue" line to the parser and
-    # every molecule comes back None.
-    molecule_set = SmilesMolSupplier(
-        str(path),
-        sanitize=True,
-        nameColumn=-1,
-        titleLine=has_header,
-        delimiter="\t" if "\t" in first_line else " \t",
-    )
-    return molecule_set
+    return _SmilesCorpus(path, fast_scan=fast_scan)

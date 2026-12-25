@@ -833,3 +833,53 @@ class TestSmilesHeaderDetection:
 
         molecules = [m for m in load.molecules(path) if m is not None]
         assert len(molecules) == len(self.MOLECULES)
+
+
+class TestLargePolycyclicSmilesParsing:
+    """
+    Bridged polycyclic organic cages (>150 heavy atoms) trigger exponential
+    time/memory blow-up inside RDKit's `SANITIZE_SYMMRINGS` (`SymmetrizeSSSR`),
+    which OOM-killed all seven CPU preprocess jobs on Arrhenius when scanning
+    `cage_organic.smi` in `extra_dataset`. Verify both `fast_scan` and full
+    parsing stay fast on a real 208-atom bridged cage while <=150-atom
+    molecules keep standard RDKit `_CIPCode` stereochemistry assignment.
+    """
+
+    CAGE_SMILES = (
+        "C1=Nc2ccc(cc2)-c2ccc(cc2)-c2ccc(cc2)-c2ccc(cc2)N=CCCCN2CCCC="
+        "Nc3ccc(cc3)-c3ccc(cc3)-c3ccc(cc3)-c3ccc(cc3)N=CCCCN3CCCC="
+        "Nc4ccc(cc4)-c4ccc(cc4)-c4ccc(cc4)-c4ccc(cc4)N=CCCCN(CCC1)CCCC="
+        "Nc1ccc(cc1)-c1ccc(cc1)-c1ccc(cc1)-c1ccc(cc1)N=CCCCN(CCCC="
+        "Nc1ccc(cc1)-c1ccc(cc1)-c1ccc(cc1)-c1ccc(cc1)N=CCCC2)CCCC="
+        "Nc1ccc(cc1)-c1ccc(cc1)-c1ccc(cc1)-c1ccc(cc1)N=CCCC3"
+    )
+
+    def test_bridged_cage_parses_without_symmring_blowup(self):
+        import time
+        from parameters import load
+
+        t0 = time.perf_counter()
+        fast = load.mol_from_smiles(self.CAGE_SMILES, fast_scan=True)
+        full = load.mol_from_smiles(self.CAGE_SMILES, fast_scan=False)
+        elapsed = time.perf_counter() - t0
+
+        assert fast is not None and full is not None
+        assert elapsed < 2.0, f"Bridged cage parsing regressed to {elapsed:.2f}s"
+        assert fast.GetNumAtoms() == full.GetNumAtoms() > 150
+        assert {a.GetSymbol() for a in fast.GetAtoms()} == {
+            a.GetSymbol() for a in full.GetAtoms()
+        }
+        assert {a.GetFormalCharge() for a in fast.GetAtoms()} == {
+            a.GetFormalCharge() for a in full.GetAtoms()
+        }
+
+    def test_small_chiral_molecule_preserves_cip_code(self):
+        from parameters import load
+
+        mol = load.mol_from_smiles("C[C@H](N)C(=O)O", fast_scan=False)
+        assert mol is not None
+        cip_codes = [
+            a.GetProp("_CIPCode") for a in mol.GetAtoms() if a.HasProp("_CIPCode")
+        ]
+        assert cip_codes == ["S"]
+

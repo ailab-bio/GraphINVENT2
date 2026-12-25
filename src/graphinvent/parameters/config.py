@@ -1020,7 +1020,7 @@ def scan_corpus_features(
     for path in corpus_paths:
         if not os.path.exists(path):
             continue
-        for mol in load.molecules(path):
+        for mol in load.molecules(path, fast_scan=True):
             if mol is None:
                 continue
             if use_explicit_H and not ignore_H:

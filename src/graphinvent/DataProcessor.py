@@ -190,7 +190,7 @@ def _scaffold_split_indices(
     groups: dict = {}
     n_ungrouped = 0
     for i, smi in enumerate(smiles):
-        mol = Chem.MolFromSmiles(smi)
+        mol = load.mol_from_smiles(smi)
         if mol is None:
             raise ValueError(f"RDKit cannot parse SMILES on line {i + 1}: {smi}")
         scaffold = MurckoScaffold.MurckoScaffoldSmiles(mol=mol, includeChirality=False)
@@ -772,7 +772,7 @@ def split_smiles_file(
     keep: list = []
     n_oversized = 0
     for i, smi in enumerate(smiles):
-        mol = Chem.MolFromSmiles(smi)
+        mol = load.mol_from_smiles(smi)
         # Dropped here, in the same pass, because every stored tensor is padded
         # to `max_n_nodes` and a larger molecule has nowhere to go. Dropping
         # before the split keeps the three splits consistent with each other,
@@ -1479,7 +1479,7 @@ class DataProcessor:
             if self.is_sdf:
                 self.molecule_subset.append(self.molecule_list[row])
             else:
-                self.molecule_subset.append(rdkit.Chem.MolFromSmiles(self.smiles[row]))
+                self.molecule_subset.append(load.mol_from_smiles(self.smiles[row]))
             if self.condition_dim > 0:
                 self.condition_subset.append(self.condition_vectors[row])
 
@@ -1526,7 +1526,7 @@ class DataProcessor:
         for row, entry in enumerate(source):
             # An SDF corpus arrives as molecules; `load.sdf_molecules` has
             # already dropped anything unparseable, so every row counts.
-            molecule = entry if self.is_sdf else rdkit.Chem.MolFromSmiles(entry)
+            molecule = entry if self.is_sdf else load.mol_from_smiles(entry)
             if molecule is None:
                 # SMILES RDKit cannot parse are skipped in `get_subgraphs` too,
                 # so they must not be counted here either or `resume_idx` can
